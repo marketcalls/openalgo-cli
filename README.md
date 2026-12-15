@@ -479,6 +479,12 @@ make test-integration
 - **CLI issues:** Bugs, feature requests, or questions specific to this CLI: [GitHub Issues](https://github.com/marketcalls/openalgo-cli/issues).
 - **OpenAlgo server:** Installation, brokers and platform questions: [OpenAlgo repository](https://github.com/marketcalls/openalgo) and [docs.openalgo.in](https://docs.openalgo.in).
 
+## Openflare Technologies Ecosystem
+
+This project is part of the **Openflare Technologies Ecosystem**, created by **Rajandran R** and developed and maintained by **Openflare Technologies**.
+
+Website: [openflare.in](https://openflare.in)
+
 ## License
 
 Apache 2.0. See [LICENSE](LICENSE).
