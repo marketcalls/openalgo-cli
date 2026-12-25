@@ -24,7 +24,13 @@ func TestAFileInUse(t *testing.T) {
 			t.Fatal(err)
 		}
 		const shared = 0 // with nobody
-		file, err := windows.CreateFile(name, windows.GENERIC_READ, shared, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+		var file windows.Handle
+		// A real virus scanner may have it at this moment. A file that this program
+		// forgot to close stays open, and fails the test.
+		err = insist(busy, func() error {
+			file, err = windows.CreateFile(name, windows.GENERIC_READ, shared, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+			return err
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

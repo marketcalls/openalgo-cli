@@ -116,7 +116,7 @@ func success(fields object) reply {
 }
 
 func failure(status int, message string) reply {
-	return reply{status, object{"status": "error", "message": message}}
+	return reply{status, object{"status": statusError, "message": message}}
 }
 
 // in adds the mode the way the server does: only in sandbox mode.
@@ -213,7 +213,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handle(path, key string, body object) reply {
 	fields, known := schemas[path]
 	if !known {
-		return reply{http.StatusNotFound, object{"status": "error", "message": "Not found", "path": "/api/v1" + path}}
+		return reply{http.StatusNotFound, object{"status": statusError, "message": "Not found", "path": "/api/v1" + path}}
 	}
 	if message := fields.check(body); message != "" {
 		if path == smartOrderPath || path == "/cancelorder" {

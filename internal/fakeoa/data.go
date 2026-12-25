@@ -114,7 +114,7 @@ func (s *Server) historyReply(ref market.Ref, body object) reply {
 	from, err1 := time.ParseInLocation(time.DateOnly, text(body, "start_date"), zone)
 	to, err2 := time.ParseInLocation(time.DateOnly, text(body, "end_date"), zone)
 	if !known || err1 != nil || err2 != nil {
-		return reply{http.StatusBadRequest, object{"status": "error", "message": object{"start_date": []string{"Not a valid date."}}}}
+		return reply{http.StatusBadRequest, object{"status": statusError, "message": object{"start_date": []string{"Not a valid date."}}}}
 	}
 	rows := []object{}
 	for _, c := range s.withoutToday(s.history(ref, interval, from, to.AddDate(0, 0, 1)), interval, zone, text(body, "end_date")) {

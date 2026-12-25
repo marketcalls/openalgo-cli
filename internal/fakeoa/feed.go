@@ -169,7 +169,7 @@ type feedRequest struct {
 }
 
 func (c *feedClient) fail(code, message string, id json.RawMessage) {
-	c.say(withID(object{"status": "error", "code": code, "message": message}, id))
+	c.say(withID(object{"status": statusError, "code": code, "message": message}, id))
 }
 
 // withID repeats the number of the request, as the server does.
@@ -192,7 +192,7 @@ func (c *feedClient) handle(r feedRequest) {
 		default:
 			c.ready = true
 			c.say(object{
-				"type": "auth", "status": "success", "message": "Authentication successful", "broker": "broker1", "user_id": "user",
+				"type": "auth", "status": statusSuccess, "message": "Authentication successful", "broker": "broker1", "user_id": "user",
 				"supported_features": object{"ltp": true, "quote": true, "depth": true},
 			})
 		}
@@ -209,19 +209,19 @@ func (c *feedClient) handle(r feedRequest) {
 		done := []object{}
 		for _, ref := range r.Symbols {
 			delete(c.levels[ref], r.Mode)
-			done = append(done, object{"symbol": ref.Symbol, "exchange": ref.Exchange, "status": "success"})
+			done = append(done, object{"symbol": ref.Symbol, "exchange": ref.Exchange, "status": statusSuccess})
 		}
-		c.say(withID(object{"type": "unsubscribe", "status": "success", "message": "Unsubscription processing complete", "successful": done, "failed": []object{}, "broker": "broker1"}, r.RequestID))
+		c.say(withID(object{"type": "unsubscribe", "status": statusSuccess, "message": "Unsubscription processing complete", "successful": done, "failed": []object{}, "broker": "broker1"}, r.RequestID))
 	case "subscribe_orders":
 		if feed.NoOrders {
 			c.fail("SERVER_ERROR", "Order updates are not available", r.RequestID)
 			return
 		}
 		c.orders = true
-		c.say(withID(object{"type": "subscribe_orders", "status": "success", "message": "Subscribed to order updates"}, r.RequestID))
+		c.say(withID(object{"type": "subscribe_orders", "status": statusSuccess, "message": "Subscribed to order updates"}, r.RequestID))
 	case "unsubscribe_orders":
 		c.orders = false
-		c.say(withID(object{"type": "unsubscribe_orders", "status": "success"}, r.RequestID))
+		c.say(withID(object{"type": "unsubscribe_orders", "status": statusSuccess}, r.RequestID))
 	default:
 		c.fail("INVALID_ACTION", "Invalid action: "+r.Action, r.RequestID)
 	}
@@ -236,17 +236,17 @@ func (c *feedClient) subscribe(r feedRequest, feed Feed) {
 		c.fail("INVALID_PARAMETERS", "At least one symbol must be specified", r.RequestID)
 		return
 	}
-	status := "success"
+	status := statusSuccess
 	results := []object{}
 	var accepted []market.Ref
 	for _, ref := range r.Symbols {
-		result := object{"symbol": ref.Symbol, "exchange": ref.Exchange, "status": "success", "mode": r.Mode, "message": "Subscribed"}
+		result := object{"symbol": ref.Symbol, "exchange": ref.Exchange, "status": statusSuccess, "mode": r.Mode, "message": "Subscribed"}
 		reason := feed.Reject[ref]
 		if _, known := c.server.contract(ref); !known && reason == "" {
 			reason = "Symbol not found"
 		}
 		if reason != "" {
-			result["status"], result["message"], status = "error", reason, "partial"
+			result["status"], result["message"], status = statusError, reason, "partial"
 		} else {
 			if c.levels[ref] == nil {
 				c.levels[ref] = map[string]bool{}

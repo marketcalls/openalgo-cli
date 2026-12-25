@@ -1,7 +1,10 @@
 package fakeoa
 
-// statusSuccess is the status field of every reply that is not an error.
-const statusSuccess = "success"
+// The status field of a reply.
+const (
+	statusSuccess = "success"
+	statusError   = "error"
+)
 
 // call answers one path. The request has passed its schema and the key is right.
 // The lock is held.
