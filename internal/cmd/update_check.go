@@ -86,6 +86,21 @@ func installDir() string {
 	return filepath.Dir(exe)
 }
 
+// upgradedBinary is where the new version is after an upgrade, given the
+// folder of the running binary. Every method replaces it in place except
+// Homebrew, which gives each version its own folder under Cellar and links
+// it from the bin folder beside Cellar.
+func upgradedBinary(goos, dir string) string {
+	if prefix, _, ok := strings.Cut(dir, "/Cellar/"); ok {
+		dir = prefix + "/bin"
+	}
+	name := "openalgo"
+	if goos == goosWindows {
+		name += ".exe"
+	}
+	return pathsBelow(goos, dir, name)[0]
+}
+
 // scriptUpgradeCommand re-runs the platform's install script with
 // OPENALGO_INSTALL_DIR pinned to dir.
 func scriptUpgradeCommand(goos, dir string) string {
@@ -104,7 +119,8 @@ func scriptUpgradeCommand(goos, dir string) string {
 }
 
 // versionNewer reports whether latest is strictly greater than current
-// using numeric major.minor.patch comparison.
+// using numeric major.minor.patch comparison. A release candidate such as
+// v0.1.0-rc.1 comes before v0.1.0. Any other ending is a build from source.
 func versionNewer(latest, current string) bool {
 	parseVer := func(s string) [3]int {
 		s = strings.TrimPrefix(s, "v")
@@ -125,5 +141,5 @@ func versionNewer(latest, current string) bool {
 			return l[i] > c[i]
 		}
 	}
-	return false
+	return strings.Contains(current, "-rc.") && !strings.Contains(latest, "-rc.")
 }

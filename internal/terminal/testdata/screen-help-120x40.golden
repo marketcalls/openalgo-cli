@@ -1,0 +1,40 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR                                                  06:00:00 UTC 
+[1 Market]   2 Optio┏━ Keys  line 1 of 70 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                    
+┏━ Watchlist ━━━━━━━┃ Watchlist                                                                    ┃───────────────────┐
+┃   SYMBOL          ┃   enter                Show this symbol in every pane                        ┃00  C 1,503.50     │
+┃ > ABC           1,┃   x                    Remove the symbol from the list                       ┃                   │
+┃   NIFTY        24,┃   o                    Sort by name, change or volume, or as you put them    ┃                   │
+┃   BTCUSDFUT  95,00┃   n                    Make a new list                                       ┃     │             │
+┃                   ┃   e                    Rename the list                                       ┃   ╷ │             │
+┃                   ┃   X                    Remove the whole list                                 ┃ ╽ ┃ │             │
+┃                   ┃   up                   Go up one row                                         ┃⠤╿⠒╵ │LTP 1,500.00 │
+┃                   ┃   down                 Go down one row                                       ┃     │             │
+┃                   ┃   page up              Go up one page                                        ┃     │             │
+┃                   ┃   page down            Go down one page                                      ┃     │             │
+┃                   ┃   home                 Go to the first row                                   ┃     │             │
+┃                   ┃   end                  Go to the last row                                    ┃ ▆ ▆ │        4.2k │
+┃                   ┃   + or =               Add a symbol to the list                              ┃ █ █ │             │
+┃                   ┃   shift+up             Move the symbol up                                    ┃ █ █ │VOL          │
+┃                   ┃   shift+down           Move the symbol down                                  ┃                   │
+┃                   ┃   [                    Go to the list before                                 ┃     │             │
+┃                   ┃   ]                    Go to the next list                                   ┃⡠⠤⠤⠄·│          70 │
+┃                   ┃                                                                              ┃·····│          30 │
+┃                   ┃ Chart                                                                        ┃     │             │
+┃                   ┃   i                    Go to the next longer interval                        ┃   11:30           │
+┃                   ┃   I                    Go to the next shorter interval                       ┃───────────────────┘
+┃                   ┃   n                    Add an indicator                                      ┃───────────────────┐
+┃                   ┃   x                    Remove an indicator                                   ┃K         ASK QTY  │
+┃                   ┃   v                    Show or hide the volume                               ┃5             120  │
+┃                   ┃   left                 Step one candle back                                  ┃                   │
+┃                   ┃   right                Step one candle forward                               ┃                   │
+┃                   ┃   page up              Step twenty candles back                              ┃                   │
+┃                   ┃   page down            Step twenty candles forward                           ┃before 1,480.00    │
+┃                   ┃   home                 Go to the oldest candle                               ┃                   │
+┃                   ┃   end                  Follow the newest candle                              ┃                   │
+┃                   ┃   + or =               Draw the candles further apart                        ┃                   │
+┃                   ┃   -                    Draw the candles closer together                      ┃                   │
+┃                   ┃                                                                              ┃                   │
+┃                   ┃ Depth                                                                        ┃                   │
+┗━━━━━━━━━━━━━━━━━━━┃                                                                              ┃───────────────────┘
+ UNKNOWN  LIVE secre┗━ down scroll   esc close ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                    
+ esc close   f2 hide figures   ctrl+c quit                                                                              

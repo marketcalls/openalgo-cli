@@ -1,0 +1,24 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR          06:00:00 UTC 
+[┏━ Mode of the server ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ 
+┏┃  LIVE  now     ->      SANDBOX  after the switch                           ┃┓
+┃┃                                                                            ┃┃
+┃┃ Switch the server to SANDBOX?                                              ┃┃
+┃┃                                                                            ┃┃
+┃┃ - This is for the whole server: every strategy, webhook and script and     ┃┃
+┃┃   every other window that uses it.                                         ┃┃
+┃┃ - New orders of every program are then simulated. None reaches the broker. ┃┃
+┃┃ - What is open stays at the broker and is not watched here.                ┃┃
+┃┃   Open in LIVE:  positions 1, open orders 2, standing orders 2             ┃┃
+┃┃ - A strategy that is already running keeps the mode it was started with.   ┃┃
+┃┃ ! It is not certain what became of LIVE SELL 65 NIFTY29DEC2624500CE at the ┃┃
+┃┃   market. This stays in the mode it was sent in.                           ┃┃
+┃┃ ! Waiting for approval in OpenAlgo: BUY 40 ABC at 1,490.00. What is        ┃┃
+┃┃   approved later is placed in the mode of that moment.                     ┃┃
+┃┃                                                                            ┃┃
+┃┃                                                                            ┃┃
+┃┃                                                                            ┃┃
+┃┃                                                                            ┃┃
+┃┃                                                                            ┃┃
+┗┃ enter switch to SANDBOX     esc go back                                    ┃┛
+ ┗━ esc close ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛)
+ esc close   f2 hide figures   ctrl+c quit                                      

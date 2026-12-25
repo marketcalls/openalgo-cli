@@ -1,0 +1,24 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR          06:00:00 UTC 
+[┏━ Keys  line 1 of 70 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ 
+┏┃ Watchlist                                                                  ┃┓
+┃┃   enter                Show this symbol in every pane                      ┃┃
+┃┃   x                    Remove the symbol from the list                     ┃┃
+┃┃   o                    Sort by name, change or volume, or as you put them  ┃┃
+┃┃   n                    Make a new list                                     ┃┃
+┃┃   e                    Rename the list                                     ┃┃
+┃┃   X                    Remove the whole list                               ┃┃
+┃┃   up                   Go up one row                                       ┃┃
+┃┃   down                 Go down one row                                     ┃┃
+┃┃   page up              Go up one page                                      ┃┃
+┃┃   page down            Go down one page                                    ┃┃
+┃┃   home                 Go to the first row                                 ┃┃
+┃┃   end                  Go to the last row                                  ┃┃
+┃┃   + or =               Add a symbol to the list                            ┃┃
+┃┃   shift+up             Move the symbol up                                  ┃┃
+┃┃   shift+down           Move the symbol down                                ┃┃
+┃┃   [                    Go to the list before                               ┃┃
+┃┃   ]                    Go to the next list                                 ┃┃
+┃┃                                                                            ┃┃
+┗┃ Chart                                                                      ┃┛
+ ┗━ down scroll   esc close ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ 
+ esc close   f2 hide figures   ctrl+c quit                                      

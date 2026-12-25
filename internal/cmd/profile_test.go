@@ -92,7 +92,7 @@ func pingServer(t *testing.T, goodKey string) *httptest.Server {
 			_, _ = w.Write([]byte(`{"status":"error","message":"Invalid openalgo apikey"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"status":"success","data":{"broker":"zerodha","message":"pong"}}`))
+		_, _ = w.Write([]byte(`{"status":"success","data":{"broker":"broker1","message":"pong"}}`))
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -111,7 +111,7 @@ func TestLogin_ValidatesAndSaves(t *testing.T) {
 	if p.APIKey != "good-key" || p.Host != srv.URL {
 		t.Errorf("saved profile = %+v, want key and normalized host %s", p, srv.URL)
 	}
-	if !strings.Contains(out.String(), "broker: zerodha") {
+	if !strings.Contains(out.String(), "broker: broker1") {
 		t.Errorf("output = %q, want broker name", out.String())
 	}
 	info, err := os.Stat(filepath.Join(dir, "profiles", "default.yaml"))

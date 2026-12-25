@@ -1,0 +1,40 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR                                                  06:00:00 UTC 
+[1 Market]   2 Options    3 Portfolio    4 Orders    5 Basket    6 Standing    7 Strategies                             
+┏━ Watchlist ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ Chart  NSE:ABC  5m ─────────────────────────────────────────────────┐
+┃   SYMBOL            LAST   CHG%    VOLUME    ┃│ 24 Dec 11:30 IST  O 1,502.00  H 1,505.00  L 1,500.00  C 1,503.50     │
+┃ > ABC           1,500.00  +1.35  1,20,000    ┃│                   V 4,200  +0.07%                                    │
+┃   NIFTY        24,512.35  -0.36  1,20,000    ┃│ ⠒⠒ SMA 20 1,499.95                                                   │
+┃   BTCUSDFUT  95,000.0 1m     --        --    ┃│                        ╷ ╷ ╽                           │             │
+┃                    ┏━ Commands ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓    ╷ │             │
+┃                    ┃ >                                                                          ┃╽ ╽ ┃ │             │
+┃                    ┃ 107 commands                                                               ┃╿⠤╿⠒╵ │LTP 1,500.00 │
+┃                    ┃                                                                            ┃╵     │             │
+┃                    ┃ > Show this symbol in every pane                      Watchlist      enter ┃      │             │
+┃                    ┃   Add a symbol to the list                            Watchlist          + ┃      │             │
+┃                    ┃   Remove the symbol from the list                     Watchlist          x ┃      │             │
+┃                    ┃   Sort by name, change or volume, or as you put them  Watchlist          o ┃▆ ▆ ▆ │        4.2k │
+┃                    ┃   Make a new list                                     Watchlist          n ┃█ █ █ │             │
+┃                    ┃   Rename the list                                     Watchlist          e ┃█ █ █ │VOL          │
+┃                    ┃   Remove the whole list: the last list cannot be removed                 X ┃                    │
+┃                    ┃   Go to the next longer interval                          Chart          i ┃      │             │
+┃                    ┃   Go to the next shorter interval                         Chart          I ┃⣀⡠⠤⠤⠄·│          70 │
+┃                    ┃   Choose the interval                                     Chart            ┃······│          30 │
+┃                    ┃   Add an indicator                                        Chart          n ┃      │             │
+┃                    ┃   Remove an indicator                                     Chart          x ┃    11:30           │
+┃                    ┃   Show or hide the volume                                 Chart          v ┃────────────────────┘
+┃                    ┃   Go to Market                                        workspace          1 ┃────────────────────┐
+┃                    ┃   Go to Options                                       workspace          2 ┃SK         ASK QTY  │
+┃                    ┗━ enter do it   esc close ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛05             120  │
+┃                                              ┃│               50        1,499.90 |                                   │
+┃                                              ┃│                                                                      │
+┃                                              ┃│ spread 0.10  total bids 5,000  total asks 6,100                      │
+┃                                              ┃│ open 1,480.00  high 1,500.00  low 1,480.00  close before 1,480.00    │
+┃                                              ┃│ volume 1,20,000  open interest --                                    │
+┃                                              ┃│                                                                      │
+┃                                              ┃│                                                                      │
+┃                                              ┃│                                                                      │
+┃                                              ┃│                                                                      │
+┃                                              ┃│                                                                      │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────┘
+ UNKNOWN  LIVE secret BUY 7531: secret text (esc to dismiss, 1 more)                                                    
+ esc close   f2 hide figures   ctrl+c quit                                                                              

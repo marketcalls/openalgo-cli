@@ -51,6 +51,11 @@ func (c *Client) CancelOrder(body map[string]any) (json.RawMessage, error) {
 	return c.Raw.DoWrite("POST", "/cancelorder", nil, body)
 }
 
+// GetCharges calls POST /charges: Estimate charges for an order.
+func (c *Client) GetCharges(body map[string]any) (json.RawMessage, error) {
+	return c.Raw.Do("POST", "/charges", nil, body)
+}
+
 // GetChartPreferences calls GET /chart: Get chart preferences.
 func (c *Client) GetChartPreferences() (json.RawMessage, error) {
 	return c.Raw.Do("GET", "/chart", nil, nil)
@@ -69,6 +74,11 @@ func (c *Client) ClosePosition(body map[string]any) (json.RawMessage, error) {
 // GetDepth calls POST /depth: Get market depth for a symbol.
 func (c *Client) GetDepth(body map[string]any) (json.RawMessage, error) {
 	return c.Raw.Do("POST", "/depth", nil, body)
+}
+
+// DiscordNotify calls POST /discord/notify: Send a Discord message.
+func (c *Client) DiscordNotify(body map[string]any) (json.RawMessage, error) {
+	return c.Raw.DoNotify("POST", "/discord/notify", nil, body)
 }
 
 // GetExpiry calls POST /expiry: Get expiry dates.
@@ -206,6 +216,26 @@ func (c *Client) GetPnlSymbols() (json.RawMessage, error) {
 	return c.Raw.Do("POST", "/pnl/symbols", nil, nil)
 }
 
+// PortfolioBacktest calls POST /portfolio/backtest: Backtest a weighted portfolio.
+func (c *Client) PortfolioBacktest(body map[string]any) (json.RawMessage, error) {
+	return c.Raw.Do("POST", "/portfolio/backtest", nil, body)
+}
+
+// PortfolioBenchmarks calls GET /portfolio/benchmarks: List benchmark indices.
+func (c *Client) PortfolioBenchmarks() (json.RawMessage, error) {
+	return c.Raw.Do("GET", "/portfolio/benchmarks", nil, nil)
+}
+
+// PortfolioHoldings calls POST /portfolio/holdings: Analyze the holdings in the broker account.
+func (c *Client) PortfolioHoldings(body map[string]any) (json.RawMessage, error) {
+	return c.Raw.Do("POST", "/portfolio/holdings", nil, body)
+}
+
+// PortfolioTearsheet calls POST /portfolio/tearsheet: Render a portfolio tearsheet as HTML.
+func (c *Client) PortfolioTearsheet(body map[string]any) (json.RawMessage, error) {
+	return c.Raw.Do("POST", "/portfolio/tearsheet", nil, body)
+}
+
 // GetPositionbook calls POST /positionbook: Get the position book.
 func (c *Client) GetPositionbook() (json.RawMessage, error) {
 	return c.Raw.Do("POST", "/positionbook", nil, nil)
@@ -219,6 +249,31 @@ func (c *Client) GetQuotes(body map[string]any) (json.RawMessage, error) {
 // SearchSymbols calls POST /search: Search symbols.
 func (c *Client) SearchSymbols(body map[string]any) (json.RawMessage, error) {
 	return c.Raw.Do("POST", "/search", nil, body)
+}
+
+// SectorRotation calls POST /sectorrotation: Calculate sector rotation.
+func (c *Client) SectorRotation(body map[string]any) (json.RawMessage, error) {
+	return c.Raw.Do("POST", "/sectorrotation", nil, body)
+}
+
+// SectorOptions calls GET /sectorrotation/options: List sector rotation options.
+func (c *Client) SectorOptions() (json.RawMessage, error) {
+	return c.Raw.Do("GET", "/sectorrotation/options", nil, nil)
+}
+
+// SipBacktest calls POST /sip/backtest: Backtest a SIP.
+func (c *Client) SipBacktest(body map[string]any) (json.RawMessage, error) {
+	return c.Raw.Do("POST", "/sip/backtest", nil, body)
+}
+
+// SipFrequencies calls GET /sip/frequencies: List SIP frequencies.
+func (c *Client) SipFrequencies() (json.RawMessage, error) {
+	return c.Raw.Do("GET", "/sip/frequencies", nil, nil)
+}
+
+// SlackNotify calls POST /slack/notify: Send a Slack message.
+func (c *Client) SlackNotify(body map[string]any) (json.RawMessage, error) {
+	return c.Raw.DoNotify("POST", "/slack/notify", nil, body)
 }
 
 // SplitOrder calls POST /splitorder: Split a large order into smaller orders.
@@ -283,7 +338,7 @@ func (c *Client) GetSyntheticFuture(body map[string]any) (json.RawMessage, error
 
 // TelegramBroadcast calls POST /telegram/broadcast: Broadcast a Telegram message.
 func (c *Client) TelegramBroadcast(body map[string]any) (json.RawMessage, error) {
-	return c.Raw.DoWrite("POST", "/telegram/broadcast", nil, body)
+	return c.Raw.DoNotify("POST", "/telegram/broadcast", nil, body)
 }
 
 // TelegramGetConfig calls GET /telegram/config: Get Telegram bot configuration.
@@ -298,7 +353,7 @@ func (c *Client) TelegramSetConfig(body map[string]any) (json.RawMessage, error)
 
 // TelegramNotify calls POST /telegram/notify: Send a Telegram notification to one user.
 func (c *Client) TelegramNotify(body map[string]any) (json.RawMessage, error) {
-	return c.Raw.DoWrite("POST", "/telegram/notify", nil, body)
+	return c.Raw.DoNotify("POST", "/telegram/notify", nil, body)
 }
 
 // TelegramGetPreferences calls GET /telegram/preferences: Get Telegram user preferences.
@@ -343,5 +398,5 @@ func (c *Client) GetTradebook() (json.RawMessage, error) {
 
 // WhatsAppNotify calls POST /whatsapp/notify: Send a WhatsApp message.
 func (c *Client) WhatsAppNotify(body map[string]any) (json.RawMessage, error) {
-	return c.Raw.DoWrite("POST", "/whatsapp/notify", nil, body)
+	return c.Raw.DoNotify("POST", "/whatsapp/notify", nil, body)
 }

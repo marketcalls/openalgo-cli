@@ -62,7 +62,7 @@ func (f *fakeServer) handler(w http.ResponseWriter, r *http.Request) {
 				_ = conn.WriteJSON(map[string]any{"status": "error", "code": "AUTHENTICATION_ERROR", "message": "Invalid API key"})
 				continue
 			}
-			_ = conn.WriteJSON(map[string]any{"type": "auth", "status": "success", "broker": "zerodha"})
+			_ = conn.WriteJSON(map[string]any{"type": "auth", "status": "success", "broker": "broker1"})
 		case "subscribe":
 			if f.subReply != nil {
 				_ = conn.WriteJSON(f.subReply)

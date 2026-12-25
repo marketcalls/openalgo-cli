@@ -1,0 +1,24 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR          06:00:00 UTC 
+ ┏━ Review ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ 
+┏┃  LIVE   real orders with real money                                        ┃┓
+┃┃                                                                            ┃┃
+┃┃ Send this order?                                                           ┃┃
+┃┃                                                                            ┃┃
+┃┃  BUY   130  NIFTY29DEC2624500CE                                            ┃┃
+┃┃        LIMIT at 101.50                                                     ┃┃
+┃┃        2 lots of 65   NFO   NRML                                           ┃┃
+┃┃        now 101.50   bid 101.45   ask 101.55                                ┃┃
+┃┃                                                                            ┃┃
+┃┃ Buys for   13,195.00 INR                                                   ┃┃
+┃┃ Margin     13,195.00   available 7,531.75                                  ┃┃
+┃┃ Charges    not known                                                       ┃┃
+┃┃                                                                            ┃┃
+┃┃ ! secret: more than you have                                               ┃┃
+┃┃ ! The market is closed.                                                    ┃┃
+┃┃                                                                            ┃┃
+┃┃                                                                            ┃┃
+┃┃                                                                            ┃┃
+┃┃                                                                            ┃┃
+┗┃ Read the order first, then press Enter     esc go back                     ┃┛
+ ┗━ esc close ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ 
+ esc close   f2 hide figures   ctrl+c quit                                      

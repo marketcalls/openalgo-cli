@@ -1,0 +1,24 @@
+ not known │  MODE NOT KNOWN  │ nothing open │ [1mfeed down[m                 day -- 
+[1m KEYBOARD SCALPING OFF[m   Not now: broker logged out, or a wrong key            [1m [m
+┌─[1m nothing open [m───────────────────────────────────────────────────────────────┐
+│                                                                              │
+│[1m   The server refused the key: either the broker login has ended or the key   [m│
+│[1m     is wrong. Log in to the broker in OpenAlgo, or run openalgo doctor.      [m│
+│                                                                              │
+│                                                                              │
+├─[1m POSITION [m───────── QTY ─── ENTRY ─────── P&L ──── STOP ── TARGET ───────────┤
+│   no open position                                                           │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+├─[1m LAST ORDERS [m─── QTY ──────── FOR ─── STATE ───────── AVERAGE ─ SLIP ── TOOK ┤
+│ no order in this session                                                     │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+├─ MESSAGES ───────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ [1m[ ][m strike  [1m+ -[m lots  [1mx[m close  [1mh[m half  [1mr[m reverse  [1mF6[m close all  [1mF7[m cancel      
+ [1mTab[m next  [1ms[m stops  [1m/[m symbol  [1me[m expiry  [1mp[m product  [1mc[m chart  [1m?[m help  [1mq[m quit      

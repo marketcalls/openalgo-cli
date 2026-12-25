@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -14,7 +15,7 @@ func fakeOpenAlgo(t *testing.T, analyzeMode bool) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/ping":
-			_, _ = w.Write([]byte(`{"status":"success","data":{"broker":"zerodha","message":"pong"}}`))
+			_, _ = w.Write([]byte(`{"status":"success","data":{"broker":"broker1","message":"pong"}}`))
 		case "/api/v1/analyzer":
 			if analyzeMode {
 				_, _ = w.Write([]byte(`{"status":"success","data":{"analyze_mode":true,"mode":"analyze","total_logs":7}}`))
@@ -31,6 +32,7 @@ func fakeOpenAlgo(t *testing.T, analyzeMode bool) *httptest.Server {
 
 func TestDoctor_AllOK(t *testing.T) {
 	isolateConfig(t)
+	isolateHome(t)
 	captureColorOutput(t)
 	srv := fakeOpenAlgo(t, true)
 	t.Setenv("OPENALGO_API_KEY", "doctor-key")
@@ -42,7 +44,7 @@ func TestDoctor_AllOK(t *testing.T) {
 	}
 	out := buf.String()
 	for _, want := range []string{
-		"[ok]   ping: connected (broker: zerodha)",
+		"[ok]   ping: connected (broker: broker1)",
 		"analyzer (sandbox) mode: on (7 orders logged)",
 		"WebSocket: ws://127.0.0.1:8765",
 		"All checks passed.",
@@ -58,6 +60,7 @@ func TestDoctor_AllOK(t *testing.T) {
 
 func TestDoctor_AnalyzerOff(t *testing.T) {
 	isolateConfig(t)
+	isolateHome(t)
 	captureColorOutput(t)
 	srv := fakeOpenAlgo(t, false)
 	t.Setenv("OPENALGO_API_KEY", "k")
@@ -72,6 +75,7 @@ func TestDoctor_AnalyzerOff(t *testing.T) {
 
 func TestDoctor_NoCredentials(t *testing.T) {
 	isolateConfig(t)
+	isolateHome(t)
 	captureColorOutput(t)
 
 	var buf bytes.Buffer
@@ -84,24 +88,122 @@ func TestDoctor_NoCredentials(t *testing.T) {
 	}
 }
 
-func TestDoctor_PingFails(t *testing.T) {
-	isolateConfig(t)
-	captureColorOutput(t)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(403)
-		_, _ = w.Write([]byte(`{"status":"error","message":"Invalid openalgo apikey"}`))
-	}))
-	t.Cleanup(srv.Close)
-	t.Setenv("OPENALGO_API_KEY", "k")
-	t.Setenv("OPENALGO_HOST", srv.URL)
+// TestDoctor_PingRefused: the server answers a wrong key and an ended broker
+// session with the same 403, so doctor asks a second endpoint that checks
+// only the key.
+func TestDoctor_PingRefused(t *testing.T) {
+	const refused = `{"status":"error","message":"Invalid openalgo apikey"}`
+	cases := []struct {
+		name       string
+		pingStatus int
+		keyStatus  int
+		keyBody    string
+		want       string
+		wantProbe  bool
+	}{
+		{"broker logged out", 403, 200, `{"status":"success","data":[]}`, "API key is valid, broker is not logged in", true},
+		{"wrong key", 403, 403, refused, "API key is wrong", true},
+		{"wrong key, 401", 401, 401, refused, "API key is wrong", true},
+		{"older server without the endpoint", 403, 404, `{"status":"error","message":"Not found"}`, "Unknown cause", true},
+		{"blocked before the key is checked", 403, 403, "Access Denied: Your IP has been banned", "Unknown cause", true},
+		{"another ping failure", 400, 200, `{"status":"success","data":[]}`, "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			isolateConfig(t)
+			isolateHome(t)
+			captureColorOutput(t)
+			probed := false
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/ping" {
+					w.WriteHeader(c.pingStatus)
+					_, _ = w.Write([]byte(refused))
+					return
+				}
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v1/portfolio/benchmarks" || r.URL.Query().Get("apikey") != "doctor-key" {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+				probed = true
+				w.WriteHeader(c.keyStatus)
+				_, _ = w.Write([]byte(c.keyBody))
+			}))
+			t.Cleanup(srv.Close)
+			t.Setenv("OPENALGO_API_KEY", "doctor-key")
+			t.Setenv("OPENALGO_HOST", srv.URL)
 
-	var buf bytes.Buffer
-	if err := runDoctor(&buf, "", false); err == nil {
-		t.Fatal("expected failure")
+			var buf bytes.Buffer
+			if err := runDoctor(&buf, "", false); err == nil {
+				t.Error("a refused ping should fail the check")
+			}
+			out := buf.String()
+			if !strings.Contains(out, "[FAIL] ping: Invalid openalgo apikey") {
+				t.Errorf("output:\n%s", out)
+			}
+			if !strings.Contains(out, c.want) || probed != c.wantProbe {
+				t.Errorf("want %q (key checked: %v, want %v):\n%s", c.want, probed, c.wantProbe, out)
+			}
+			for _, other := range []string{"API key is valid", "API key is wrong", "Unknown cause"} {
+				if strings.Contains(out, other) && !strings.HasPrefix(c.want, other) {
+					t.Errorf("output should not say %q:\n%s", other, out)
+				}
+			}
+			if strings.Contains(out, "doctor-key") {
+				t.Error("doctor output leaks the API key")
+			}
+		})
 	}
-	if !strings.Contains(buf.String(), "[FAIL] ping: Invalid openalgo apikey") {
-		t.Errorf("output:\n%s", buf.String())
+}
+
+func TestDoctor_Skill(t *testing.T) {
+	doctor := func(t *testing.T) string {
+		t.Helper()
+		captureColorOutput(t)
+		srv := fakeOpenAlgo(t, true)
+		t.Setenv("OPENALGO_API_KEY", "k")
+		t.Setenv("OPENALGO_HOST", srv.URL)
+		var buf bytes.Buffer
+		if err := runDoctor(&buf, "", false); err != nil {
+			t.Errorf("the skill state should never fail doctor: %v", err)
+		}
+		return buf.String()
 	}
+
+	t.Run("no agent", func(t *testing.T) {
+		isolateConfig(t)
+		isolateHome(t)
+		if out := doctor(t); !strings.Contains(out, "  - no coding agent found") {
+			t.Errorf("output:\n%s", out)
+		}
+	})
+	t.Run("missing", func(t *testing.T) {
+		isolateConfig(t)
+		home := isolateHome(t)
+		mustMkdir(t, filepath.Join(home, ".claude"))
+		out := doctor(t)
+		if !strings.Contains(out, "  - claude: missing, run `openalgo skill install`") || strings.Contains(out, "codex") {
+			t.Errorf("output:\n%s", out)
+		}
+	})
+	t.Run("current and modified", func(t *testing.T) {
+		isolateConfig(t)
+		home := isolateHome(t)
+		mustRun(t, "skill", "install", "--agent", "all")
+		mustWrite(t, sharedSkill(home), "edited")
+		out := doctor(t)
+		if !strings.Contains(out, "[ok]   claude: current") || !strings.Contains(out, "  - codex: modified") {
+			t.Errorf("output:\n%s", out)
+		}
+	})
+	t.Run("reported without credentials", func(t *testing.T) {
+		isolateConfig(t)
+		isolateHome(t)
+		captureColorOutput(t)
+		var buf bytes.Buffer
+		_ = runDoctor(&buf, "", false)
+		if !strings.Contains(buf.String(), "Agent skill:") {
+			t.Errorf("output:\n%s", buf.String())
+		}
+	})
 }
 
 func TestAnalyzerDescription(t *testing.T) {

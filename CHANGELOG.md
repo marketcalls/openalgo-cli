@@ -1,6 +1,62 @@
 # Changelog
 
-All notable changes to the OpenAlgo CLI. The CLI is an alpha preview: commands, flags and output may still change between releases.
+All notable changes to the OpenAlgo CLI. This is a 0.x version: commands, flags and output can change between releases, and this file names each change.
+
+## v0.1.0 - 2026-12-25
+
+Two full-screen programs for trading by hand: `openalgo tui`, a trading terminal where you review every order, and `openalgo scalp`, a keyboard scalper that sends a market order with one key and runs stops. For scripts and agents, every OpenAlgo operation that a caller can use now has a command (76, up from 65), and failures give their real reason.
+
+**Before you update:** macOS 11 is no longer supported. The CLI needs macOS 12, Windows 10 or Linux.
+
+### Added for traders
+
+- **`openalgo tui`, a trading terminal on a full screen.** Watchlists, live charts with indicators, option chains with Greeks, market depth, orders, positions, holdings, funds, baskets, standing orders, price alerts and strategies, with live prices and one key to hide private figures.
+  - **Every order is reviewed before it is sent,** with its value, margin, estimated charges and warnings, and nothing is ever sent twice.
+  - **It runs no stops,** and has no key that closes or cancels everything. In Semi-Auto mode its orders wait for your approval in OpenAlgo.
+- **`openalgo scalp`, a keyboard scalper.** Options with the call and the put side by side, or one future, stock or coin with its order book, live prices and a live chart.
+  - **Keys:** once scalping is turned on, the arrows buy and sell at the market. Esc or another symbol turns it off. `x` closes, `h` halves and `r` reverses the selected position, F6 closes everything opened here. One key press sends at most one order.
+  - **Stops, targets and trailing stops** in points or percent, checked on every price. **They run inside the program, only while it is open, awake and connected.** A target or a trailing stop alone does not limit a loss. When you quit, it offers to leave a stop order at the broker. After a crash the saved stops come back when you start it with the same server address and API key.
+  - **A stop does not go to another position without a word.** When the average price of a position changed while the scalper was closed, it asks whether it is still the same one.
+  - **Alarms** cover the screen when a stop cannot work or an exit is rejected, late or not answered.
+- **From one to the other:** `K` in the terminal opens the scalper with the selected symbol, with scalping off, and `q` in the scalper comes back to where you were. Price alerts do not ring meanwhile.
+- **The switch between live and sandbox:** `LIVE` or `SANDBOX` is always on the screen of both programs. `M` or F8 switches the whole server, after a window that says what this changes. Going to live takes `y` and then Enter.
+- **Color themes:** `T` opens nineteen of them in both programs, which share the one you choose. Ten have a background of their own, one is for those who cannot tell red from green, one has no colors, and you can write your own. `LIVE` and `SANDBOX` look the same in all.
+- **One window per account trades** on a computer, whichever of the two programs it is. A second one only watches.
+
+### Added for scripts and agents
+
+- **Charges:** `account charges` estimates brokerage and statutory charges for one order from the plan saved on the server.
+- **Portfolio analysis:** `portfolio backtest`, `tearsheet` (an HTML report), `holdings` and `benchmarks`.
+- **SIP and sectors:** `sip backtest`, `sip frequencies`, `sector rotation` and `sector options`.
+- **Messages:** `slack notify` and `discord notify`.
+- **`openalgo chart open`** opens a symbol's chart in the browser. `--no-browser` only prints the URL. It needs no API key.
+- **`openalgo skill install`, `status`, `uninstall` and `show`:** the agent skill is part of the binary, for `claude`, `codex` and other agents that read the shared `.agents` folder. A skill you edited is never replaced without `--force`.
+- **A note on stderr when an order is queued, not placed.** In Semi-Auto mode the server answers with success while the order waits for approval. `--quiet` hides the note.
+- **The help of `option chain` says on which exchange its legs are,** because the reply does not.
+
+### Changed
+
+- **macOS 12 or newer is needed.** `install.sh` stops on an older one, changes nothing, and names v0.0.3, the last version for macOS 11.
+- **Go 1.26 or newer** is needed for `go install` and to build from source. The install scripts need no Go.
+- **The install scripts write the agent skill** into the folders of the coding agents they find. Set `OPENALGO_NO_SKILL=1` to skip this. `openalgo update` refreshes the copies in the user folders.
+- **`LIMIT` and `SL` orders without a price above 0 are refused before they are sent**, on every order command, including items of a basket or a multi-leg order. Before, price 0 went to the server.
+- **An exchange the CLI does not know is sent to the server**, which decides. Known exchanges still complete in the shell and are corrected for letter case.
+- **Slow commands wait 180 seconds instead of 30:** portfolio and SIP backtests, `portfolio holdings` and `sector rotation`. `--timeout` still wins. They are not repeated after a 504.
+
+### Fixed
+
+- **Exit code 2 no longer blames the API key alone.** The server refuses a wrong key and an ended broker session alike, so the hint names both, and `openalgo doctor` finds out which it is.
+- **Failed messages report the server's reason.** A message that OpenAlgo says it could not deliver is no longer reported as `outcome unknown`. Orders keep the strict wording.
+- **A slow server is no longer reported as unreachable.** A read that times out after the connection was made says `no complete reply` and names `--timeout`.
+- **Install on macOS and Linux:**
+  - When the install folder is not on `PATH`, `install.sh` prints the line for your shell's settings file, and the next step with its full path, so that it works at once.
+  - A terminal that runs translated on Apple silicon now gets the program for Apple silicon.
+  - The program is replaced in one step: a window that is open goes on, and a full disk leaves the old version in place.
+- **`openalgo update` leads from a release candidate to its release.** To somebody with `v0.1.0-rc.1` it said that v0.1.0 is not newer.
+- **Install and update on Windows:**
+  - An update no longer stops when a window still runs the version before the last one, and the old program comes back when the new one cannot be copied.
+  - `install.ps1` no longer changes the settings of your PowerShell window, and keeps variables such as `%USERPROFILE%` in your `Path` as they are.
+  - A profile named like a device of Windows, such as `con` or `nul`, is refused. Windows would write the key to that device and not into a file.
 
 ## v0.0.3 - 2026-09-26
 

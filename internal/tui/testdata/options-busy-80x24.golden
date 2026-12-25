@@ -1,0 +1,24 @@
+ [1;7m LIVE [m │ [1mNIFTY[m NFO 24,512.40 │ 29DEC26 │ NRML │ feed ok           day ~-12,431 
+[1;7m KEYBOARD SCALPING ON   LIVE, real orders          lots 2 (130)       Esc = off [m
+┏━[1m CALL 24500 (chart) [m━━━┳━[1m STRIKES [m━ at the money ━━━┳━[1m PUT 24500 [m━━━━━━━━━━━━┓
+┃ last [1m    112.35[m        ┃    172.10  24400     58.20 ┃ last [1m     98.60[m        ┃
+┃ bid      112.30        ┃    140.25  24450     76.40 ┃ bid       98.55        ┃
+┃ ask      112.40        ┃[1;7m>   112.35 *24500     98.60<[m┃ ask       98.65        ┃
+┃ [1mUp    [m[1mBUY  130[m         ┃     88.10  24550    124.30 ┃ [1mRight [m[1mBUY  130[m         ┃
+┃ [1mDown  [m[1mSELL 130[m         ┃     67.40  24600    153.70 ┃ [1mLeft  [m[1mSELL 130[m         ┃
+┣━[1m POSITION [m━━━━━━━━━ QTY ━━━ ENTRY ━━━━━━━ P&L ━━━━ STOP ━━ TARGET ━━━━━━━━━━━┫
+┃[1;7m > 24500 CE      [m[1m   +130[m    108.20     +539.50    102.35    128.20  trail 10  ┃
+┃   stop active, follows 10.00 behind the best price                           ┃
+┃   24450 PE      [1m   -195[m    ~81.15     +926.25     89.15        --[1;7m  NO PRICE  [m┃
+┃   BTCUSDFUT CRY…[1m +0.015[m  98,412.5  -212.5 pts  97,428.5        --[1m  SANDBOX   [m┃
+┣━[1m LAST ORDERS [m━━━ QTY ━━━━━━━━ FOR ━━━ STATE ━━━━━━━━━ AVERAGE ━ SLIP ━━ TOOK ┫
+┃ 11:02:28 [1mSELL [m    65 24500 CE half    [1;7mUNKNOWN       [m                        [1m [m┃
+┃ 11:02:03 [1mBUY  [m   130 24500 PE entry   [1mREJECTED      [m                   1.2 s[1m [m┃
+┃          [1minsufficient margin: 12,480.00 needed, 9,310.55 available           [m┃
+┃ 11:01:17 [1mBUY  [m    65 24500 CE entry   [1mFILLED        [m   108.45  -0.05   98 ms[1m [m┃
+┣━ MESSAGES ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫
+┃[1;7m ALARM  NO PRICE FOR NIFTY29DEC2624450PE. Its stop cannot work until prices a…[m┃
+┃[1m 11:02:03  Order rejected: insufficient margin.                               [m┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ [1m[ ][m strike  [1m+ -[m lots  [1mx[m close  [1mh[m half  [1mr[m reverse  [1mF6[m close all  [1mF7[m cancel      
+ [1mTab[m next  [1ms[m stops  [1m/[m symbol  [1me[m expiry  [1mp[m product  [1mc[m chart  [1m?[m help  [1mq[m quit      

@@ -203,6 +203,38 @@
         "x-mutating": true
       }
     },
+    "/charges": {
+      "post": {
+        "operationId": "GetCharges",
+        "summary": "Estimate charges for an order",
+        "description": "Estimate brokerage and statutory charges for one order before it is placed.",
+        "tags": [
+          "account-services"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetChargesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Estimated charges",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetChargesResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/chart": {
       "get": {
         "operationId": "GetChartPreferences",
@@ -319,6 +351,40 @@
             }
           }
         }
+      }
+    },
+    "/discord/notify": {
+      "post": {
+        "operationId": "DiscordNotify",
+        "summary": "Send a Discord message",
+        "description": "Post a message to the Discord channel whose webhook is saved in OpenAlgo.",
+        "tags": [
+          "discord-services"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscordNotifyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Message queued or delivered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscordNotifyResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-mutating": true,
+        "x-notification": true
       }
     },
     "/expiry": {
@@ -1030,7 +1096,7 @@
       "post": {
         "operationId": "PlaceGTTOrder",
         "summary": "Place a GTT order",
-        "description": "Place a Good Till Triggered order that fires a child order when LTP crosses the trigger. OCO requires triggerprice_sl, stoploss, triggerprice_tg and target with triggerprice_sl below triggerprice_tg; on Upstox an OCO opens a position at market first.",
+        "description": "Place a Good Till Triggered order that fires a child order when LTP crosses the trigger. OCO requires triggerprice_sl, stoploss, triggerprice_tg and target with triggerprice_sl below triggerprice_tg; with some brokers an OCO opens a position at market first.",
         "tags": [
           "order-management"
         ],
@@ -1147,6 +1213,127 @@
         }
       }
     },
+    "/portfolio/backtest": {
+      "post": {
+        "operationId": "PortfolioBacktest",
+        "summary": "Backtest a weighted portfolio",
+        "description": "Simulate a weighted portfolio of cash equities and ETFs over past prices. No order is placed.",
+        "tags": [
+          "analytics-services"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortfolioBacktestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Portfolio analysis",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioBacktestResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-timeout-seconds": 180
+      }
+    },
+    "/portfolio/benchmarks": {
+      "get": {
+        "operationId": "PortfolioBenchmarks",
+        "summary": "List benchmark indices",
+        "description": "List the index symbols that can be used as a benchmark, read from the instrument master of the connected broker.",
+        "tags": [
+          "analytics-services"
+        ],
+        "responses": {
+          "200": {
+            "description": "Benchmark indices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioBenchmarksResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/portfolio/holdings": {
+      "post": {
+        "operationId": "PortfolioHoldings",
+        "summary": "Analyze the holdings in the broker account",
+        "description": "Analyze the holdings in the live broker account by running their current weights over past prices.",
+        "tags": [
+          "analytics-services"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortfolioHoldingsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Holdings analysis",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortfolioHoldingsResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-timeout-seconds": 180
+      }
+    },
+    "/portfolio/tearsheet": {
+      "post": {
+        "operationId": "PortfolioTearsheet",
+        "summary": "Render a portfolio tearsheet as HTML",
+        "description": "Run a portfolio backtest and return the full report as one self-contained HTML document.",
+        "tags": [
+          "analytics-services"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PortfolioBacktestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Self-contained HTML report",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "x-timeout-seconds": 180
+      }
+    },
     "/positionbook": {
       "post": {
         "operationId": "GetPositionbook",
@@ -1231,6 +1418,150 @@
             }
           }
         }
+      }
+    },
+    "/sectorrotation": {
+      "post": {
+        "operationId": "SectorRotation",
+        "summary": "Calculate sector rotation",
+        "description": "Compare the relative strength of sectors, or of the symbols you list, with a benchmark index.",
+        "tags": [
+          "analytics-services"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SectorRotationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rotation map",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SectorRotationResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-timeout-seconds": 180
+      }
+    },
+    "/sectorrotation/options": {
+      "get": {
+        "operationId": "SectorOptions",
+        "summary": "List sector rotation options",
+        "description": "List the benchmarks, timeframes, exchanges and sectors that a sector rotation request accepts.",
+        "tags": [
+          "analytics-services"
+        ],
+        "responses": {
+          "200": {
+            "description": "Accepted values",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SectorOptionsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sip/backtest": {
+      "post": {
+        "operationId": "SipBacktest",
+        "summary": "Backtest a SIP",
+        "description": "Simulate a systematic investment plan (SIP), a fixed amount invested at a regular interval, in one symbol. No order is placed.",
+        "tags": [
+          "analytics-services"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SipBacktestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "SIP analysis",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SipBacktestResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-timeout-seconds": 180
+      }
+    },
+    "/sip/frequencies": {
+      "get": {
+        "operationId": "SipFrequencies",
+        "summary": "List SIP frequencies",
+        "description": "List the installment frequencies a SIP backtest supports.",
+        "tags": [
+          "analytics-services"
+        ],
+        "responses": {
+          "200": {
+            "description": "Supported frequencies",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SipFrequenciesResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/slack/notify": {
+      "post": {
+        "operationId": "SlackNotify",
+        "summary": "Send a Slack message",
+        "description": "Post a message to the Slack channel whose webhook is saved in OpenAlgo.",
+        "tags": [
+          "slack-services"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlackNotifyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Message queued or delivered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackNotifyResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-mutating": true,
+        "x-notification": true
       }
     },
     "/splitorder": {
@@ -1651,7 +1982,8 @@
             }
           }
         },
-        "x-mutating": true
+        "x-mutating": true,
+        "x-notification": true
       }
     },
     "/telegram/config": {
@@ -1710,7 +2042,7 @@
       "post": {
         "operationId": "TelegramNotify",
         "summary": "Send a Telegram notification to one user",
-        "description": "Send a message to one OpenAlgo user linked to Telegram. By default it is queued and HTTP 200 means queued, not delivered. Returns 409 when the bot is stopped and 404 when the user is not linked.",
+        "description": "Send a message to one OpenAlgo user linked to Telegram. By default it is queued and HTTP 200 means queued, not delivered. With wait_for_delivery, only the message 'Notification sent successfully' means it was delivered; 'Notification queued for delivery' means the attempt failed, although the status is success. Returns 409 when the bot is stopped and 404 when the user is not linked.",
         "tags": [
           "telegram-services"
         ],
@@ -1736,7 +2068,8 @@
             }
           }
         },
-        "x-mutating": true
+        "x-mutating": true,
+        "x-notification": true
       }
     },
     "/telegram/preferences": {
@@ -1931,6 +2264,22 @@
         }
       }
     },
+    "/telegram/webhook": {
+      "post": {
+        "operationId": "TelegramWebhook",
+        "summary": "Receive a Telegram update",
+        "description": "Called by Telegram with a secret token header, never by an API client.",
+        "tags": [
+          "telegram-services"
+        ],
+        "responses": {
+          "200": {
+            "description": "Update accepted"
+          }
+        },
+        "x-mutating": true
+      }
+    },
     "/ticker/{symbol}": {
       "get": {
         "operationId": "GetTicker",
@@ -2084,7 +2433,8 @@
             }
           }
         },
-        "x-mutating": true
+        "x-mutating": true,
+        "x-notification": true
       }
     }
   },
@@ -2234,7 +2584,11 @@
           },
           "mode": {
             "type": "string",
-            "description": "execution mode, live or analyze (analyzer mode)"
+            "description": "live, analyze (analyzer mode), or semi_auto when the order was queued for approval and not placed"
+          },
+          "pending_order_id": {
+            "type": "integer",
+            "description": "id in the Action Center when the order was queued for approval (Semi-Auto mode) and not placed"
           }
         }
       },
@@ -2421,6 +2775,42 @@
           }
         }
       },
+      "DiscordNotifyRequest": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "text to post, at most 2000 characters",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "wait_for_delivery": {
+            "type": "boolean",
+            "description": "post now and report whether Discord accepted it, instead of queueing",
+            "default": false
+          }
+        }
+      },
+      "DiscordNotifyResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "success or error",
+            "enum": [
+              "success",
+              "error"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "result or error message"
+          }
+        }
+      },
       "Exchange": {
         "type": "string",
         "description": "exchange code",
@@ -2439,7 +2829,8 @@
           "MCX_INDEX",
           "GLOBAL_INDEX",
           "CRYPTO"
-        ]
+        ],
+        "x-open-enum": true
       },
       "GetAnalyzerStatusResponse": {
         "type": "object",
@@ -2478,6 +2869,156 @@
               "total_logs": {
                 "type": "integer",
                 "description": "number of orders logged in analyzer mode"
+              }
+            }
+          }
+        }
+      },
+      "GetChargesRequest": {
+        "type": "object",
+        "required": [
+          "symbol",
+          "exchange",
+          "action",
+          "product",
+          "quantity",
+          "price"
+        ],
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "trading symbol in OpenAlgo format",
+            "minLength": 1,
+            "maxLength": 50
+          },
+          "exchange": {
+            "$ref": "#/components/schemas/Exchange",
+            "description": "exchange code"
+          },
+          "action": {
+            "$ref": "#/components/schemas/Action",
+            "description": "order action"
+          },
+          "product": {
+            "$ref": "#/components/schemas/Product",
+            "description": "product type"
+          },
+          "quantity": {
+            "type": "number",
+            "description": "order quantity, above 0; fractional values allowed only for CRYPTO",
+            "exclusiveMinimum": 0
+          },
+          "price": {
+            "type": "number",
+            "description": "price the order is expected to trade at, above 0; needed for MARKET orders too",
+            "exclusiveMinimum": 0
+          }
+        }
+      },
+      "GetChargesResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "request status",
+            "enum": [
+              "success",
+              "error"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "error message, present on failure"
+          },
+          "data": {
+            "type": "object",
+            "description": "the order and its estimated charges",
+            "properties": {
+              "symbol": {
+                "type": "string",
+                "description": "trading symbol"
+              },
+              "exchange": {
+                "type": "string",
+                "description": "exchange code"
+              },
+              "product": {
+                "type": "string",
+                "description": "product type"
+              },
+              "action": {
+                "type": "string",
+                "description": "BUY or SELL"
+              },
+              "quantity": {
+                "type": "number",
+                "description": "order quantity"
+              },
+              "price": {
+                "type": "number",
+                "description": "price the estimate is based on"
+              },
+              "segment": {
+                "type": "string",
+                "description": "charge segment the order falls in, as named on the server's commissions page"
+              },
+              "trade_value": {
+                "type": "number",
+                "description": "price times quantity, and the contract multiplier where there is one"
+              },
+              "charges": {
+                "type": "object",
+                "description": "estimated charges",
+                "properties": {
+                  "total": {
+                    "type": "number",
+                    "description": "all charges added up"
+                  },
+                  "brokerage": {
+                    "type": "number",
+                    "description": "brokerage under the plan saved on the server"
+                  },
+                  "taxes": {
+                    "type": "object",
+                    "description": "taxes and duties",
+                    "properties": {
+                      "gst": {
+                        "type": "number",
+                        "description": "tax on brokerage and exchange fees"
+                      },
+                      "stt": {
+                        "type": "number",
+                        "description": "transaction tax on the trade"
+                      },
+                      "stamp_duty": {
+                        "type": "number",
+                        "description": "stamp duty"
+                      }
+                    }
+                  },
+                  "other_charges": {
+                    "type": "object",
+                    "description": "exchange and regulator fees",
+                    "properties": {
+                      "transaction": {
+                        "type": "number",
+                        "description": "exchange transaction charge"
+                      },
+                      "clearing": {
+                        "type": "number",
+                        "description": "clearing charge, currently always 0"
+                      },
+                      "ipft": {
+                        "type": "number",
+                        "description": "investor protection fund charge"
+                      },
+                      "sebi_turnover": {
+                        "type": "number",
+                        "description": "regulator turnover fee"
+                      }
+                    }
+                  }
+                }
               }
             }
           }
@@ -2646,7 +3187,8 @@
               "NCDEX",
               "CRYPTO"
             ],
-            "description": "derivatives exchange code"
+            "description": "derivatives exchange code",
+            "x-open-enum": true
           },
           "instrumenttype": {
             "type": "string",
@@ -3521,14 +4063,15 @@
                     "NCDEX",
                     "CRYPTO"
                   ],
-                  "description": "derivatives exchange code"
+                  "description": "derivatives exchange code",
+                  "x-open-enum": true
                 },
                 "underlying_symbol": {
                   "type": "string",
                   "description": "override for the underlying symbol"
                 },
                 "underlying_exchange": {
-                  "type": "string",
+                  "$ref": "#/components/schemas/Exchange",
                   "description": "override for the underlying exchange"
                 }
               }
@@ -3922,7 +4465,7 @@
           },
           "underlying_exchange": {
             "type": "string",
-            "description": "exchange of the underlying quote, e.g. NSE_INDEX"
+            "description": "where the price of the underlying (underlying_ltp) comes from, e.g. NSE_INDEX; not the exchange of the legs"
           },
           "underlying_ltp": {
             "type": "number",
@@ -3968,7 +4511,7 @@
           },
           "chain": {
             "type": "array",
-            "description": "per-strike call and put data",
+            "description": "per-strike call and put data; the legs name no exchange",
             "items": {
               "type": "object",
               "properties": {
@@ -4182,7 +4725,8 @@
               "NCDEX",
               "CRYPTO"
             ],
-            "description": "derivatives exchange code"
+            "description": "derivatives exchange code",
+            "x-open-enum": true
           },
           "interest_rate": {
             "type": "number",
@@ -4200,7 +4744,7 @@
             "description": "override for the underlying symbol, e.g. NIFTY"
           },
           "underlying_exchange": {
-            "type": "string",
+            "$ref": "#/components/schemas/Exchange",
             "description": "override for the underlying exchange, e.g. NSE_INDEX"
           },
           "expiry_time": {
@@ -5649,7 +6193,11 @@
           },
           "mode": {
             "type": "string",
-            "description": "execution mode, live or analyze (analyzer mode)"
+            "description": "live, analyze (analyzer mode), or semi_auto when the order was queued for approval and not placed"
+          },
+          "pending_order_id": {
+            "type": "integer",
+            "description": "id in the Action Center when the order was queued for approval (Semi-Auto mode) and not placed"
           }
         }
       },
@@ -5833,7 +6381,11 @@
           },
           "mode": {
             "type": "string",
-            "description": "execution mode, live or analyze (analyzer mode)"
+            "description": "live, analyze (analyzer mode), or semi_auto when the order was queued for approval and not placed"
+          },
+          "pending_order_id": {
+            "type": "integer",
+            "description": "id in the Action Center when the order was queued for approval (Semi-Auto mode) and not placed"
           }
         }
       },
@@ -5994,7 +6546,11 @@
           },
           "mode": {
             "type": "string",
-            "description": "execution mode, live or analyze (analyzer mode)"
+            "description": "live, analyze (analyzer mode), or semi_auto when the order was queued for approval and not placed"
+          },
+          "pending_order_id": {
+            "type": "integer",
+            "description": "id in the Action Center when the order was queued for approval (Semi-Auto mode) and not placed"
           }
         }
       },
@@ -6080,7 +6636,11 @@
           },
           "mode": {
             "type": "string",
-            "description": "execution mode, live or analyze (analyzer mode)"
+            "description": "live, analyze (analyzer mode), or semi_auto when the order was queued for approval and not placed"
+          },
+          "pending_order_id": {
+            "type": "integer",
+            "description": "id in the Action Center when the order was queued for approval (Semi-Auto mode) and not placed"
           }
         }
       },
@@ -6113,7 +6673,7 @@
           },
           "quantity": {
             "type": "number",
-            "description": "order quantity; fractional values allowed only for CRYPTO",
+            "description": "used only when the target and the open position are both 0: above 0 opens a new trade, 0 places nothing",
             "minimum": 0
           },
           "position_size": {
@@ -6171,7 +6731,541 @@
           },
           "mode": {
             "type": "string",
-            "description": "execution mode, live or analyze (analyzer mode)"
+            "description": "live, analyze (analyzer mode), or semi_auto when the order was queued for approval and not placed"
+          },
+          "pending_order_id": {
+            "type": "integer",
+            "description": "id in the Action Center when the order was queued for approval (Semi-Auto mode) and not placed"
+          }
+        }
+      },
+      "PortfolioBacktestRequest": {
+        "type": "object",
+        "required": [
+          "holdings",
+          "start_date",
+          "end_date"
+        ],
+        "properties": {
+          "holdings": {
+            "type": "array",
+            "description": "1 to 50 holdings, each with an optional exchange (default NSE); only the ratio of the weights matters",
+            "items": {
+              "type": "object",
+              "required": [
+                "symbol",
+                "weight"
+              ],
+              "properties": {
+                "symbol": {
+                  "type": "string",
+                  "description": "cash equity or ETF symbol in OpenAlgo format; each symbol once"
+                },
+                "exchange": {
+                  "type": "string",
+                  "description": "exchange code",
+                  "enum": [
+                    "NSE",
+                    "BSE"
+                  ],
+                  "x-open-enum": true,
+                  "default": "NSE"
+                },
+                "weight": {
+                  "type": "number",
+                  "description": "relative weight, 0 or more; percentages and fractions both work",
+                  "minimum": 0
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 50
+          },
+          "start_date": {
+            "type": "string",
+            "description": "first day, YYYY-MM-DD",
+            "format": "date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "last day, YYYY-MM-DD",
+            "format": "date"
+          },
+          "benchmark": {
+            "type": "string",
+            "description": "index to compare with, e.g. NIFTY (see 'openalgo portfolio benchmarks'); none when omitted"
+          },
+          "benchmark_exchange": {
+            "type": "string",
+            "description": "exchange of the benchmark index",
+            "enum": [
+              "NSE_INDEX",
+              "BSE_INDEX",
+              "GLOBAL_INDEX"
+            ],
+            "x-open-enum": true,
+            "default": "NSE_INDEX"
+          },
+          "rebalance": {
+            "type": "string",
+            "description": "how often to reset to the target weights",
+            "enum": [
+              "never",
+              "monthly",
+              "quarterly",
+              "yearly"
+            ],
+            "default": "never"
+          },
+          "drift_band": {
+            "type": "number",
+            "description": "rebalance when a weight drifts this far, as a fraction from 0 to 0.99 (0.05 is 5 points); 0 is off",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 0.99
+          },
+          "cost_model": {
+            "type": "string",
+            "description": "indian_equity itemizes statutory charges, flat_bps applies --cost-bps",
+            "enum": [
+              "indian_equity",
+              "flat_bps"
+            ],
+            "default": "indian_equity"
+          },
+          "brokerage_pct": {
+            "type": "number",
+            "description": "brokerage as a fraction from 0 to 0.05 (0.001 is 0.1 percent), capped at 20 per order",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 0.05
+          },
+          "cost_exchange": {
+            "type": "string",
+            "description": "exchange whose transaction charge applies",
+            "enum": [
+              "NSE",
+              "BSE"
+            ],
+            "x-open-enum": true,
+            "default": "NSE"
+          },
+          "charges": {
+            "type": "object",
+            "description": "brokerage takes rate, flat or cap; stt, exchange_txn, sebi, stamp_duty take rate, a fraction; other keys are ignored",
+            "additionalProperties": true
+          },
+          "gst_rate": {
+            "type": "number",
+            "description": "tax on taxable charges, as a fraction from 0 to 1; the server uses 0.18 when omitted",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "cost_bps": {
+            "type": "number",
+            "description": "cost in basis points (0 to 1000), used only with --cost-model flat_bps",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "slippage": {
+            "type": "number",
+            "description": "slippage as a fraction of traded value, from 0 to 0.1 (0.001 is 0.1 percent)",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 0.1
+          },
+          "initial_capital": {
+            "type": "number",
+            "description": "starting capital, 1 or more",
+            "default": 100000,
+            "minimum": 1
+          },
+          "risk_free_rate": {
+            "type": "number",
+            "description": "annual risk-free rate as a fraction from 0 to 0.5 (0.06 is 6 percent)",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 0.5
+          },
+          "source": {
+            "type": "string",
+            "description": "price history: db reads Historify on the server, api asks the broker and needs a broker login",
+            "enum": [
+              "db",
+              "api"
+            ],
+            "default": "db"
+          }
+        }
+      },
+      "PortfolioBacktestResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "request status",
+            "enum": [
+              "success",
+              "error"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "error message, present on failure"
+          },
+          "meta": {
+            "type": "object",
+            "description": "run settings: symbols, target_weights, start, end, sessions, orders, source and data_warnings"
+          },
+          "equity": {
+            "type": "array",
+            "description": "portfolio value per session",
+            "items": {
+              "type": "object",
+              "description": "one point: date and value"
+            }
+          },
+          "benchmark_equity": {
+            "type": "array",
+            "description": "benchmark value per session from the same starting capital; empty without a benchmark",
+            "items": {
+              "type": "object",
+              "description": "one point: date and value"
+            }
+          },
+          "metrics": {
+            "type": "object",
+            "description": "cagr, volatility, sharpe, sortino, max_drawdown and more; rates are fractions (0.12 is 12 percent)"
+          },
+          "items": {
+            "type": "array",
+            "description": "result per holding",
+            "items": {
+              "type": "object",
+              "properties": {
+                "symbol": {
+                  "type": "string",
+                  "description": "trading symbol"
+                },
+                "weight_target": {
+                  "type": "number",
+                  "description": "target weight as a fraction of the portfolio"
+                },
+                "weight_final": {
+                  "type": "number",
+                  "description": "weight on the last session as a fraction of the portfolio"
+                },
+                "invested": {
+                  "type": "number",
+                  "description": "capital allocated at the start"
+                },
+                "price_pnl": {
+                  "type": "number",
+                  "description": "profit or loss from price moves, before costs"
+                },
+                "costs": {
+                  "type": "number",
+                  "description": "trading costs paid"
+                },
+                "net_pnl": {
+                  "type": "number",
+                  "description": "profit or loss after costs"
+                },
+                "contribution_pct": {
+                  "type": "number",
+                  "description": "net_pnl as a fraction of the starting capital (0.05 is 5 percent), despite the name"
+                },
+                "symbol_return": {
+                  "type": "number",
+                  "description": "the symbol's own return over the period, as a fraction"
+                }
+              }
+            }
+          },
+          "correlation": {
+            "type": "object",
+            "description": "symbols, their return correlation matrix and the average pairwise correlation"
+          },
+          "diversification": {
+            "type": "object",
+            "description": "concentration (hhi), effective_holdings, largest_weight and diversification_ratio"
+          },
+          "series": {
+            "type": "object",
+            "description": "drawdown, rolling risk, monthly, weekly and yearly returns, seasonality and return quantiles"
+          },
+          "walk_forward": {
+            "type": "object",
+            "description": "the same portfolio over rolling windows, with a summary"
+          },
+          "monte_carlo": {
+            "type": "object",
+            "description": "spread of outcomes from resampled returns, including probability_of_loss"
+          },
+          "rebalancing_sweep": {
+            "type": "object",
+            "description": "the same portfolio under every rebalancing rule, with the best by Sharpe and by return"
+          },
+          "attribution": {
+            "type": "object",
+            "description": "excess return over the benchmark split into selection, allocation and cost effects"
+          },
+          "asset_returns": {
+            "type": "array",
+            "description": "trailing return per holding, as fractions: 1W, 1M, 3M, 1Y, 3Y, 5Y",
+            "items": {
+              "type": "object",
+              "description": "one holding"
+            }
+          },
+          "structure": {
+            "type": "object",
+            "description": "instrument classes and groups of holdings that move together"
+          },
+          "allocation": {
+            "type": "object",
+            "description": "portfolio weights over time and the average weight per holding"
+          },
+          "crisis": {
+            "type": "object",
+            "description": "returns during past market crises the data covers, with a summary"
+          },
+          "health": {
+            "type": "object",
+            "description": "overall score and grade, with the working behind each part"
+          },
+          "costs": {
+            "type": "object",
+            "description": "trading costs by type, the total, and the drag on return as a fraction"
+          },
+          "rebalancing": {
+            "type": "object",
+            "description": "rule, count and dates of rebalances, with their turnover and cost drag"
+          },
+          "insights": {
+            "type": "object",
+            "description": "strengths, weaknesses, opportunities and threats derived from the figures above"
+          }
+        }
+      },
+      "PortfolioBenchmarksResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "request status",
+            "enum": [
+              "success",
+              "error"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "error message, present on failure"
+          },
+          "data": {
+            "type": "array",
+            "description": "index symbols usable as a benchmark",
+            "items": {
+              "type": "object",
+              "properties": {
+                "symbol": {
+                  "type": "string",
+                  "description": "index symbol, for --benchmark"
+                },
+                "exchange": {
+                  "type": "string",
+                  "description": "index exchange, for --benchmark-exchange"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "index name"
+                }
+              }
+            }
+          }
+        }
+      },
+      "PortfolioHoldingsRequest": {
+        "type": "object",
+        "properties": {
+          "lookback_days": {
+            "type": "integer",
+            "description": "days of price history to use, from 60 to 3650",
+            "default": 365,
+            "minimum": 60,
+            "maximum": 3650
+          },
+          "benchmark": {
+            "type": "string",
+            "description": "index to compare with (see 'openalgo portfolio benchmarks'); pass an empty value for none",
+            "default": "NIFTY"
+          },
+          "benchmark_exchange": {
+            "type": "string",
+            "description": "exchange of the benchmark index",
+            "enum": [
+              "NSE_INDEX",
+              "BSE_INDEX",
+              "GLOBAL_INDEX"
+            ],
+            "x-open-enum": true,
+            "default": "NSE_INDEX"
+          },
+          "risk_free_rate": {
+            "type": "number",
+            "description": "annual risk-free rate as a fraction from 0 to 0.5 (0.06 is 6 percent)",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 0.5
+          },
+          "source": {
+            "type": "string",
+            "description": "price history: db reads Historify on the server, api asks the broker",
+            "enum": [
+              "db",
+              "api"
+            ],
+            "default": "db"
+          }
+        }
+      },
+      "PortfolioHoldingsResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "request status",
+            "enum": [
+              "success",
+              "error"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "error message, present on failure"
+          },
+          "summary": {
+            "type": "object",
+            "description": "holdings and their totals",
+            "properties": {
+              "holdings": {
+                "type": "array",
+                "description": "holdings, largest first",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "symbol": {
+                      "type": "string",
+                      "description": "trading symbol"
+                    },
+                    "exchange": {
+                      "type": "string",
+                      "description": "exchange code"
+                    },
+                    "quantity": {
+                      "type": "number",
+                      "description": "quantity held"
+                    },
+                    "average_price": {
+                      "type": "number",
+                      "description": "average buy price, 0 when the broker does not report it"
+                    },
+                    "last_price": {
+                      "type": "number",
+                      "description": "last traded price"
+                    },
+                    "invested": {
+                      "type": "number",
+                      "description": "quantity times average price"
+                    },
+                    "current": {
+                      "type": "number",
+                      "description": "quantity times last price"
+                    },
+                    "pnl": {
+                      "type": "number",
+                      "description": "profit or loss reported by the broker"
+                    },
+                    "pnl_pct": {
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "description": "profit or loss in percent (5 is 5 percent), null without an average price"
+                    },
+                    "weight": {
+                      "type": "number",
+                      "description": "share of the current value, as a fraction"
+                    },
+                    "product": {
+                      "type": "string",
+                      "description": "product type"
+                    }
+                  }
+                }
+              },
+              "weights": {
+                "type": "object",
+                "description": "weight per symbol in percent"
+              },
+              "invested": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "total cost, null when a holding has no average price"
+              },
+              "current": {
+                "type": "number",
+                "description": "total current value"
+              },
+              "pnl": {
+                "type": "number",
+                "description": "total profit or loss"
+              },
+              "pnl_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "total profit or loss in percent, null when a holding has no average price"
+              },
+              "has_cost_basis": {
+                "type": "boolean",
+                "description": "true when every holding has an average price"
+              },
+              "count": {
+                "type": "integer",
+                "description": "number of holdings"
+              }
+            }
+          },
+          "analysis": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "same shape as 'openalgo portfolio backtest'; null when it failed (analysis_error) or had nothing to analyze (skipped)"
+          },
+          "analysis_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "why the analysis failed; also null when no holding could be analyzed, see skipped"
+          },
+          "skipped": {
+            "type": "array",
+            "description": "symbols listed in summary but left out of the analysis because their exchange is not supported",
+            "items": {
+              "type": "string"
+            }
+          },
+          "meta": {
+            "type": "object",
+            "description": "lookback_days, start, end and the basis of the analysis"
           }
         }
       },
@@ -6284,6 +7378,672 @@
                 }
               }
             }
+          }
+        }
+      },
+      "SectorOptionsResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "request status",
+            "enum": [
+              "success",
+              "error"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "error message, present on failure"
+          },
+          "data": {
+            "type": "object",
+            "description": "accepted values",
+            "properties": {
+              "benchmarks": {
+                "type": "array",
+                "description": "indices accepted by --benchmark",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "symbol": {
+                      "type": "string",
+                      "description": "trading symbol"
+                    },
+                    "exchange": {
+                      "type": "string",
+                      "description": "exchange code"
+                    },
+                    "label": {
+                      "type": "string",
+                      "description": "display name"
+                    }
+                  }
+                }
+              },
+              "timeframes": {
+                "type": "array",
+                "description": "values accepted by --timeframe",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "exchanges": {
+                "type": "array",
+                "description": "exchanges accepted in --instruments",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "max_instruments": {
+                "type": "integer",
+                "description": "most symbols allowed in one request"
+              },
+              "sectors": {
+                "type": "array",
+                "description": "sectors used when --instruments is omitted",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "symbol": {
+                      "type": "string",
+                      "description": "trading symbol"
+                    },
+                    "exchange": {
+                      "type": "string",
+                      "description": "exchange code"
+                    },
+                    "label": {
+                      "type": "string",
+                      "description": "display name"
+                    }
+                  }
+                }
+              },
+              "optional_sectors": {
+                "type": "array",
+                "description": "further sectors that not every broker publishes",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "symbol": {
+                      "type": "string",
+                      "description": "trading symbol"
+                    },
+                    "exchange": {
+                      "type": "string",
+                      "description": "exchange code"
+                    },
+                    "label": {
+                      "type": "string",
+                      "description": "display name"
+                    }
+                  }
+                }
+              },
+              "max_tail": {
+                "type": "integer",
+                "description": "most points returned in each tail"
+              }
+            }
+          }
+        }
+      },
+      "SectorRotationRequest": {
+        "type": "object",
+        "properties": {
+          "benchmark": {
+            "type": "string",
+            "description": "index to measure against",
+            "enum": [
+              "NIFTY",
+              "NIFTY500",
+              "BANKNIFTY",
+              "SENSEX",
+              "NIFTYNXT50",
+              "MIDCPNIFTY",
+              "FINNIFTY"
+            ],
+            "default": "NIFTY",
+            "x-open-enum": true
+          },
+          "timeframe": {
+            "type": "string",
+            "description": "length of one bar",
+            "enum": [
+              "daily",
+              "weekly"
+            ],
+            "default": "daily"
+          },
+          "source": {
+            "type": "string",
+            "description": "price history: db reads Historify on the server, api asks the broker and needs a broker login",
+            "enum": [
+              "db",
+              "api"
+            ],
+            "default": "db"
+          },
+          "instruments": {
+            "type": "array",
+            "description": "up to 40 symbols, each with an optional label; the default sectors when omitted",
+            "items": {
+              "type": "object",
+              "required": [
+                "symbol",
+                "exchange"
+              ],
+              "properties": {
+                "symbol": {
+                  "type": "string",
+                  "description": "trading symbol",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "exchange": {
+                  "type": "string",
+                  "description": "cash or index exchange",
+                  "enum": [
+                    "NSE",
+                    "BSE",
+                    "NSE_INDEX",
+                    "BSE_INDEX",
+                    "MCX_INDEX",
+                    "GLOBAL_INDEX"
+                  ],
+                  "x-open-enum": true
+                },
+                "label": {
+                  "type": "string",
+                  "description": "display name",
+                  "maxLength": 64
+                }
+              }
+            },
+            "maxItems": 40
+          }
+        }
+      },
+      "SectorRotationResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "request status",
+            "enum": [
+              "success",
+              "error"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "error message, present on failure"
+          },
+          "data": {
+            "type": "object",
+            "description": "the rotation map",
+            "properties": {
+              "benchmark": {
+                "type": "string",
+                "description": "benchmark symbol"
+              },
+              "benchmark_exchange": {
+                "type": "string",
+                "description": "benchmark exchange"
+              },
+              "benchmark_label": {
+                "type": "string",
+                "description": "benchmark display name"
+              },
+              "timeframe": {
+                "type": "string",
+                "description": "daily or weekly"
+              },
+              "source": {
+                "type": "string",
+                "description": "db or api"
+              },
+              "as_of": {
+                "type": "string",
+                "description": "date of the latest bar used"
+              },
+              "max_tail": {
+                "type": "integer",
+                "description": "most points returned in each tail"
+              },
+              "instruments": {
+                "type": "array",
+                "description": "symbols placed on the map",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "symbol": {
+                      "type": "string",
+                      "description": "trading symbol"
+                    },
+                    "exchange": {
+                      "type": "string",
+                      "description": "exchange code"
+                    },
+                    "label": {
+                      "type": "string",
+                      "description": "display name"
+                    },
+                    "quadrant": {
+                      "type": "string",
+                      "description": "leading, weakening, lagging or improving"
+                    },
+                    "rs_ratio": {
+                      "type": "number",
+                      "description": "relative strength against the benchmark; 100 or more is stronger"
+                    },
+                    "rs_momentum": {
+                      "type": "number",
+                      "description": "momentum of rs_ratio; 100 or more is rising"
+                    },
+                    "bars_in_quadrant": {
+                      "type": "integer",
+                      "description": "bars in a row spent in the current quadrant"
+                    },
+                    "tail": {
+                      "type": "array",
+                      "description": "recent path: date, rs_ratio and rs_momentum, oldest first",
+                      "items": {
+                        "type": "object",
+                        "description": "one bar"
+                      }
+                    }
+                  }
+                }
+              },
+              "unavailable": {
+                "type": "array",
+                "description": "symbols that could not be placed, each with a reason",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "symbol": {
+                      "type": "string",
+                      "description": "trading symbol"
+                    },
+                    "exchange": {
+                      "type": "string",
+                      "description": "exchange code"
+                    },
+                    "label": {
+                      "type": "string",
+                      "description": "display name"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "why the symbol is missing"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "SipBacktestRequest": {
+        "type": "object",
+        "required": [
+          "symbol",
+          "start_date",
+          "end_date",
+          "amount"
+        ],
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "cash equity or ETF symbol in OpenAlgo format",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "exchange": {
+            "type": "string",
+            "description": "exchange code",
+            "enum": [
+              "NSE",
+              "BSE"
+            ],
+            "x-open-enum": true,
+            "default": "NSE"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "day the plan starts, YYYY-MM-DD; the first installment is on or after it",
+            "format": "date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "last day, YYYY-MM-DD; at most 30 years after the start",
+            "format": "date"
+          },
+          "amount": {
+            "type": "number",
+            "description": "amount per installment before any step-up, from 1 to 10000000",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "frequency": {
+            "type": "string",
+            "description": "installment frequency",
+            "enum": [
+              "monthly",
+              "fortnightly",
+              "weekly",
+              "quarterly"
+            ],
+            "default": "monthly"
+          },
+          "day_of_month": {
+            "type": "integer",
+            "description": "day for monthly and quarterly installments, from 1 to 28",
+            "default": 1,
+            "minimum": 1,
+            "maximum": 28
+          },
+          "step_up_percent": {
+            "type": "number",
+            "description": "yearly increase of the installment, in percent from 0 to 100",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 100
+          },
+          "brokerage_percent": {
+            "type": "number",
+            "description": "brokerage in percent from 0 to 5 (0.1 is 0.1 percent), capped at 20 per installment",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 5
+          },
+          "brokerage_flat": {
+            "type": "number",
+            "description": "flat brokerage per installment, from 0 to 10000; replaces --brokerage-percent when above 0",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "cost_model": {
+            "type": "string",
+            "description": "indian_equity itemizes statutory charges, flat_bps applies --cost-bps",
+            "enum": [
+              "indian_equity",
+              "flat_bps"
+            ],
+            "default": "indian_equity"
+          },
+          "cost_exchange": {
+            "type": "string",
+            "description": "exchange whose transaction charge applies",
+            "enum": [
+              "NSE",
+              "BSE"
+            ],
+            "x-open-enum": true,
+            "default": "NSE"
+          },
+          "charges": {
+            "type": "object",
+            "description": "brokerage takes rate, flat or cap; stt, exchange_txn, sebi, stamp_duty take rate, a fraction; other keys are ignored",
+            "additionalProperties": true
+          },
+          "gst_rate": {
+            "type": "number",
+            "description": "tax on taxable charges, as a fraction from 0 to 1; the server uses 0.18 when omitted",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "cost_bps": {
+            "type": "number",
+            "description": "cost in basis points (0 to 1000), used only with --cost-model flat_bps",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "slippage": {
+            "type": "number",
+            "description": "slippage as a fraction of traded value, from 0 to 0.1 (0.001 is 0.1 percent)",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 0.1
+          },
+          "benchmark": {
+            "type": "string",
+            "description": "index to run the same plan in, e.g. NIFTY (see 'openalgo portfolio benchmarks'); none when omitted",
+            "maxLength": 64
+          },
+          "benchmark_exchange": {
+            "type": "string",
+            "description": "exchange of the benchmark index",
+            "enum": [
+              "NSE_INDEX",
+              "BSE_INDEX",
+              "GLOBAL_INDEX"
+            ],
+            "x-open-enum": true,
+            "default": "NSE_INDEX"
+          },
+          "source": {
+            "type": "string",
+            "description": "price history: db reads Historify on the server, api asks the broker and needs a broker login",
+            "enum": [
+              "db",
+              "api"
+            ],
+            "default": "db"
+          },
+          "include_grids": {
+            "type": "boolean",
+            "description": "include rolling returns, heatmaps and crisis tables, which take most of the time",
+            "default": true
+          }
+        }
+      },
+      "SipBacktestResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "request status",
+            "enum": [
+              "success",
+              "error"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "error message, present on failure"
+          },
+          "request": {
+            "type": "object",
+            "description": "the plan that was simulated"
+          },
+          "headline": {
+            "type": "object",
+            "description": "invested, final_value, gain, xirr, absolute_return, charges and more; rates are fractions (0.12 is 12 percent)"
+          },
+          "underwater": {
+            "type": "object",
+            "description": "how long the value was below the money paid in, and the worst shortfall"
+          },
+          "drawdown": {
+            "type": "object",
+            "description": "largest fall from a peak, its recovery, and the curve"
+          },
+          "yearly": {
+            "type": "array",
+            "description": "result per calendar year",
+            "items": {
+              "type": "object",
+              "properties": {
+                "year": {
+                  "type": "integer",
+                  "description": "calendar year"
+                },
+                "invested_during_year": {
+                  "type": "number",
+                  "description": "money paid in during the year, not counting its first session"
+                },
+                "invested_to_date": {
+                  "type": "number",
+                  "description": "money paid in up to the end of the year"
+                },
+                "value": {
+                  "type": "number",
+                  "description": "value at the end of the year"
+                },
+                "gain": {
+                  "type": "number",
+                  "description": "value minus money paid in to date"
+                },
+                "change": {
+                  "type": "number",
+                  "description": "change in value during the year, not counting new money"
+                }
+              }
+            }
+          },
+          "monthly_heatmap": {
+            "type": "object",
+            "description": "return per month with new money removed, as fractions"
+          },
+          "lumpsum": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "the same total invested on the first day, for comparison"
+          },
+          "charges": {
+            "type": "object",
+            "description": "total, per installment, drag as a fraction of the money invested, and a breakdown"
+          },
+          "frequency_comparison": {
+            "type": "array",
+            "description": "the same yearly amount invested at each frequency",
+            "items": {
+              "type": "object",
+              "description": "one frequency"
+            }
+          },
+          "curves": {
+            "type": "object",
+            "description": "value and invested amount per session"
+          },
+          "installments": {
+            "type": "array",
+            "description": "requested date, executed date and amount of each installment",
+            "items": {
+              "type": "object",
+              "description": "one installment"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "description": "data problems found while loading prices",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rolling_xirr": {
+            "type": "array",
+            "description": "returns of every 1, 3, 5, 7 and 10 year window; only with grids",
+            "items": {
+              "type": "object",
+              "description": "one window length"
+            }
+          },
+          "start_date_heatmap": {
+            "type": "object",
+            "description": "return by start month and holding period; only with grids"
+          },
+          "crisis": {
+            "type": "object",
+            "description": "starting in a past crisis compared with waiting for its end; only with grids"
+          },
+          "sip_date_heatmap": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "return by day of month; only with grids, null for weekly and fortnightly plans"
+          },
+          "benchmark": {
+            "type": "object",
+            "description": "the same plan in the benchmark index, or an error field; only with a benchmark"
+          }
+        }
+      },
+      "SipFrequenciesResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "request status",
+            "enum": [
+              "success",
+              "error"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "error message, present on failure"
+          },
+          "data": {
+            "type": "array",
+            "description": "supported frequencies",
+            "items": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "string",
+                  "description": "value for --frequency"
+                },
+                "label": {
+                  "type": "string",
+                  "description": "display name"
+                }
+              }
+            }
+          }
+        }
+      },
+      "SlackNotifyRequest": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "text to post, at most 4000 characters",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "wait_for_delivery": {
+            "type": "boolean",
+            "description": "post now and report whether Slack accepted it, instead of queueing",
+            "default": false
+          }
+        }
+      },
+      "SlackNotifyResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "success or error",
+            "enum": [
+              "success",
+              "error"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "result or error message"
           }
         }
       },
@@ -6412,7 +8172,11 @@
           },
           "mode": {
             "type": "string",
-            "description": "execution mode, live or analyze (analyzer mode)"
+            "description": "live, analyze (analyzer mode), or semi_auto when the order was queued for approval and not placed"
+          },
+          "pending_order_id": {
+            "type": "integer",
+            "description": "id in the Action Center when the order was queued for approval (Semi-Auto mode) and not placed"
           }
         }
       },
@@ -8227,7 +9991,7 @@
           },
           "wait_for_delivery": {
             "type": "boolean",
-            "description": "wait for an immediate delivery attempt instead of queueing",
+            "description": "send now instead of queueing; delivered only if the reply's message is 'Notification sent successfully'",
             "default": false
           }
         }

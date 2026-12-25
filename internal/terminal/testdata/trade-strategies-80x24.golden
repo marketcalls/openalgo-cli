@@ -1,0 +1,24 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR          06:00:00 UTC 
+ 1  2  3  4  5  6 [7 Strategies]                                                
+┏━ [Strategies]  Runs  0s ago ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   NAME              STATE    KIND         UNDERLYING  TIMES  LIVE RUNS       ┃
+┃ > Morning straddle  running  by hand      NIFTY              allowed         ┃
+┃   Breakout          stopped  on a signal                     not allowed     ┃
+┃   Evening           stopped  by hand                         not allowed     ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ NFO:NIFTY29DEC2624500PE is in the basket.                                      
+ b buy   s sell   S start   X stop   tab pane   h hide   : commands   ? keys    

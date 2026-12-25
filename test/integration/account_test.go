@@ -40,3 +40,18 @@ func TestAccountMargin(t *testing.T) {
 	openalgoJSONOrStructuredError(t, "account", "margin",
 		"--positions", `[{"symbol":"SBIN","exchange":"NSE","action":"BUY","quantity":"1","product":"CNC","pricetype":"MARKET"}]`)
 }
+
+func TestAccountCharges(t *testing.T) {
+	t.Parallel()
+	// Worked out on the server; a structured error means SBIN is not in the
+	// instrument master.
+	resp, ok := openalgoJSONOrStructuredError(t, "account", "charges",
+		"--symbol", "SBIN", "--exchange", "NSE", "--action", "BUY", "--product", "CNC", "--quantity", "10", "--price", "800")
+	if !ok {
+		return
+	}
+	data, _ := resp["data"].(map[string]any)
+	requireFields(t, data, "segment", "trade_value", "charges")
+	charges, _ := data["charges"].(map[string]any)
+	requireFields(t, charges, "total", "brokerage", "taxes", "other_charges")
+}

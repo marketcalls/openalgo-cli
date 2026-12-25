@@ -9,7 +9,15 @@ permissions:
   contents: write
 
 jobs:
+  # The tag is tested again as it is: a push to main and its tag can be minutes apart.
+  test:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  # Makes a draft with the archives. A person checks it and publishes it.
   release:
+    needs: test
     runs-on: ubuntu-latest
     env:
       HOMEBREW_TAP_APP_ID: ${{ secrets.HOMEBREW_TAP_APP_ID }}
@@ -21,7 +29,8 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: "1.26.x"
+          check-latest: true
 
       - id: homebrew-tap-token
         if: ${{ env.HOMEBREW_TAP_APP_ID != '' && env.HOMEBREW_TAP_APP_PRIVATE_KEY != '' }}
@@ -39,4 +48,6 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Two tags can sit on one commit, a release candidate and the release.
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           HOMEBREW_TAP_TOKEN: ${{ steps.homebrew-tap-token.outputs.token }}

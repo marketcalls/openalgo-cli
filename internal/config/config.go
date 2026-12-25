@@ -135,6 +135,11 @@ func ValidateProfileName(name string) error {
 	if !profileNameRe.MatchString(name) {
 		return fmt.Errorf("invalid profile name %q\nHint: use up to 64 letters, digits, '_', '.' or '-', not starting with '.' or '-'", name)
 	}
+	// Where Windows keeps a name for a device, such as "con" for the console, the API
+	// key would go there instead of into a file.
+	if !filepath.IsLocal(name + ".yaml") {
+		return fmt.Errorf("invalid profile name %q\nHint: Windows keeps this name for a device, so choose another one", name)
+	}
 	return nil
 }
 

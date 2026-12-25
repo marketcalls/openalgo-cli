@@ -1,0 +1,24 @@
+ broker1 │ [1;7m LIVE [m │ [1mNIFTY[m NFO 24,512.40 │ 29DEC26 │ NRML │ feed ok   day +1,840 
+[1;7m WATCHING ONLY  The other terminal has ended, no stop runs. Quit, start again.  [m
+┌─[1m CALL 24500 (chart) [m───┬─[1m STRIKES [m─ at the money ───┬─[1m PUT 24500 [m────────────┐
+│ last [1m    112.35[m        │    172.10  24400     58.20 │ last [1m     98.60[m        │
+│ bid      112.30        │    140.25  24450     76.40 │ bid       98.55        │
+│ ask      112.40        │[1;7m>   112.35 *24500     98.60<[m│ ask       98.65        │
+│ Up    buy (off)        │     88.10  24550    124.30 │ Right buy (off)        │
+│ Down  sell (off)       │     67.40  24600    153.70 │ Left  sell (off)       │
+├─[1m POSITION [m───────── QTY ─── ENTRY ─────── P&L ──── STOP ── TARGET ───────────┤
+│[1;7m > 24500 CE      [m[1m   +130[m    108.20     +539.50        --        --            │
+│   [1mno stop runs, the terminal that ran it has ended[m                           │
+│                                                                              │
+│                                                                              │
+├─[1m LAST ORDERS [m─── QTY ──────── FOR ─── STATE ───────── AVERAGE ─ SLIP ── TOOK ┤
+│ no order in this session                                                     │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+├─ MESSAGES ───────────────────────────────────────────────────────────────────┤
+│[1;7m ALARM  THE OTHER TERMINAL HAS ENDED. The terminal that traded this account (…[m│
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ [1m[ ][m strike  [1m+ -[m lots  [1mx[m close  [1mh[m half  [1mr[m reverse  [1mF6[m close all  [1mF7[m cancel      
+ [1mTab[m next  [1ms[m stops  [1m/[m symbol  [1me[m expiry  [1mp[m product  [1mc[m chart  [1m?[m help  [1mq[m quit      

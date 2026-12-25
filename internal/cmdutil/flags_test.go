@@ -250,6 +250,7 @@ func TestFlagUsage(t *testing.T) {
 		{api.FlagDef{Description: "product type", Type: "string", Completions: []string{"MIS", "CNC"}}, "MIS", "product type (one of: MIS, CNC; server default: MIS)"},
 		{api.FlagDef{Description: "strategy", Type: "string", Required: true, CLIDefault: true}, "", "strategy"},
 		{api.FlagDef{Description: "legs", Type: "array", Completions: []string{"NSE"}}, "", "legs"},
+		{api.FlagDef{Description: "exchange code", Type: "string", Required: true, Open: true, Completions: []string{"NSE", "BSE"}}, "", "exchange code (required; known: NSE, BSE; other values are sent as typed)"},
 	}
 	for _, tt := range tests {
 		if got := FlagUsage(tt.def, tt.server); got != tt.want {
@@ -281,5 +282,23 @@ func TestCheckEnum(t *testing.T) {
 	_ = cmd.Flags().Set("action", "FOO")
 	if err := CheckEnum(cmd, def); err == nil || !strings.Contains(err.Error(), "BUY, SELL") {
 		t.Errorf("CheckEnum(FOO) = %v, want error listing values", err)
+	}
+}
+
+func TestCheckEnum_OpenListAcceptsUnknownValue(t *testing.T) {
+	def := api.FlagDef{Name: "exchange", Type: "string", Open: true, Completions: []string{"NSE", "BSE"}}
+	cmd := &cobra.Command{Use: "test"}
+	RegisterFlags(cmd, []api.FlagDef{def}, "", nil)
+	for _, v := range []string{"nse", "NEWEX"} {
+		_ = cmd.Flags().Set("exchange", v)
+		if err := CheckEnum(cmd, def); err != nil {
+			t.Errorf("CheckEnum(%s) = %v, want nil for an open list", v, err)
+		}
+	}
+	if got := CanonicalEnum("nse", def.Completions); got != "NSE" {
+		t.Errorf("known code = %q, want letter case corrected to NSE", got)
+	}
+	if got := CanonicalEnum("NewEx", def.Completions); got != "NewEx" {
+		t.Errorf("unknown code = %q, want it unchanged", got)
 	}
 }

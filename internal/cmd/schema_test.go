@@ -95,3 +95,11 @@ func TestPrintCommandSchema_NoOp(t *testing.T) {
 		t.Error("expected error for a command without an op")
 	}
 }
+
+func TestPrintCommandSchema_NonJSONReply(t *testing.T) {
+	c := &cobra.Command{Use: "tearsheet", Annotations: map[string]string{"op": "PortfolioTearsheet"}}
+	err := printCommandSchema(c)
+	if err == nil || !strings.Contains(err.Error(), "does not return JSON") {
+		t.Errorf("err = %v, want it to say the reply is not JSON", err)
+	}
+}

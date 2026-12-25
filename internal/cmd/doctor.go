@@ -19,8 +19,12 @@ var doctorCmd = &cobra.Command{
 	Use:   "doctor",
 	Short: "Check CLI configuration and connectivity",
 	Long: `Run diagnostic checks on your OpenAlgo CLI setup: config files, credentials,
-server connectivity (ping), analyzer (sandbox) mode, the WebSocket URL, and
-available updates.`,
+server connectivity (ping), analyzer (sandbox) mode, the WebSocket URL,
+available updates, and the skill for coding agents.
+
+The server refuses a wrong API key and an ended broker session with the same
+error. When the ping is refused, doctor checks the key on its own and says
+which of the two it is.`,
 	Example: `  openalgo doctor
   openalgo doctor --profile office`,
 	Args: cobra.NoArgs,
@@ -90,8 +94,15 @@ func runDoctor(w io.Writer, profile string, checkUpdate bool) error {
 	data, err := c.Post("/ping", nil)
 	if err != nil {
 		allOK = printCheck(w, false, "ping: "+err.Error())
-		if apiErr, ok := err.(*client.APIError); ok && apiErr.Hint() != "" {
-			fmt.Fprintf(w, "         %s\n", apiErr.Hint())
+		var apiErr *client.APIError
+		if errors.As(err, &apiErr) {
+			hint := apiErr.Hint()
+			if apiErr.ExitCode() == client.ExitAuthError {
+				hint = explainRefusedPing(c)
+			}
+			if hint != "" {
+				fmt.Fprintf(w, "         %s\n", hint)
+			}
 		}
 	} else {
 		var pong struct {
@@ -132,6 +143,23 @@ func runDoctor(w io.Writer, profile string, checkUpdate bool) error {
 	return doctorResult(w, allOK)
 }
 
+// explainRefusedPing tells a wrong API key from an ended broker session,
+// which /ping refuses alike. The benchmark list needs a valid key but no
+// broker session. A server that predates it answers 404.
+func explainRefusedPing(c *client.Client) string {
+	_, err := c.Get("/portfolio/benchmarks", nil)
+	if err == nil {
+		return "API key is valid, broker is not logged in. Log in to your broker in the OpenAlgo dashboard; broker sessions usually end daily."
+	}
+	var apiErr *client.APIError
+	// Status is only set by OpenAlgo's own answer. A 403 without it comes from
+	// something in front, such as an IP ban, and says nothing about the key.
+	if errors.As(err, &apiErr) && apiErr.ExitCode() == client.ExitAuthError && apiErr.Status != "" {
+		return "API key is wrong. Copy it from API Key in the OpenAlgo dashboard and run `openalgo profile login`."
+	}
+	return "Unknown cause: the API key could not be checked on its own. Check the broker login in the OpenAlgo dashboard first, as broker sessions usually end daily, then the key."
+}
+
 // analyzerDescription renders the /analyzer response as a single line.
 func analyzerDescription(data []byte) string {
 	var st struct {
@@ -158,7 +186,9 @@ func printCheck(w io.Writer, ok bool, msg string) bool {
 	return ok
 }
 
+// doctorResult ends every report, however early the checks stopped.
 func doctorResult(w io.Writer, allOK bool) error {
+	printSkillState(w)
 	fmt.Fprintln(w)
 	if allOK {
 		color.New(color.FgGreen).Fprintln(w, "All checks passed.")

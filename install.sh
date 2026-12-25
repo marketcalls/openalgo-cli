@@ -6,6 +6,7 @@
 # Environment overrides:
 #   OPENALGO_CLI_VERSION   release tag to install (default: latest), e.g. v0.0.1
 #   OPENALGO_INSTALL_DIR   install directory (default: /usr/local/bin, or ~/.local/bin if not writable)
+#   OPENALGO_NO_SKILL      set to 1 to skip installing the skill for coding agents
 set -eu
 
 REPO="marketcalls/openalgo-cli"
@@ -54,6 +55,20 @@ latest_tag() {
 	printf '%s' "$tag" | tr -d '\r'
 }
 
+# check_macos stops where the program would not start. v0.0.3 was the last version for
+# macOS 11.
+check_macos() {
+	case "$num" in 0.0.*) return 0 ;; esac
+	macos=$(sw_vers -productVersion 2>/dev/null) || macos=""
+	case "${macos%%.*}" in
+	"" | *[!0-9]*) return 0 ;; # not known, so the system has to decide
+	esac
+	[ "${macos%%.*}" -lt 12 ] || return 0
+	err "OpenAlgo CLI $version needs macOS 12 or newer, and this is macOS $macos. Nothing was changed.
+To install the last version for macOS 11:
+  curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | OPENALGO_CLI_VERSION=v0.0.3 sh"
+}
+
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
 case "$os" in
 darwin | linux) ;;
@@ -66,13 +81,35 @@ x86_64 | amd64) arch="amd64" ;;
 arm64 | aarch64) arch="arm64" ;;
 *) err "unsupported architecture: $arch" ;;
 esac
+# A terminal that runs translated on Apple silicon calls the computer an Intel one.
+if [ "$os/$arch" = darwin/amd64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
+	arch="arm64"
+fi
 
 version="${OPENALGO_CLI_VERSION:-}"
 if [ -z "$version" ]; then
 	version=$(latest_tag)
 	[ -n "$version" ] || err "could not determine the latest release; set OPENALGO_CLI_VERSION"
 fi
+case "$version" in
+[0-9]*) version="v$version" ;;
+esac
 num="${version#v}"
+[ "$os" != darwin ] || check_macos
+
+# Before the download, so that a folder that cannot be used costs no time.
+dir="${OPENALGO_INSTALL_DIR:-}"
+if [ -z "$dir" ]; then
+	if [ -w /usr/local/bin ]; then
+		dir=/usr/local/bin
+	else
+		dir="$HOME/.local/bin"
+	fi
+fi
+if ! mkdir -p "$dir" || ! [ -w "$dir" ]; then
+	err "cannot write to $dir. Set OPENALGO_INSTALL_DIR to a folder of yours, or run this with sudo"
+fi
+dir=$(CDPATH="" cd -- "$dir" && pwd)
 
 archive="openalgo-cli_${num}_${os}_${arch}.tar.gz"
 base="https://github.com/$REPO/releases/download/$version"
@@ -95,20 +132,59 @@ fi
 
 tar -xzf "$tmp/$archive" -C "$tmp" "$BINARY"
 
-dir="${OPENALGO_INSTALL_DIR:-}"
-if [ -z "$dir" ]; then
-	if [ -w /usr/local/bin ]; then
-		dir=/usr/local/bin
-	else
-		dir="$HOME/.local/bin"
-	fi
-fi
-mkdir -p "$dir"
-install -m 0755 "$tmp/$BINARY" "$dir/$BINARY"
+# The new file takes the place of the old one in one step. A window that is still open
+# goes on with the old one, and a full disk leaves it as it was.
+new="$dir/.$BINARY.new.$$"
+trap 'rm -rf "$tmp" "$new"' EXIT
+install -m 0755 "$tmp/$BINARY" "$new"
+mv -f "$new" "$dir/$BINARY"
 
 echo "Installed $BINARY $version to $dir/$BINARY"
+
+# path_line prints what to run once, so that every new terminal window finds the folder.
+path_line() {
+	case "${SHELL:-}" in
+	*/fish)
+		echo "fish_add_path '$dir'"
+		return
+		;;
+	*/zsh) file=.zshrc ;;
+	*/bash) if [ "$os" = darwin ]; then file=.bash_profile; else file=.bashrc; fi ;;
+	*) file=.profile ;;
+	esac
+	echo "echo 'export PATH=\"$dir:\$PATH\"' >> ~/$file"
+}
+
+# How to start it from this window.
+run="$BINARY"
 case ":$PATH:" in
-*":$dir:"*) ;;
-*) echo "Note: $dir is not on your PATH. Add it with: export PATH=\"$dir:\$PATH\"" ;;
+*":$dir:"*)
+	first=$(command -v "$BINARY" || true)
+	if [ -n "$first" ] && [ "$first" != "$dir/$BINARY" ] && ! cmp -s "$first" "$dir/$BINARY"; then
+		echo "Note: this shell finds another $BINARY first: $first"
+		run="$dir/$BINARY"
+	fi
+	;;
+*)
+	echo "Note: $dir is not on your PATH yet. Run this once, then open a new terminal window:"
+	echo "  $(path_line)"
+	run="$dir/$BINARY"
+	;;
 esac
-echo "Next: openalgo profile login"
+
+# Teach the coding agents on this machine to use the CLI. The install is
+# already done, so nothing here may fail it. Releases without the skill
+# command are left alone.
+if [ "${OPENALGO_NO_SKILL:-0}" = 0 ] && "$dir/$BINARY" skill --help >/dev/null 2>&1 </dev/null; then
+	if [ -n "${SUDO_USER:-}" ] && [ "$(id -u)" = 0 ]; then
+		echo "Note: to install the skill for coding agents, run this without sudo: $run skill install"
+	else
+		"$dir/$BINARY" skill install </dev/null ||
+			echo "Note: the skill for coding agents was not installed. To try again: $run skill install"
+	fi
+fi
+if [ -d "${OPENALGO_CONFIG_DIR:-$HOME/.config/openalgo}/profiles" ]; then
+	echo "What is new: https://github.com/$REPO/releases/tag/$version"
+else
+	echo "Next: $run profile login"
+fi

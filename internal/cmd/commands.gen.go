@@ -10,8 +10,8 @@ import (
 
 var accountCmd = &cobra.Command{
 	Use:   "account",
-	Short: "Account funds, holdings, and margin",
-	Long:  "View available funds and collateral, delivery holdings with P&L, and calculate margin for a basket of positions.",
+	Short: "Account funds, holdings, margin, and charges",
+	Long:  "View available funds and collateral, delivery holdings with P&L, calculate margin for a basket of positions, and estimate the charges of an order.",
 }
 
 var analyzerCmd = &cobra.Command{
@@ -22,14 +22,20 @@ var analyzerCmd = &cobra.Command{
 
 var chartCmd = &cobra.Command{
 	Use:   "chart",
-	Short: "Chart workspace preferences",
-	Long:  "Read and update the chart workspace preferences stored for the API key.",
+	Short: "Open charts and manage chart preferences",
+	Long:  "Open a symbol's chart in the browser with 'openalgo chart open', and read or update the chart workspace preferences stored for the API key.",
 }
 
 var dataCmd = &cobra.Command{
 	Use:   "data",
 	Short: "Market data: quotes, depth, and history",
 	Long:  "Real-time quotes and market depth, historical candles, and the intervals supported by the connected broker. For continuous updates use 'openalgo stream'.",
+}
+
+var discordCmd = &cobra.Command{
+	Use:   "discord",
+	Short: "Discord notifications",
+	Long:  "Post messages to the Discord channel whose webhook is saved in OpenAlgo.",
 }
 
 var gttCmd = &cobra.Command{
@@ -61,10 +67,34 @@ var pingCmd = &cobra.Command{
 	Short: "Check that the API key resolves to an active broker session",
 }
 
+var portfolioCmd = &cobra.Command{
+	Use:   "portfolio",
+	Short: "Backtest a portfolio and analyze holdings",
+	Long:  "Backtest a weighted portfolio, export the result as an HTML report, and analyze the holdings in the broker account. Nothing here places an order.",
+}
+
 var positionCmd = &cobra.Command{
 	Use:   "position",
 	Short: "View and close positions",
 	Long:  "List the day's positions, look up the net open quantity for one symbol, or square off every open position.",
+}
+
+var sectorCmd = &cobra.Command{
+	Use:   "sector",
+	Short: "Sector rotation against a benchmark",
+	Long:  "Show which sectors, or symbols you choose, are stronger or weaker than a benchmark index and whether that is building or fading.",
+}
+
+var sipCmd = &cobra.Command{
+	Use:   "sip",
+	Short: "Backtest a systematic investment plan (SIP)",
+	Long:  "Simulate investing a fixed amount in one symbol at a regular interval. Nothing here places an order.",
+}
+
+var slackCmd = &cobra.Command{
+	Use:   "slack",
+	Short: "Slack notifications",
+	Long:  "Post messages to the Slack channel whose webhook is saved in OpenAlgo.",
 }
 
 var strategyCmd = &cobra.Command{
@@ -156,8 +186,27 @@ var closePositionCmd = fetchCmd("close-all", api.ClosePositionOp, func(cmd *cobr
 	return openalgoClient.ClosePosition(body)
 })
 
+var discordNotifyCmd = fetchCmd("notify", api.DiscordNotifyOp, func(cmd *cobra.Command, args []string) (any, error) {
+	body, err := bodyFromFlags(cmd, api.DiscordNotifyOp)
+	if err != nil {
+		return nil, err
+	}
+	if cmdutil.Bool(cmd, "dry-run") {
+		return body, nil
+	}
+	return openalgoClient.DiscordNotify(body)
+})
+
 var getAnalyzerStatusCmd = fetchCmd("status", api.GetAnalyzerStatusOp, func(cmd *cobra.Command, args []string) (any, error) {
 	return openalgoClient.GetAnalyzerStatus()
+})
+
+var getChargesCmd = fetchCmd("charges", api.GetChargesOp, func(cmd *cobra.Command, args []string) (any, error) {
+	body, err := bodyFromFlags(cmd, api.GetChargesOp)
+	if err != nil {
+		return nil, err
+	}
+	return openalgoClient.GetCharges(body)
 })
 
 var getChartPreferencesCmd = fetchCmd("get", api.GetChartPreferencesOp, func(cmd *cobra.Command, args []string) (any, error) {
@@ -413,12 +462,75 @@ var placeSmartOrderCmd = fetchCmd("smart", api.PlaceSmartOrderOp, func(cmd *cobr
 	return openalgoClient.PlaceSmartOrder(body)
 })
 
+var portfolioBacktestCmd = fetchCmd("backtest", api.PortfolioBacktestOp, func(cmd *cobra.Command, args []string) (any, error) {
+	body, err := bodyFromFlags(cmd, api.PortfolioBacktestOp)
+	if err != nil {
+		return nil, err
+	}
+	return openalgoClient.PortfolioBacktest(body)
+})
+
+var portfolioBenchmarksCmd = fetchCmd("benchmarks", api.PortfolioBenchmarksOp, func(cmd *cobra.Command, args []string) (any, error) {
+	return openalgoClient.PortfolioBenchmarks()
+})
+
+var portfolioHoldingsCmd = fetchCmd("holdings", api.PortfolioHoldingsOp, func(cmd *cobra.Command, args []string) (any, error) {
+	body, err := bodyFromFlags(cmd, api.PortfolioHoldingsOp)
+	if err != nil {
+		return nil, err
+	}
+	return openalgoClient.PortfolioHoldings(body)
+})
+
+var portfolioTearsheetCmd = fetchCmd("tearsheet", api.PortfolioTearsheetOp, func(cmd *cobra.Command, args []string) (any, error) {
+	body, err := bodyFromFlags(cmd, api.PortfolioTearsheetOp)
+	if err != nil {
+		return nil, err
+	}
+	return openalgoClient.PortfolioTearsheet(body)
+})
+
 var searchSymbolsCmd = fetchCmd("search", api.SearchSymbolsOp, func(cmd *cobra.Command, args []string) (any, error) {
 	body, err := bodyFromFlags(cmd, api.SearchSymbolsOp)
 	if err != nil {
 		return nil, err
 	}
 	return openalgoClient.SearchSymbols(body)
+})
+
+var sectorOptionsCmd = fetchCmd("options", api.SectorOptionsOp, func(cmd *cobra.Command, args []string) (any, error) {
+	return openalgoClient.SectorOptions()
+})
+
+var sectorRotationCmd = fetchCmd("rotation", api.SectorRotationOp, func(cmd *cobra.Command, args []string) (any, error) {
+	body, err := bodyFromFlags(cmd, api.SectorRotationOp)
+	if err != nil {
+		return nil, err
+	}
+	return openalgoClient.SectorRotation(body)
+})
+
+var sipBacktestCmd = fetchCmd("backtest", api.SipBacktestOp, func(cmd *cobra.Command, args []string) (any, error) {
+	body, err := bodyFromFlags(cmd, api.SipBacktestOp)
+	if err != nil {
+		return nil, err
+	}
+	return openalgoClient.SipBacktest(body)
+})
+
+var sipFrequenciesCmd = fetchCmd("frequencies", api.SipFrequenciesOp, func(cmd *cobra.Command, args []string) (any, error) {
+	return openalgoClient.SipFrequencies()
+})
+
+var slackNotifyCmd = fetchCmd("notify", api.SlackNotifyOp, func(cmd *cobra.Command, args []string) (any, error) {
+	body, err := bodyFromFlags(cmd, api.SlackNotifyOp)
+	if err != nil {
+		return nil, err
+	}
+	if cmdutil.Bool(cmd, "dry-run") {
+		return body, nil
+	}
+	return openalgoClient.SlackNotify(body)
 })
 
 var splitOrderCmd = fetchCmd("split", api.SplitOrderOp, func(cmd *cobra.Command, args []string) (any, error) {
@@ -636,7 +748,9 @@ func init() {
 	gttCmd.AddCommand(cancelGTTOrderCmd)
 	orderCmd.AddCommand(cancelOrderCmd)
 	positionCmd.AddCommand(closePositionCmd)
+	discordCmd.AddCommand(discordNotifyCmd)
 	analyzerCmd.AddCommand(getAnalyzerStatusCmd)
+	accountCmd.AddCommand(getChargesCmd)
 	chartCmd.AddCommand(getChartPreferencesCmd)
 	dataCmd.AddCommand(getDepthCmd)
 	symbolCmd.AddCommand(getExpiryCmd)
@@ -671,7 +785,16 @@ func init() {
 	gttCmd.AddCommand(placeGTTOrderCmd)
 	orderCmd.AddCommand(placeOrderCmd)
 	orderCmd.AddCommand(placeSmartOrderCmd)
+	portfolioCmd.AddCommand(portfolioBacktestCmd)
+	portfolioCmd.AddCommand(portfolioBenchmarksCmd)
+	portfolioCmd.AddCommand(portfolioHoldingsCmd)
+	portfolioCmd.AddCommand(portfolioTearsheetCmd)
 	symbolCmd.AddCommand(searchSymbolsCmd)
+	sectorCmd.AddCommand(sectorOptionsCmd)
+	sectorCmd.AddCommand(sectorRotationCmd)
+	sipCmd.AddCommand(sipBacktestCmd)
+	sipCmd.AddCommand(sipFrequenciesCmd)
+	slackCmd.AddCommand(slackNotifyCmd)
 	orderCmd.AddCommand(splitOrderCmd)
 	strategyCmd.AddCommand(strategyCloseAllCmd)
 	strategyCmd.AddCommand(strategyCloseLegCmd)

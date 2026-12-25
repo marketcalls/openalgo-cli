@@ -239,11 +239,161 @@ func TestRowsPathRealSpec(t *testing.T) {
 		"SplitOrder":      "results",
 		"GetMultiQuotes":  "results",
 		"GetOptionChain":  "chain",
+
+		"GetCharges":          "data", // one row, charges.* as columns
+		"PortfolioBenchmarks": "data",
+		"PortfolioBacktest":   "items",
+		"PortfolioTearsheet":  "", // HTML
+		"PortfolioHoldings":   "summary.holdings",
+		"SipFrequencies":      "data",
+		"SipBacktest":         "yearly",
+		"SectorOptions":       "data.sectors",
+		"SectorRotation":      "data.instruments",
+		"SlackNotify":         "",
+		"DiscordNotify":       "",
 	}
+	seen := map[string]bool{}
 	for _, op := range ops {
+		seen[op.goName] = true
 		if w, ok := want[op.goName]; ok && op.rowsPath != w {
 			t.Errorf("%s RowsPath = %q, want %q", op.goName, op.rowsPath, w)
 		}
+	}
+	for name := range want {
+		if !seen[name] {
+			t.Errorf("operation %s is not in the spec", name)
+		}
+	}
+}
+
+// TestSpecExtensions checks the operations that carry x-timeout-seconds and
+// x-notification, and that every exchange is an open list.
+func TestSpecExtensions(t *testing.T) {
+	epByOp, ops := loadRealSpec(t)
+	slow := map[string]bool{"PortfolioBacktest": true, "PortfolioTearsheet": true, "PortfolioHoldings": true, "SipBacktest": true, "SectorRotation": true}
+	notify := map[string]bool{"TelegramNotify": true, "TelegramBroadcast": true, "WhatsAppNotify": true, "SlackNotify": true, "DiscordNotify": true}
+	for name, ep := range epByOp {
+		want := 0
+		if slow[name] {
+			want = 180
+		}
+		if ep.timeoutSeconds != want {
+			t.Errorf("%s x-timeout-seconds = %d, want %d", name, ep.timeoutSeconds, want)
+		}
+		if ep.notification != notify[name] {
+			t.Errorf("%s x-notification = %v, want %v", name, ep.notification, notify[name])
+		}
+	}
+	for _, op := range ops {
+		for _, f := range op.flags {
+			if isExchange(f.oasName) && (len(f.enumValues) == 0 || !f.open) {
+				t.Errorf("%s --%s is not an open list of exchanges; use the Exchange schema or add x-open-enum", op.goName, f.flagName)
+			}
+			if f.oasName == "action" || f.oasName == "product" || f.oasName == "pricetype" {
+				if f.open {
+					t.Errorf("%s --%s must stay a closed list", op.goName, f.flagName)
+				}
+			}
+		}
+	}
+}
+
+// TestOptionChainNamesTheExchangeOfTheLegs keeps the one thing in the help that the
+// reply cannot say: its legs name no exchange, and a symbol alone is no contract.
+func TestOptionChainNamesTheExchangeOfTheLegs(t *testing.T) {
+	loadRealSpec(t)
+	for _, want := range []string{
+		"The legs name no exchange", "on --exchange when it lists options itself",
+		"on NFO for NSE and NSE_INDEX", "on BFO for BSE and BSE_INDEX",
+	} {
+		if !strings.Contains(cmdRegistry["GetOptionChain"].long, want) {
+			t.Errorf("the help does not say %q", want)
+		}
+	}
+	reply := mapGet(mapGet(mapGet(compSchemas, "GetOptionChainResponse"), "properties"), "underlying_exchange")
+	if about, _ := reply["description"].(string); !strings.Contains(about, "not the exchange of the legs") {
+		t.Errorf("underlying_exchange is described as %q, which reads like the exchange of the legs", about)
+	}
+}
+
+func isExchange(name string) bool {
+	return name == "exchange" || strings.HasSuffix(name, "_exchange")
+}
+
+// TestNestedExchangesAreOpen covers the exchanges that have no flag of their
+// own: those inside basket items, option legs and lists of symbols.
+func TestNestedExchangesAreOpen(t *testing.T) {
+	loadRealSpec(t)
+	seen := 0
+	var walk func(where string, schema map[string]any)
+	walk = func(where string, schema map[string]any) {
+		for name := range mapGet(schema, "properties") {
+			prop := resolveRef(mapGet(mapGet(schema, "properties"), name))
+			if isExchange(name) {
+				seen++
+				if open, _ := prop["x-open-enum"].(bool); !open || prop["enum"] == nil {
+					t.Errorf("%s.%s is not an open list of exchanges", where, name)
+				}
+			}
+			walk(where+"."+name, prop)
+			walk(where+"."+name+"[]", resolveRef(mapGet(prop, "items")))
+		}
+	}
+	for name := range compSchemas {
+		if strings.HasSuffix(name, "Request") {
+			walk(name, mapGet(compSchemas, name))
+		}
+	}
+	if seen == 0 {
+		t.Error("found no exchange in any request schema")
+	}
+}
+
+// TestChargesHelpNamesEveryKey: the server ignores unknown keys, and flat or
+// cap on anything but brokerage, without an error. The help is the only place
+// that says so, and long descriptions are cut.
+func TestChargesHelpNamesEveryKey(t *testing.T) {
+	_, ops := loadRealSpec(t)
+	seen := 0
+	for _, op := range ops {
+		for _, f := range op.flags {
+			if f.oasName != "charges" {
+				continue
+			}
+			seen++
+			for _, w := range []string{"brokerage takes rate, flat or cap", "stt", "exchange_txn", "sebi", "stamp_duty take rate", "ignored"} {
+				if !strings.Contains(f.description, w) {
+					t.Errorf("%s --charges = %q, does not mention %q", op.goName, f.description, w)
+				}
+			}
+		}
+	}
+	if seen != 3 {
+		t.Errorf("found %d --charges flags, want 3", seen)
+	}
+}
+
+func TestSkippedOperationsAreNotGenerated(t *testing.T) {
+	epByOp, _ := loadRealSpec(t)
+	if cmdSkip["TelegramWebhook"] == "" || epByOp["TelegramWebhook"] == nil {
+		t.Fatal("TelegramWebhook must be in the spec and in cmdSkip with a reason")
+	}
+	kept := withoutSkipped(sortedEndpoints(epByOp))
+	if len(kept) != len(cmdRegistry) {
+		t.Errorf("%d operations generated, want the %d registered ones", len(kept), len(cmdRegistry))
+	}
+	for _, ep := range kept {
+		if _, skipped := cmdSkip[ep.goName]; skipped {
+			t.Errorf("%s is skipped but still generated", ep.goName)
+		}
+	}
+}
+
+func TestRegistryErrors_NotificationMustBeMutating(t *testing.T) {
+	epByOp, ops := loadRealSpec(t)
+	epByOp["SlackNotify"].mutating = false
+	if errs := registryErrors(epByOp, ops); !containsErr(errs, `"SlackNotify" is x-notification but not x-mutating`) {
+		t.Errorf("read-only notification not reported: %v", errs)
 	}
 }
 
@@ -337,6 +487,10 @@ func TestGenEndpointMethod(t *testing.T) {
 				"func (c *Client) GetTicker(symbol string, params url.Values) (json.RawMessage, error)",
 				`c.Raw.Do("GET", fmt.Sprintf("/ticker/%s", url.PathEscape(symbol)), params, nil)`,
 			},
+		},
+		{
+			ep:   &endpointInfo{goName: "SlackNotify", method: "POST", path: "/slack/notify", hasBody: true, mutating: true, notification: true},
+			want: []string{`c.Raw.DoNotify("POST", "/slack/notify", nil, body)`},
 		},
 	}
 	for _, tt := range tests {

@@ -1,0 +1,19 @@
+[1;7m LIVE [m  [1mNew SELL order[m                                                    
+[1mABC[m   NSE                                                                 
+last 1,500.00   bid 1,499.95   ask 1,500.05                               
+lot 1   tick 0.05                                                         
+                                                                          
+  Side          BUY  [1m[SELL][m  [1m[m                                             
+  Type          MARKET  [1m[LIMIT][m  [1m[m                                         
+> [1mQuantity[m     [7m40[m  [1m[m                                                       
+  Falls to     --  [1m[m                                                       
+    then limit --  [1m[m                                                       
+  Rises to     --  [1m[m                                                       
+    then limit --  [1m[m                                                       
+  Product      [1m[CNC][m  [1m[m                                                    
+  Send as       one order   in pieces  [1m[standing order][m  basket leg   [1m[m    
+                                                                          
+                                                                          
+                                                                          
+                                                                          
+                                                                          

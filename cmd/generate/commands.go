@@ -38,6 +38,13 @@ var strategyDefault = map[string]string{"strategy": "openalgo-cli"}
 // multiples, which change over time.
 const orderNotes = " When --product or --pricetype is omitted the server uses MIS and MARKET; in analyzer (sandbox) mode MIS is refused after the 15:15 IST square-off, so prefer CNC for equity and NRML for F&O. F&O quantities must be a multiple of the lot size shown by 'openalgo symbol get --symbol <symbol> --exchange NFO --jq .data.lotsize'."
 
+// backtestNotes is appended to the help of the two portfolio backtests, which
+// share one request.
+const backtestNotes = " --brokerage-pct is a fraction (0.001 is 0.1 percent), unlike 'openalgo sip backtest', which takes a percent. It can take longer than most commands, so the timeout is 180 seconds unless --timeout is given."
+
+// webhookNotes is appended to the help of the Slack and Discord sends.
+const webhookNotes = " Without --wait-for-delivery=true, success only means the message was queued. Returns 409 when the channel is turned off or has no webhook saved."
+
 // reservedFlags are persistent/global flag names (or flags fetchCmd adds)
 // that a generated flag must not reuse. Collisions need a flagAliases entry.
 var reservedFlags = map[string]bool{
@@ -68,8 +75,20 @@ var cmdParents = map[string]parentDef{
 		long: "List strategies, inspect configuration and runs, start or stop runs, close legs, and read the order and risk-event audit trail.",
 	},
 	"account": {
-		use: "account", short: "Account funds, holdings, and margin",
-		long: "View available funds and collateral, delivery holdings with P&L, and calculate margin for a basket of positions.",
+		use: "account", short: "Account funds, holdings, margin, and charges",
+		long: "View available funds and collateral, delivery holdings with P&L, calculate margin for a basket of positions, and estimate the charges of an order.",
+	},
+	"portfolio": {
+		use: "portfolio", short: "Backtest a portfolio and analyze holdings",
+		long: "Backtest a weighted portfolio, export the result as an HTML report, and analyze the holdings in the broker account. Nothing here places an order.",
+	},
+	"sip": {
+		use: "sip", short: "Backtest a systematic investment plan (SIP)",
+		long: "Simulate investing a fixed amount in one symbol at a regular interval. Nothing here places an order.",
+	},
+	"sector": {
+		use: "sector", short: "Sector rotation against a benchmark",
+		long: "Show which sectors, or symbols you choose, are stronger or weaker than a benchmark index and whether that is building or fading.",
 	},
 	"data": {
 		use: "data", short: "Market data: quotes, depth, and history",
@@ -88,8 +107,8 @@ var cmdParents = map[string]parentDef{
 		long: "Check or toggle analyzer mode, in which orders are routed to the sandbox instead of the live broker, and view sandbox P&L by symbol.",
 	},
 	"chart": {
-		use: "chart", short: "Chart workspace preferences",
-		long: "Read and update the chart workspace preferences stored for the API key.",
+		use: "chart", short: "Open charts and manage chart preferences",
+		long: "Open a symbol's chart in the browser with 'openalgo chart open', and read or update the chart workspace preferences stored for the API key.",
 	},
 	"telegram": {
 		use: "telegram", short: "Telegram bot and notifications",
@@ -100,6 +119,14 @@ var cmdParents = map[string]parentDef{
 	"whatsapp": {
 		use: "whatsapp", short: "WhatsApp notifications",
 		long: "Send text, images, or documents through the paired WhatsApp device.",
+	},
+	"slack": {
+		use: "slack", short: "Slack notifications",
+		long: "Post messages to the Slack channel whose webhook is saved in OpenAlgo.",
+	},
+	"discord": {
+		use: "discord", short: "Discord notifications",
+		long: "Post messages to the Discord channel whose webhook is saved in OpenAlgo.",
 	},
 	"ping": {
 		use: "ping", short: "Check that the API key resolves to an active broker session",
@@ -122,9 +149,9 @@ var cmdRegistry = map[string]cmdDef{
 		parent:   "order",
 		use:      "smart",
 		defaults: strategyDefault,
-		long:     "Place an order sized to move the current open position for the symbol to --position-size (positive long, negative short, 0 flat). No order is placed if the position already matches." + orderNotes,
+		long:     "Place an order sized to move the open position for the symbol and product to --position-size (positive long, negative short, 0 flat). The server works out the side and quantity; nothing is placed if the position already matches. To flatten one symbol, pass --quantity 0 --position-size 0: an open position is closed, and a symbol that is already flat is left alone. With --position-size 0 and --quantity above 0, a symbol that is already flat gets a NEW trade of that quantity in the --action direction." + orderNotes,
 		examples: `  openalgo order smart --symbol SBIN --exchange NSE --action BUY --quantity 1 --position-size 5 --product CNC
-  openalgo order smart --symbol SBIN --exchange NSE --action SELL --quantity 1 --position-size 0 --product CNC`,
+  openalgo order smart --symbol SBIN --exchange NSE --action SELL --quantity 0 --position-size 0 --product CNC`,
 	},
 	"BasketOrder": {
 		parent:   "order",
@@ -260,6 +287,80 @@ var cmdRegistry = map[string]cmdDef{
 		examples: `  openalgo account margin --positions '[{"symbol":"NIFTY27OCT26FUT","exchange":"NFO","action":"BUY","quantity":"65","product":"NRML","pricetype":"MARKET"}]'
   openalgo account margin --positions @positions.json`,
 	},
+	"GetCharges": {
+		parent: "account",
+		use:    "charges",
+		long:   "Estimate brokerage and statutory charges for one order before it is placed. The figures are an estimate from the brokerage plan saved on the OpenAlgo server, not the broker's own figure. --price is needed for MARKET orders too: pass the price you expect the order to trade at. Nothing is placed.",
+		examples: `  openalgo account charges --symbol RELIANCE --exchange NSE --action BUY --product CNC --quantity 50 --price 1350
+  openalgo account charges --symbol NIFTY27OCT26FUT --exchange NFO --action SELL --product NRML --quantity 65 --price 25000 --jq '.data.charges.total'`,
+	},
+
+	// --- portfolio ---
+	"PortfolioBenchmarks": {
+		parent: "portfolio",
+		use:    "benchmarks",
+		examples: `  openalgo portfolio benchmarks
+  openalgo portfolio benchmarks --jq '.data[] | select(.exchange == "NSE_INDEX") | .symbol'`,
+	},
+	"PortfolioBacktest": {
+		parent:   "portfolio",
+		use:      "backtest",
+		rowsPath: "items",
+		long:     "Simulate a weighted portfolio of cash equities and ETFs over past prices. No order is placed. Prices come from Historify on the OpenAlgo server unless --source api asks the broker, and exclude dividends." + backtestNotes,
+		examples: `  openalgo portfolio backtest --holdings '[{"symbol":"RELIANCE","weight":60},{"symbol":"INFY","weight":40}]' --start-date 2023-01-01 --end-date 2025-12-31 --benchmark NIFTY
+  openalgo portfolio backtest --holdings @holdings.json --start-date 2023-01-01 --end-date 2025-12-31 --rebalance quarterly --brokerage-pct 0.001 --jq '.metrics'
+  openalgo portfolio backtest --holdings @holdings.json --start-date 2023-01-01 --end-date 2025-12-31 --charges '{"brokerage":{"flat":10}}' --csv`,
+	},
+	"PortfolioTearsheet": {
+		parent: "portfolio",
+		use:    "tearsheet",
+		long:   "Run a portfolio backtest and write the full report to stdout as one self-contained HTML document, so redirect it to a file. The flags are the same as for 'openalgo portfolio backtest'; --jq does not apply. No order is placed." + backtestNotes,
+		examples: `  openalgo portfolio tearsheet --holdings '[{"symbol":"RELIANCE","weight":60},{"symbol":"INFY","weight":40}]' --start-date 2023-01-01 --end-date 2025-12-31 --benchmark NIFTY > report.html
+  openalgo portfolio tearsheet --holdings @holdings.json --start-date 2023-01-01 --end-date 2025-12-31 > report.html`,
+	},
+	"PortfolioHoldings": {
+		parent:   "portfolio",
+		use:      "holdings",
+		rowsPath: "summary.holdings",
+		long:     "Analyze the holdings in the broker account by running their current weights over past prices. It ALWAYS reads the live broker account, even when analyzer (sandbox) mode is on, and needs a broker login. It shows how today's holdings would have behaved, not how the account performed. When the analysis fails, the reply still reports success with analysis null and the reason in analysis_error, so check that field. When both are null, no holding could be analyzed: see skipped. It can take longer than most commands, so the timeout is 180 seconds unless --timeout is given.",
+		examples: `  openalgo portfolio holdings
+  openalgo portfolio holdings --lookback-days 730 --benchmark NIFTY --jq '{analysis_error, metrics: .analysis.metrics}'
+  openalgo portfolio holdings --csv`,
+	},
+
+	// --- sip ---
+	"SipFrequencies": {
+		parent:   "sip",
+		use:      "frequencies",
+		examples: `  openalgo sip frequencies`,
+	},
+	"SipBacktest": {
+		parent:   "sip",
+		use:      "backtest",
+		rowsPath: "yearly",
+		long:     "Simulate a systematic investment plan (SIP), a fixed amount invested at a regular interval, in one cash equity or ETF. No order is placed. --include-grids=false leaves out the rolling returns, heatmaps and crisis tables and is much faster. Brokerage here is in percent (0 to 5), unlike the fraction 'openalgo portfolio backtest' takes. It can take longer than most commands, so the timeout is 180 seconds unless --timeout is given.",
+		examples: `  openalgo sip backtest --symbol INFY --exchange NSE --start-date 2020-01-01 --end-date 2025-12-31 --amount 5000 --include-grids=false
+  openalgo sip backtest --symbol INFY --start-date 2020-01-01 --end-date 2025-12-31 --amount 5000 --step-up-percent 10 --benchmark NIFTY --jq '.headline'
+  openalgo sip backtest --symbol INFY --start-date 2020-01-01 --end-date 2025-12-31 --amount 5000 --include-grids=false --csv`,
+	},
+
+	// --- sector ---
+	"SectorOptions": {
+		parent:   "sector",
+		use:      "options",
+		rowsPath: "data.sectors",
+		examples: `  openalgo sector options
+  openalgo sector options --jq '.data.benchmarks[].symbol'`,
+	},
+	"SectorRotation": {
+		parent:   "sector",
+		use:      "rotation",
+		rowsPath: "data.instruments",
+		long:     "Compare the relative strength of sectors, or of the symbols in --instruments, with a benchmark index. Each symbol is placed in a quadrant: leading, weakening, lagging or improving. Symbols without enough history are listed under data.unavailable with the reason. The server answers any invalid value with one general message, so check values against 'openalgo sector options'. It can take longer than most commands, so the timeout is 180 seconds unless --timeout is given.",
+		examples: `  openalgo sector rotation
+  openalgo sector rotation --benchmark NIFTY500 --timeframe weekly --csv
+  openalgo sector rotation --instruments '[{"symbol":"RELIANCE","exchange":"NSE"},{"symbol":"NIFTYIT","exchange":"NSE_INDEX","label":"IT"}]' --jq '.data.instruments[] | {symbol, quadrant}'`,
+	},
 
 	// --- data ---
 	"GetQuotes": {
@@ -353,6 +454,7 @@ var cmdRegistry = map[string]cmdDef{
 		parent:   "option",
 		use:      "chain",
 		rowsPath: "chain",
+		long:     "Return the option chain for an underlying and expiry with quotes for each strike, optionally with Black-76 implied volatility and Greeks per leg at no extra broker calls. The legs name no exchange, in JSON and in CSV: they are on --exchange when it lists options itself, such as NFO, BFO, MCX, NCO or CRYPTO, on NFO for NSE and NSE_INDEX, and on BFO for BSE and BSE_INDEX. Keep that exchange beside each symbol, because two exchanges can list the same symbol. underlying_exchange in the reply is where the price of the underlying comes from, not where the legs are.",
 		examples: `  openalgo option chain --underlying NIFTY --exchange NSE_INDEX --expiry-date 27OCT26 --strike-count 10
   openalgo option chain --underlying NIFTY --exchange NSE_INDEX --expiry-date 27OCT26 --strike-count 5 --with-greeks`,
 	},
@@ -509,7 +611,7 @@ var cmdRegistry = map[string]cmdDef{
 		parent: "telegram",
 		use:    "users",
 		examples: `  openalgo telegram users
-  openalgo telegram users --broker zerodha --notifications-enabled true --csv`,
+  openalgo telegram users --broker broker1 --notifications-enabled true --csv`,
 	},
 	"TelegramBroadcast": {
 		parent:   "telegram",
@@ -519,6 +621,7 @@ var cmdRegistry = map[string]cmdDef{
 	"TelegramNotify": {
 		parent: "telegram",
 		use:    "notify",
+		long:   "Send a message to one OpenAlgo user linked to Telegram. Without --wait-for-delivery=true, success only means the message was queued. With it, check the message field: only 'Notification sent successfully' means it was delivered, while 'Notification queued for delivery' means the attempt failed, although the status is success. Returns 409 when the bot is stopped and 404 when the user is not linked.",
 		examples: `  openalgo telegram notify --username admin --message "SBIN order filled"
   openalgo telegram notify --username admin --message "Stoploss hit" --priority 9 --wait-for-delivery=true`,
 	},
@@ -549,11 +652,29 @@ var cmdRegistry = map[string]cmdDef{
   openalgo whatsapp notify --phone 919876543210 --message "Daily P&L report ready"
   openalgo whatsapp notify --phones '["919876543210","919812345678"]' --message "Markets open in 15 minutes"`,
 	},
+
+	// --- slack, discord ---
+	"SlackNotify": {
+		parent: "slack",
+		use:    "notify",
+		long:   "Post a message of up to 4000 characters to the Slack channel whose webhook is saved in OpenAlgo." + webhookNotes,
+		examples: `  openalgo slack notify --message "SBIN order filled"
+  openalgo slack notify --message "Stoploss hit" --wait-for-delivery=true`,
+	},
+	"DiscordNotify": {
+		parent: "discord",
+		use:    "notify",
+		long:   "Post a message of up to 2000 characters to the Discord channel whose webhook is saved in OpenAlgo." + webhookNotes,
+		examples: `  openalgo discord notify --message "SBIN order filled"
+  openalgo discord notify --message "Stoploss hit" --wait-for-delivery=true`,
+	},
 }
 
 // cmdSkip lists operations intentionally not exposed as generated commands,
 // with the reason. Every spec operation must be in cmdRegistry or cmdSkip.
-var cmdSkip = map[string]string{}
+var cmdSkip = map[string]string{
+	"TelegramWebhook": "called by Telegram itself with a secret token, never by an API client",
+}
 
 // checkExhaustive validates the registry against the spec and the derived
 // flags, failing loudly so drift is caught at generation time.
@@ -573,6 +694,9 @@ func registryErrors(epByOp map[string]*endpointInfo, ops []*opDesc) []string {
 		_, inSkip := cmdSkip[goName]
 		if !inRegistry && !inSkip {
 			errs = append(errs, fmt.Sprintf("unregistered operation %q - add to cmdRegistry or cmdSkip in cmd/generate/commands.go", ep.operationID))
+		}
+		if ep.notification && !ep.mutating {
+			errs = append(errs, fmt.Sprintf("operation %q is x-notification but not x-mutating", ep.operationID))
 		}
 		if inRegistry && inSkip {
 			errs = append(errs, fmt.Sprintf("operation %q is in both cmdRegistry and cmdSkip", ep.operationID))

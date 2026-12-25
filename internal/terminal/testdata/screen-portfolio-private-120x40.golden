@@ -1,0 +1,40 @@
+  LIVE    prices live   P&L ***   figures hidden                                                           06:00:00 UTC 
+ 1 Market    2 Options   [3 Portfolio]   4 Orders    5 Basket    6 Standing    7 Strategies                             
+┏━ Positions  0s ago ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   CONTRACT             PRODUCT  QTY  AVG    LAST  P&L       EXCHANGE                                                 ┃
+┃ > NIFTY29DEC2624500CE  NRML     ***  ***  101.50  ***  INR  NFO                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌─ Holdings  0s ago ───────────────────────────────────────────────────┐┌─ Funds  0s ago ──────────────────────────────┐
+│   CONTRACT  QTY  AVG      LAST  P&L  P&L%  EXCHANGE                  ││ Available                      ***           │
+│ > ABC       ***  ***  1,500.00  ***   ***  NSE                       ││ Used                           ***           │
+│                                                                      ││ Collateral                     ***           │
+│   value ***   invested ***   P&L ***                                 ││ Realized P&L                   ***           │
+│   The server names no currency.                                      ││ Unrealized P&L                 ***           │
+│                                                                      ││ Charges today                  ***           │
+│                                                                      ││                                              │
+│                                                                      ││ The server names no currency.                │
+│                                                                      ││                                              │
+│                                                                      ││                                              │
+│                                                                      ││                                              │
+│                                                                      ││                                              │
+│                                                                      ││                                              │
+└──────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────┘
+ UNKNOWN  LIVE NFO:NIFTY29DEC2624500CE: no certain answer, looking for it in the order book (esc to dismiss, 1 more)    
+ b buy   s sell   c close   enter chart   / find   a alert   z zoom   h show   : commands   ? keys   q quit             

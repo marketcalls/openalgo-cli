@@ -1,9 +1,17 @@
 // Package stream is a small client for OpenAlgo's WebSocket proxy
-// (default ws://127.0.0.1:8765). It authenticates with the API key,
+// (default ws://127.0.0.1:8765). It has two parts.
+//
+// Run serves the stream commands. It authenticates with the API key,
 // subscribes to market data (LTP / Quote / Depth) or account-level order
 // updates, hands every inbound frame to a caller-supplied emit func, and
 // unsubscribes before closing when the context ends or the message budget
 // is spent.
+//
+// Session serves the scalping terminal: one connection that stays up, can
+// change its subscriptions, and delivers decoded prices and order updates.
+//
+// The package may connect, reconnect and decode. It may not judge a price,
+// decide that one is stale, or know anything about positions and stops.
 package stream
 
 import (
@@ -32,6 +40,13 @@ const (
 const (
 	TypeMarketData  = "market_data"
 	TypeOrderUpdate = "order_update"
+)
+
+// The requests for prices and for the account's order updates. The server's
+// answers have the same names.
+const (
+	subscribePrices = "subscribe"
+	subscribeOrders = "subscribe_orders"
 )
 
 // DefaultAckTimeout bounds how long Run waits for the authenticate and
@@ -293,7 +308,7 @@ func Run(ctx context.Context, opts Options, emit func(json.RawMessage) error) er
 					}
 					return serverError(opts.URL, env)
 				}
-				if env.Type == "subscribe" || env.Type == "subscribe_orders" {
+				if env.Type == subscribePrices || env.Type == subscribeOrders {
 					if err := checkSubscribeAck(env, warn); err != nil {
 						closeConn(conn)
 						return serverError(opts.URL, envelope{Message: err.Error()})
@@ -352,10 +367,10 @@ func dial(ctx context.Context, opts Options) (*websocket.Conn, error) {
 
 func subscribeMessage(opts Options) map[string]any {
 	if opts.Orders {
-		return map[string]any{"action": "subscribe_orders", "request_id": "openalgo-cli-sub"}
+		return map[string]any{"action": subscribeOrders, "request_id": "openalgo-cli-sub"}
 	}
 	msg := map[string]any{
-		"action":     "subscribe",
+		"action":     subscribePrices,
 		"symbols":    opts.Symbols,
 		"mode":       opts.Mode,
 		"request_id": "openalgo-cli-sub",
@@ -381,7 +396,7 @@ func unsubscribeMessage(opts Options) map[string]any {
 // checkSubscribeAck fails when no symbol subscribed and warns about each
 // symbol the broker refused on a partial success.
 func checkSubscribeAck(env envelope, warn func(string)) error {
-	if env.Status == statusSuccess || env.Type == "subscribe_orders" {
+	if env.Status == statusSuccess || env.Type == subscribeOrders {
 		return nil
 	}
 	var failed []string

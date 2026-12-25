@@ -1,0 +1,24 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR          06:00:00 UTC 
+ 1  2  3 [4 Orders] 5  6  7                                                     
+┏━ [Orders]  Trades  Sent from here  all  0s ago ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃┏━ New alert ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┃
+┃┃ ABC   NSE   last 1,500.00                                                  ┃┃
+┃┃ Alerts work only while this terminal is open. It never places an order.    ┃┃
+┃┃                                                                            ┃┃
+┃┃ > Price            or a change such as 2%                                  ┃┃
+┃┃   When it       rises to   falls to   crosses      moves                   ┃┃
+┃┃   Ring again   --   once only; or after it went back by 5 or 1%            ┃┃
+┃┃   Note         --                                                          ┃┃
+┃┃   Send it to   [ ] telegram                                                ┃┃
+┃┃                [ ] whatsapp                                                ┃┃
+┃┃                [ ] slack                                                   ┃┃
+┃┃                [ ] discord                                                 ┃┃
+┃┃                                                                            ┃┃
+┃┃                                                                            ┃┃
+┃┗━ enter set it   tab next field   right choose   esc close ━━━━━━━━━━━━━━━━━┛┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ NFO:NIFTY29DEC2624500PE is in the basket.                                      
+ esc close   f2 hide figures   ctrl+c quit                                      

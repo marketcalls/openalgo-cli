@@ -76,13 +76,28 @@ func TestGeneratedCodeIsUpToDate(t *testing.T) {
 	}
 }
 
+// ownCommands lists a command's subcommands without the ones cobra adds to
+// the shared rootCmd when it is executed: they are there or not depending on
+// which tests ran before.
+func ownCommands(cmd *cobra.Command) []*cobra.Command {
+	var own []*cobra.Command
+	for _, sub := range cmd.Commands() {
+		switch sub.Name() {
+		case "help", "completion", cobra.ShellCompRequestCmd:
+		default:
+			own = append(own, sub)
+		}
+	}
+	return own
+}
+
 func TestAllCommandsHaveExamples(t *testing.T) {
 	var check func(*cobra.Command)
 	check = func(cmd *cobra.Command) {
 		if !cmd.HasSubCommands() && cmd.Example == "" {
 			t.Errorf("command %q has no example", cmd.CommandPath())
 		}
-		for _, sub := range cmd.Commands() {
+		for _, sub := range ownCommands(cmd) {
 			check(sub)
 		}
 	}
@@ -99,6 +114,9 @@ func TestCommandTreeGolden(t *testing.T) {
 		if cmd.RunE != nil || cmd.Run != nil {
 			fmt.Fprintln(&buf, cmd.CommandPath())
 			cmd.NonInheritedFlags().VisitAll(func(f *pflag.Flag) {
+				if f.Name == "help" { // added by cobra once a test has run the command
+					return
+				}
 				entry := fmt.Sprintf("  --%s (%s", f.Name, f.Value.Type())
 				if f.DefValue != "" && f.DefValue != "false" && f.DefValue != "0" {
 					entry += ", default=" + f.DefValue
@@ -107,7 +125,7 @@ func TestCommandTreeGolden(t *testing.T) {
 				fmt.Fprintln(&buf, entry)
 			})
 		}
-		for _, sub := range cmd.Commands() {
+		for _, sub := range ownCommands(cmd) {
 			walk(sub)
 		}
 	}

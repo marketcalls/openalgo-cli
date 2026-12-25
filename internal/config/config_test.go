@@ -295,6 +295,23 @@ func TestResolved_HasCredentials(t *testing.T) {
 	}
 }
 
+// Some versions of Windows keep these names for devices. A profile either has a file or
+// is refused.
+func TestProfileNamedLikeADevice(t *testing.T) {
+	for _, name := range []string{"con", "NUL", "aux", "com1", "lpt1.old"} {
+		if ValidateProfileName(name) != nil {
+			continue
+		}
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, name+".yaml"), []byte("host: x\n"), 0o600); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
+			t.Errorf("%s is accepted and has no file: %v, %v", name, files, err)
+		}
+	}
+}
+
 func TestValidateProfileName(t *testing.T) {
 	for _, ok := range []string{"default", "live", "office_2", "a.b-c"} {
 		if err := ValidateProfileName(ok); err != nil {

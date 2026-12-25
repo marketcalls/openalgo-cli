@@ -1,0 +1,256 @@
+package engine
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"time"
+
+	"github.com/marketcalls/openalgo-cli/internal/market"
+	"github.com/marketcalls/openalgo-cli/internal/stream"
+	"github.com/marketcalls/openalgo-cli/internal/trade"
+)
+
+const (
+	quoteEvery      = time.Second
+	quoteSoon       = 200 * time.Millisecond
+	quoteLimit      = 4 * time.Second
+	timingsEvery    = time.Hour
+	timingsRetry    = 30 * time.Second
+	subscribeEvery  = 250 * time.Millisecond
+	forgetPriceless = time.Minute
+)
+
+// priceOf returns the prices of an instrument and starts to watch it when it was
+// not watched yet.
+func (c *core) priceOf(ref market.Ref) *prices {
+	p := c.prices[ref]
+	if p == nil {
+		p = newPrices(c.now)
+		c.prices[ref] = p
+	}
+	return p
+}
+
+// tick takes in one price frame. Every frame reaches the stops, before anything
+// is thinned out for the screen.
+func (c *core) tick(t stream.Tick) {
+	p := c.prices[t.Ref]
+	if p == nil {
+		return // not wanted any more
+	}
+	at := t.ReceivedAt
+	if at.IsZero() || at.After(c.now) {
+		at = c.now
+	}
+	// A frame that waited here since before a sleep is not a current price. How old it
+	// is shows on the wall clock, since the other one stands still during a sleep.
+	// Whether it is from before the gap shows on the other one, since the wall clock
+	// can be set back, and every price would then be from before.
+	if age := c.now.Round(0).Sub(at.Round(0)); age > staleAfter || at.Before(p.from) {
+		return
+	}
+	if p.stream(t, at) {
+		c.priced(t.Ref)
+	}
+	c.chart.tick(t, p)
+}
+
+// priced checks everything that depends on the price of an instrument.
+func (c *core) priced(ref market.Ref) {
+	for _, a := range c.contracts {
+		if a.ref() == ref {
+			c.judge(a)
+		}
+	}
+}
+
+// watchPrices releases prices that were held back, and decides which prices to
+// read by REST.
+func (c *core) watchPrices() {
+	for ref, p := range c.prices {
+		if p.expire(c.now) {
+			c.priced(ref)
+		}
+		p.settle(c.now)
+	}
+	c.readQuotes()
+}
+
+// marketOf returns whether an exchange is open now.
+func (c *core) marketOf(exchange string) market.MarketState {
+	return market.StateAt(c.sessions, exchange, c.now)
+}
+
+// stale reports whether there is no usable price for an instrument while its
+// market is open, or may be.
+func (c *core) stale(ref market.Ref) bool {
+	p := c.prices[ref]
+	if p == nil || p.at().IsZero() {
+		return true
+	}
+	return c.marketOf(ref.Exchange) != market.MarketClosed && c.now.Sub(p.at()) > staleAfter
+}
+
+// quotable lists the instruments whose live price cannot be relied on now: those
+// with a position or on screen that have gone stale, and any whose price jumped
+// and has to be confirmed.
+func (c *core) quotable() (refs []market.Ref, silent, held bool) {
+	add := func(ref market.Ref, since time.Time) {
+		quiet := c.marketOf(ref.Exchange) != market.MarketClosed && c.now.Sub(since) > staleAfter
+		jumped := c.priceOf(ref).holding(c.onBook(ref))
+		silent, held = silent || quiet, held || jumped
+		if (quiet || jumped) && !slices.Contains(refs, ref) {
+			refs = append(refs, ref)
+		}
+	}
+	for _, a := range c.contracts {
+		if a.mode != c.mode || !a.exposed() || a.here.IsZero() && a.stop == nil && len(a.orders) == 0 && a.key != c.selected {
+			continue
+		}
+		rule := market.Lookup(a.key.Exchange).StopPrice
+		add(a.ref(), c.priceOf(a.ref()).silentSince(rule, a.long()))
+	}
+	watched := c.setup.panels()
+	if c.setup.kind == SetupOptions {
+		watched = append(watched, c.setup.chain.reference)
+	}
+	for _, ref := range watched {
+		if ref.Symbol != "" {
+			p := c.priceOf(ref)
+			since := later(p.fedAt(), p.from)
+			if p.at().IsZero() {
+				since = p.from.Add(time.Second - staleAfter) // the first price is worth asking for
+			}
+			add(ref, since)
+		}
+	}
+	return refs, silent, held
+}
+
+// readQuotes reads the prices the live connection does not deliver once a second,
+// and one that jumped at once, since a stop may wait for it.
+func (c *core) readQuotes() {
+	refs, silent, held := c.quotable()
+	c.fromQuotes = silent
+	every := quoteEvery
+	if held {
+		every = quoteSoon
+	}
+	if c.readingQuotes || len(refs) == 0 || c.now.Sub(c.quotesAt) < every {
+		return
+	}
+	c.readingQuotes, c.quotesAt = true, c.now
+	sent := c.now
+	c.read("quotes", quoteLimit, func(ctx context.Context) func() {
+		found, err := c.gw.Quotes(ctx, refs)
+		return func() { c.gotQuotes(found, sent, err) }
+	}, func() { c.gotQuotes(nil, sent, nil) })
+}
+
+func (c *core) gotQuotes(found map[market.Ref]trade.Quote, sent time.Time, err error) {
+	c.readingQuotes = false
+	c.logError("quotes not read", err)
+	for ref, quote := range found {
+		p := c.prices[ref]
+		if p == nil || p.from.After(sent) || p.source == PriceStream && p.at().After(sent) && !p.holding(false) && !c.onBook(ref) {
+			continue // the live price is newer
+		}
+		if p.quote(quote, c.now) {
+			c.priced(ref)
+		}
+	}
+}
+
+// onBook reports whether stops of an instrument run on the order book.
+func (c *core) onBook(ref market.Ref) bool {
+	return market.Lookup(ref.Exchange).StopPrice == market.StopOnBook
+}
+
+// subscribe tells the live connection what is wanted: the order book for what can
+// be traded, since the quotes of many brokers have no bid and ask, and the last
+// price for the ladder.
+func (c *core) subscribe() {
+	if c.now.Sub(c.subscribedAt) < subscribeEvery {
+		return
+	}
+	c.subscribedAt = c.now
+	wanted := map[market.Ref]stream.Level{}
+	want := func(ref market.Ref, level stream.Level) {
+		if ref.Symbol != "" && (wanted[ref] == "" || rank(level) > rank(wanted[ref])) {
+			wanted[ref] = level
+		}
+	}
+	for _, a := range c.contracts {
+		if a.exposed() || a.exit != nil || len(a.orders) > 0 {
+			want(a.ref(), stream.ModeDepth)
+		}
+	}
+	for _, ref := range c.setup.panels() {
+		want(ref, stream.ModeDepth)
+	}
+	if s := &c.setup; s.kind == SetupOptions {
+		want(s.chain.reference, stream.ModeLTP)
+		for _, strike := range s.chain.strikes.Around(s.strike, ladderRows) {
+			row := s.chain.row(strike)
+			want(legRef(row.Call), stream.ModeLTP)
+			want(legRef(row.Put), stream.ModeLTP)
+		}
+	}
+	for ref := range wanted {
+		c.priceOf(ref)
+	}
+	for ref, p := range c.prices {
+		if wanted[ref] == "" && c.now.Sub(later(p.at(), p.from)) > forgetPriceless {
+			delete(c.prices, ref)
+		}
+	}
+
+	list := make([]stream.Subscription, 0, len(wanted))
+	for ref, level := range wanted {
+		list = append(list, stream.Subscription{Ref: ref, Level: level})
+	}
+	slices.SortFunc(list, func(a, b stream.Subscription) int { return cmp.Compare(a.Name(), b.Name()) })
+	if !slices.Equal(list, c.subscribed) {
+		c.subscribed = list
+		c.out.subscriptions = slices.Clone(list)
+		c.out.subscribe = true
+	}
+}
+
+func rank(level stream.Level) int {
+	return slices.Index([]stream.Level{stream.ModeLTP, stream.ModeQuote, stream.ModeDepth}, level)
+}
+
+// readTimings reads when the exchanges are open: today, and yesterday for a
+// session that crosses midnight.
+func (c *core) readTimings() {
+	today := market.DateOf(c.now, market.Lookup(c.setup.exchange).Location)
+	if c.readingTimings || c.now.Before(c.timingsAt) && today == c.timingsFor {
+		return
+	}
+	c.readingTimings = true
+	c.read("market hours", 15*time.Second, func(ctx context.Context) func() {
+		now, err := c.gw.Timings(ctx, today)
+		before, errBefore := c.gw.Timings(ctx, today.AddDays(-1))
+		if err == nil {
+			err = errBefore
+		}
+		return func() { c.gotTimings(today, slices.Concat(before, now), err) }
+	}, func() { c.gotTimings(today, nil, nil) })
+}
+
+func (c *core) gotTimings(date market.Date, sessions []market.Session, err error) {
+	c.readingTimings = false
+	c.timingsFor = date
+	if err != nil {
+		c.logError("market hours not read", err)
+		c.timingsAt = c.now.Add(timingsRetry)
+		if len(sessions) == 0 {
+			return
+		}
+	} else {
+		c.timingsAt = c.now.Add(timingsEvery)
+	}
+	c.sessions = sessions
+}

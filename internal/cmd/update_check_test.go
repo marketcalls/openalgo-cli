@@ -36,6 +36,31 @@ func TestInstallMethodFor(t *testing.T) {
 	}
 }
 
+func TestVersionNewer(t *testing.T) {
+	for _, c := range []struct {
+		latest, current string
+		want            bool
+	}{
+		{"v0.1.0", "0.0.3", true},
+		{"v0.1.0", "v0.1.0", false},
+		{"v0.0.3", "v0.1.0", false},
+		{"v0.10.0", "v0.9.9", true},
+		// Somebody who tried the candidate gets the release.
+		{"v0.1.0", "0.1.0-rc.1", true},
+		{"v0.1.0", "v0.1.0-rc.12", true},
+		{"v0.0.3", "v0.1.0-rc.1", false},
+		// Built from source, some commits after the release and before the next one.
+		{"v0.1.0", "v0.1.0-5-g1a2b3c4", false},
+		{"v0.1.0", "v0.1.0-dirty", false},
+		{"v0.1.0", "v0.1.1-0.20261224101500-1a2b3c4d5e6f", false},
+		{"v0.1.0", "dev", true},
+	} {
+		if got := versionNewer(c.latest, c.current); got != c.want {
+			t.Errorf("versionNewer(%q, %q) = %t", c.latest, c.current, got)
+		}
+	}
+}
+
 // TestScriptUpgradeCommand checks that a script install is upgraded in place
 // (OPENALGO_INSTALL_DIR pinned to the binary's directory), never via go install.
 func TestScriptUpgradeCommand(t *testing.T) {
@@ -49,6 +74,19 @@ func TestScriptUpgradeCommand(t *testing.T) {
 	}
 	if got := scriptUpgradeCommand("darwin", "/it's/bin"); !strings.Contains(got, `'/it'\''s/bin'`) {
 		t.Errorf("quoting = %q", got)
+	}
+}
+
+// TestUpgradeEnv: the upgrade keeps the environment, and the install script
+// must not add the skill during an update, or it would bring back one the
+// user removed.
+func TestUpgradeEnv(t *testing.T) {
+	env := []string{"PATH=/bin", "PSModulePath=x", "HOME=/h"}
+	if got := strings.Join(upgradeEnv("linux", env), ","); got != "PATH=/bin,PSModulePath=x,HOME=/h,OPENALGO_NO_SKILL=1" {
+		t.Errorf("linux = %s", got)
+	}
+	if got := strings.Join(upgradeEnv(goosWindows, env), ","); got != "PATH=/bin,HOME=/h,OPENALGO_NO_SKILL=1" {
+		t.Errorf("windows = %s", got)
 	}
 }
 

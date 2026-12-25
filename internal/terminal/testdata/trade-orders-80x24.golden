@@ -1,0 +1,24 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR          06:00:00 UTC 
+ 1  2  3 [4 Orders] 5  6  7                                                     
+┏━ [Orders]  Trades  Sent from here  all  0s ago ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   CONTRACT             SIDE  QTY  TYPE       PRICE  TRIGGER  STATUS          ┃
+┃ > NIFTY29DEC2624500CE  BUY   130  LIMIT      99.50       --  open            ┃
+┃   NIFTY29DEC2624500PE  SELL  130  SL-M          --    75.00  trigger pending ┃
+┃   NIFTY29DEC2624500PE  BUY   130  MARKET        --       --  complete        ┃
+┃   ABC                  BUY   130  LIMIT   1,490.00       --  rejected        ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ NFO:NIFTY29DEC2624500PE is in the basket.                                      
+ b buy   s sell   m change   x cancel   tab pane   h hide   : commands   ? keys 

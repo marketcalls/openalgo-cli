@@ -100,7 +100,11 @@ func FlagUsage(d api.FlagDef, serverDefault string) string {
 		notes = append(notes, "required")
 	}
 	if len(d.Completions) > 0 && d.Type == typeString {
-		notes = append(notes, "one of: "+strings.Join(d.Completions, ", "))
+		if d.Open {
+			notes = append(notes, "known: "+strings.Join(d.Completions, ", ")+"; other values are sent as typed")
+		} else {
+			notes = append(notes, "one of: "+strings.Join(d.Completions, ", "))
+		}
 	}
 	if serverDefault != "" {
 		notes = append(notes, "server default: "+serverDefault)
@@ -113,9 +117,10 @@ func FlagUsage(d api.FlagDef, serverDefault string) string {
 
 // CheckEnum reports an error when a string flag with enum values was given a
 // value outside them. Case is ignored because OpenAlgo accepts some values
-// in either case (e.g. ce/pe); the server stays the final judge.
+// in either case (e.g. ce/pe); the server stays the final judge. An open list
+// (exchange codes) accepts anything, so a new exchange needs no CLI release.
 func CheckEnum(cmd *cobra.Command, d api.FlagDef) error {
-	if d.Type != typeString || len(d.Completions) == 0 || !cmd.Flags().Changed(d.Name) {
+	if d.Type != typeString || d.Open || len(d.Completions) == 0 || !cmd.Flags().Changed(d.Name) {
 		return nil
 	}
 	v := Str(cmd, d.Name)

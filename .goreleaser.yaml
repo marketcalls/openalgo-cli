@@ -30,6 +30,13 @@ archives:
       - README.md
       - LICENSE*
       - NOTICE*
+      - THIRD_PARTY_LICENSES.txt
+
+release:
+  # Checked and published by hand.
+  draft: true
+  # A tag such as v0.1.0-rc.1 must never become the latest release.
+  prerelease: auto
 
 checksum:
   name_template: "checksums.txt"
@@ -43,7 +50,8 @@ changelog:
 
 brews:
   - name: openalgo-cli
-    skip_upload: '{{ if not .Env.HOMEBREW_TAP_TOKEN }}true{{ else }}false{{ end }}'
+    # auto: a release candidate must not reach those who install with Homebrew.
+    skip_upload: '{{ if .Env.HOMEBREW_TAP_TOKEN }}auto{{ else }}true{{ end }}'
     repository:
       owner: marketcalls
       name: homebrew-tap
@@ -54,5 +62,9 @@ brews:
     install: |
       bin.install "openalgo"
       generate_completions_from_executable(bin/"openalgo", "completion")
+    # Homebrew may not write to the home folder during an install.
+    caveats: |
+      To teach the coding agents on this machine to use the CLI, run:
+        openalgo skill install
     test: |
       system bin/"openalgo", "version"

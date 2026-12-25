@@ -2,8 +2,10 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -168,7 +170,7 @@ func TestRawRequestAppendsQuery(t *testing.T) {
 
 func TestSuccessReturnsBody(t *testing.T) {
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"status":"success","data":{"broker":"zerodha","message":"pong"}}`))
+		_, _ = w.Write([]byte(`{"status":"success","data":{"broker":"broker1","message":"pong"}}`))
 	})
 	data, err := c.Post("/ping", nil)
 	if err != nil {
@@ -182,7 +184,7 @@ func TestSuccessReturnsBody(t *testing.T) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.Data.Broker != "zerodha" {
+	if m.Data.Broker != "broker1" {
 		t.Errorf("broker = %q", m.Data.Broker)
 	}
 }
@@ -244,6 +246,65 @@ func TestAuthErrorsExitCode2(t *testing.T) {
 		if !strings.Contains(apiErr.Hint(), "profile login") {
 			t.Errorf("%d: hint = %q", status, apiErr.Hint())
 		}
+	}
+}
+
+// TestRefusedHintNamesTheRightCause uses the messages the server really sends.
+// A 401 is always about the key. A 403 "Invalid openalgo apikey" is sent both
+// for a wrong key and for an ended broker session. Other 403s are neither.
+func TestRefusedHintNamesTheRightCause(t *testing.T) {
+	const (
+		broker = "broker login"
+		key    = "profile login"
+		semi   = "Semi-Auto mode is on"
+	)
+	tests := []struct {
+		name    string
+		status  int
+		body    string
+		want    []string // in this order
+		notWant []string
+	}{
+		{"wrong key or ended session", 403, `{"status":"error","message":"Invalid openalgo apikey"}`, []string{broker, key, "openalgo doctor"}, []string{semi}},
+		{"same, plain text reply", 403, "Invalid openalgo apikey\n", []string{broker, key}, []string{semi}},
+		{"key in sandbox mode", 403, `{"status":"error","message":"Invalid API key","mode":"analyze"}`, []string{broker, key}, []string{semi}},
+		{"key on an operation without a broker", 401, `{"status":"error","message":"Invalid or missing API key"}`, []string{key}, []string{broker, semi}},
+		{"key on option greeks", 401, `{"status":"error","message":"Invalid openalgo apikey"}`, []string{key}, []string{broker, semi}},
+		{"no session for a backtest", 403, `{"status":"error","message":"No broker session for source='api'."}`, []string{broker}, []string{key, semi}},
+		{"no session for sector rotation", 403, `{"status":"error","message":"Broker API needs an active broker login. Log in to your broker, or switch the data source to Historify."}`, []string{broker}, []string{key, semi}},
+		{"cancel in Semi-Auto", 403, `{"status":"error","message":"Cancel order operation is not allowed in Semi-Auto mode. Please switch to Auto mode to cancel orders."}`, []string{semi}, []string{broker, key}},
+		{"analyzer switch in Semi-Auto", 403, `{"status":"error","message":"Analyzer mode cannot be switched through the API while Semi-Auto mode is on. Switch it yourself from the top bar in OpenAlgo."}`, []string{semi}, []string{broker, key}},
+		{"blocked address", 403, "Access Denied: Your IP has been banned", []string{"message"}, []string{broker, key, semi}},
+		{"feature turned off", 403, `{"status":"error","message":"Broadcast is disabled"}`, []string{"message"}, []string{broker, key, semi}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			})
+			_, err := c.Post("/funds", nil)
+			apiErr, ok := err.(*APIError)
+			if !ok {
+				t.Fatalf("expected *APIError, got %T (%v)", err, err)
+			}
+			if apiErr.ExitCode() != ExitAuthError {
+				t.Errorf("exit code = %d, want %d", apiErr.ExitCode(), ExitAuthError)
+			}
+			hint, from := apiErr.Hint(), 0
+			for _, want := range tt.want {
+				i := strings.Index(hint[from:], want)
+				if i < 0 {
+					t.Fatalf("hint = %q, want %q in the order %q", hint, want, tt.want)
+				}
+				from += i
+			}
+			for _, bad := range tt.notWant {
+				if strings.Contains(hint, bad) {
+					t.Errorf("hint = %q, must not mention %q", hint, bad)
+				}
+			}
+		})
 	}
 }
 
@@ -329,6 +390,109 @@ func TestRawRequestNoRetryOn5xx(t *testing.T) {
 	}
 }
 
+// TestSlowOpNotRepeatedAfter504: a gateway that gave up on a slow operation
+// must not make the server start it again. Other reads are still retried.
+func TestSlowOpNotRepeatedAfter504(t *testing.T) {
+	tests := []struct {
+		name   string
+		slowOp bool
+		status int
+		want   int32
+	}{
+		{"slow operation, 504", true, 504, 1},
+		{"slow operation, 503", true, 503, 2},
+		{"other read, 504", false, 504, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var attempts atomic.Int32
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if attempts.Add(1) == 1 {
+					w.WriteHeader(tt.status)
+					return
+				}
+				_, _ = w.Write([]byte(`{"status":"success"}`))
+			})
+			c.SlowOp = tt.slowOp
+			_, err := c.Post("/portfolio/backtest", nil)
+			if got := attempts.Load(); got != tt.want {
+				t.Errorf("attempts = %d, want %d", got, tt.want)
+			}
+			if tt.want > 1 {
+				if err != nil {
+					t.Errorf("err = %v, want success after a retry", err)
+				}
+				return
+			}
+			apiErr, ok := err.(*APIError)
+			if !ok || !strings.Contains(apiErr.Hint(), "proxy") {
+				t.Errorf("got %T %v, want a hint about the proxy", err, err)
+			}
+		})
+	}
+}
+
+// TestReadTimeout: a server that was reached but is slow must not be reported
+// as unreachable, whether it is silent or stops in the middle of its reply.
+func TestReadTimeout(t *testing.T) {
+	tests := map[string]http.HandlerFunc{
+		"no reply": func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(300 * time.Millisecond)
+		},
+		"half a reply": func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"status":`))
+			w.(http.Flusher).Flush()
+			time.Sleep(300 * time.Millisecond)
+		},
+	}
+	for name, handler := range tests {
+		t.Run(name, func(t *testing.T) {
+			var attempts atomic.Int32
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				attempts.Add(1)
+				handler(w, r)
+			})
+			c.SetTimeout(50 * time.Millisecond)
+			_, err := c.Get("/instruments", nil)
+			apiErr, ok := err.(*APIError)
+			if !ok {
+				t.Fatalf("expected *APIError, got %T (%v)", err, err)
+			}
+			if want := "no complete reply from " + c.BaseURL + "/instruments within 0.05 seconds"; apiErr.Message != want {
+				t.Errorf("message = %q, want %q", apiErr.Message, want)
+			}
+			if !strings.Contains(apiErr.Hint(), "--timeout") || strings.Contains(apiErr.Hint(), "host is correct") {
+				t.Errorf("hint = %q, want it to name --timeout and not the host", apiErr.Hint())
+			}
+			if apiErr.ExitCode() != ExitAPIError || attempts.Load() != 1 {
+				t.Errorf("exit code = %d after %d attempts, want 1 and 1", apiErr.ExitCode(), attempts.Load())
+			}
+		})
+	}
+}
+
+// A host that swallows packets also ends in a timeout, but there the server
+// was never reached and --timeout would not help.
+func TestReadTimeoutWhileConnecting(t *testing.T) {
+	c := &Client{
+		HTTP: &http.Client{
+			Timeout: 50 * time.Millisecond,
+			Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}},
+		},
+		BaseURL: "http://openalgo.example.com/api/v1",
+		APIKey:  testKey,
+	}
+	_, err := c.Post("/funds", nil)
+	apiErr, ok := err.(*APIError)
+	if !ok || !strings.HasPrefix(apiErr.Message, "could not reach ") || !strings.Contains(apiErr.Hint(), "host is correct") {
+		t.Fatalf("got %T %v, want could not reach", err, err)
+	}
+}
+
 // TestWriteTimeoutOutcomeUnknown guards against duplicate orders: a write
 // that times out after it was sent must not claim the server was unreachable.
 func TestWriteTimeoutOutcomeUnknown(t *testing.T) {
@@ -386,6 +550,250 @@ func TestWriteRetriesOn429(t *testing.T) {
 	}
 	if got := attempts.Load(); got != 2 {
 		t.Errorf("attempts = %d, want 2", got)
+	}
+}
+
+// dropConnection reads the request and closes the connection without a reply,
+// as a server that dies mid-request does.
+func dropConnection(t *testing.T, w http.ResponseWriter, r *http.Request) {
+	_, _ = io.Copy(io.Discard, r.Body)
+	conn, _, err := w.(http.Hijacker).Hijack()
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	_ = conn.Close()
+}
+
+// TestWriteFailuresPinned pins how DoWrite reports each failure of an order.
+// 502, 503 and 504 are "outcome unknown" even with an OpenAlgo error body:
+// for an order, wrongly saying "failed" can cause a duplicate.
+func TestWriteFailuresPinned(t *testing.T) {
+	const (
+		envelope  = `{"status":"error","message":"no answer"}`
+		orderHint = "The request may have reached the server. Check `openalgo order list` / `openalgo order trades` before retrying."
+		busyHint  = "Server or broker error. Check that OpenAlgo is running and the broker session is active (`openalgo doctor`)."
+	)
+	tests := []struct {
+		name    string
+		status  int // 0 drops the connection
+		body    string
+		wantMsg string
+		hint    string
+	}{
+		{"500 with error body", 500, envelope, "no answer", busyHint},
+		{"500 without error body", 500, "", "Internal Server Error", busyHint},
+		{"502 with error body", 502, envelope, "outcome unknown: no answer", orderHint},
+		{"502 without error body", 502, "", "outcome unknown: Bad Gateway", orderHint},
+		{"503 with error body", 503, envelope, "outcome unknown: no answer", orderHint},
+		{"504 with error body", 504, envelope, "outcome unknown: no answer", orderHint},
+		{"connection lost", 0, "", "outcome unknown: ", orderHint},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				attempts.Add(1)
+				if tt.status == 0 {
+					dropConnection(t, w, r)
+					return
+				}
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			})
+			_, err := c.DoWrite("POST", "/placeorder", nil, map[string]any{"symbol": "SBIN"})
+			apiErr, ok := err.(*APIError)
+			if !ok {
+				t.Fatalf("expected *APIError, got %T (%v)", err, err)
+			}
+			if tt.status == 0 {
+				if !strings.HasPrefix(apiErr.Message, tt.wantMsg) {
+					t.Errorf("message = %q, want prefix %q", apiErr.Message, tt.wantMsg)
+				}
+			} else if apiErr.Message != tt.wantMsg {
+				t.Errorf("message = %q, want %q", apiErr.Message, tt.wantMsg)
+			}
+			if apiErr.Hint() != tt.hint {
+				t.Errorf("hint = %q, want %q", apiErr.Hint(), tt.hint)
+			}
+			if got := attempts.Load(); got != 1 {
+				t.Errorf("attempts = %d, want 1", got)
+			}
+		})
+	}
+}
+
+// TestNotifyFailures covers messages sent to a chat channel. An OpenAlgo
+// error body is a definite failure whatever its status; without one the
+// message may have gone out.
+func TestNotifyFailures(t *testing.T) {
+	const envelope = `{"status":"error","message":"The webhook was refused."}`
+	tests := []struct {
+		name    string
+		status  int // 0 drops the connection
+		body    string
+		wantMsg string
+		unknown bool
+	}{
+		{"500 with error body", 500, envelope, "The webhook was refused.", false},
+		{"502 with error body", 502, envelope, "The webhook was refused.", false},
+		{"503 with error body", 503, envelope, "The webhook was refused.", false},
+		{"500 without error body", 500, "", "outcome unknown: Internal Server Error", true},
+		{"502 without error body", 502, "<html>bad gateway</html>", "outcome unknown: Bad Gateway", true},
+		{"504 without error body", 504, "", "outcome unknown: Gateway Timeout", true},
+		{"502 with other JSON", 502, `{"message":"upstream died"}`, "outcome unknown: upstream died", true},
+		{"connection lost", 0, "", "outcome unknown: ", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				attempts.Add(1)
+				if tt.status == 0 {
+					dropConnection(t, w, r)
+					return
+				}
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			})
+			_, err := c.DoNotify("POST", "/slack/notify", nil, map[string]any{"message": "hi"})
+			apiErr, ok := err.(*APIError)
+			if !ok {
+				t.Fatalf("expected *APIError, got %T (%v)", err, err)
+			}
+			if tt.status == 0 {
+				if !strings.HasPrefix(apiErr.Message, tt.wantMsg) || strings.Contains(apiErr.Message, "could not reach") {
+					t.Errorf("message = %q, want prefix %q", apiErr.Message, tt.wantMsg)
+				}
+			} else if apiErr.Message != tt.wantMsg {
+				t.Errorf("message = %q, want %q", apiErr.Message, tt.wantMsg)
+			}
+			if !strings.Contains(apiErr.Hint(), "channel") {
+				t.Errorf("hint = %q, want it to point at the channel", apiErr.Hint())
+			}
+			if got := strings.Contains(apiErr.Hint(), "may have been sent"); got != tt.unknown {
+				t.Errorf("hint = %q, says the message may have been sent = %v, want %v", apiErr.Hint(), got, tt.unknown)
+			}
+			for _, bad := range []string{"order", "broker"} {
+				if strings.Contains(apiErr.Hint(), bad) {
+					t.Errorf("hint = %q, must not mention %q", apiErr.Hint(), bad)
+				}
+			}
+			if apiErr.ExitCode() != ExitAPIError {
+				t.Errorf("exit code = %d, want %d", apiErr.ExitCode(), ExitAPIError)
+			}
+			if got := attempts.Load(); got != 1 {
+				t.Errorf("attempts = %d, want 1 (a message must not be sent twice)", got)
+			}
+		})
+	}
+}
+
+// The service can post a message and still answer OpenAlgo too late. OpenAlgo
+// calls that a failure, so the hint must not invite a second send.
+func TestNotifyFailureHintWarnsOfDuplicate(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(502)
+		_, _ = w.Write([]byte(`{"status":"error","message":"Slack did not answer in time. Try again shortly."}`))
+	})
+	_, err := c.DoNotify("POST", "/slack/notify", nil, map[string]any{"message": "hi"})
+	apiErr, ok := err.(*APIError)
+	if !ok || !strings.Contains(apiErr.Hint(), "check the channel before sending it again") {
+		t.Errorf("got %T %v, want a hint to check the channel first", err, err)
+	}
+}
+
+func TestNotifyTimeoutOutcomeUnknown(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+	})
+	c.HTTP.Timeout = 50 * time.Millisecond
+	_, err := c.DoNotify("POST", "/discord/notify", nil, map[string]any{"message": "hi"})
+	apiErr, ok := err.(*APIError)
+	if !ok {
+		t.Fatalf("expected *APIError, got %T (%v)", err, err)
+	}
+	if !strings.HasPrefix(apiErr.Message, "outcome unknown: ") || !strings.Contains(apiErr.Hint(), "channel") {
+		t.Errorf("message = %q, hint = %q", apiErr.Message, apiErr.Hint())
+	}
+}
+
+// Nothing was sent when the connection was refused, and a 4xx keeps its
+// usual hint.
+func TestNotifyDefiniteFailuresUnchanged(t *testing.T) {
+	c := &Client{HTTP: &http.Client{Timeout: time.Second}, BaseURL: "http://127.0.0.1:1/api/v1", APIKey: testKey}
+	_, err := c.DoNotify("POST", "/slack/notify", nil, nil)
+	apiErr, ok := err.(*APIError)
+	if !ok || !strings.Contains(apiErr.Message, "could not reach") || !strings.Contains(apiErr.Hint(), "doctor") {
+		t.Errorf("refused connection: got %T %v", err, err)
+	}
+
+	c = testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(401)
+		_, _ = w.Write([]byte(`{"status":"error","message":"Invalid or missing API key"}`))
+	})
+	_, err = c.DoNotify("POST", "/slack/notify", nil, nil)
+	apiErr, ok = err.(*APIError)
+	if !ok || apiErr.Message != "Invalid or missing API key" || !strings.Contains(apiErr.Hint(), "profile login") {
+		t.Errorf("401: got %T %v", err, err)
+	}
+}
+
+func TestNotifyRetriesOn429(t *testing.T) {
+	var attempts atomic.Int32
+	var gotBody map[string]any
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			w.WriteHeader(429)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		_, _ = w.Write([]byte(`{"status":"success","message":"Notification queued."}`))
+	})
+	c.Quiet = true
+	if _, err := c.DoNotify("POST", "/slack/notify", nil, map[string]any{"message": "hi"}); err != nil {
+		t.Fatalf("expected success after 429 retry, got %v", err)
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Errorf("attempts = %d, want 2", got)
+	}
+	if gotBody["message"] != "hi" || gotBody["apikey"] != testKey {
+		t.Errorf("body = %v", gotBody)
+	}
+}
+
+func TestQueuedForApproval(t *testing.T) {
+	tests := []struct {
+		name   string
+		raw    string
+		wantID string
+		want   bool
+	}{
+		{"numeric id", `{"status":"success","message":"Order queued for approval in Action Center","mode":"semi_auto","pending_order_id":42}`, "42", true},
+		{"string id", `{"status":"success","mode":"semi_auto","pending_order_id":"a-42"}`, "a-42", true},
+		{"large id keeps every digit", `{"pending_order_id":12345678901234567890}`, "12345678901234567890", true},
+		{"id without mode", `{"status":"success","pending_order_id":7}`, "7", true},
+		{"mode without id", `{"status":"success","mode":"semi_auto"}`, "", true},
+		{"null id with mode", `{"mode":"semi_auto","pending_order_id":null}`, "", true},
+		{"placed order", `{"status":"success","orderid":"250408000989443"}`, "", false},
+		{"placed in sandbox mode", `{"status":"success","mode":"analyze","orderid":"1"}`, "", false},
+		{"null id", `{"status":"success","orderid":"1","pending_order_id":null}`, "", false},
+		{"empty id", `{"status":"success","orderid":"1","pending_order_id":""}`, "", false},
+		{"id of another type", `{"status":"success","pending_order_id":{"a":1}}`, "", false},
+		{"mode of another type", `{"mode":true,"pending_order_id":5}`, "5", true},
+		{"malformed", `{"mode":"semi_auto","pending_order_id":42`, "", false},
+		{"trailing text", `{"mode":"semi_auto","pending_order_id":42} x`, "", false},
+		{"array", `[{"mode":"semi_auto"}]`, "", false},
+		{"not JSON", "symbol,exchange\n", "", false},
+		{"empty", "", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			id, queued := QueuedForApproval(json.RawMessage(tt.raw))
+			if id != tt.wantID || queued != tt.want {
+				t.Errorf("QueuedForApproval() = %q, %v, want %q, %v", id, queued, tt.wantID, tt.want)
+			}
+		})
 	}
 }
 

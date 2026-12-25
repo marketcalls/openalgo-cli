@@ -1,0 +1,60 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR                                                                                                                                  06:00:00 UTC 
+ 1 Market    2 Options    3 Portfolio    4 Orders    5 Basket    6 Standing   [7 Strategies]                                                                                                            
+┏━ Strategies  0s ago ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ Runs  of Morning straddle  0s ago ──────────────────────────────────────────────────────────────┐
+┃   NAME              STATE    KIND         UNDERLYING  TIMES  LIVE RUNS                           ┃│   RUN  MODE     STARTED       ENDED               P&L  REASON                                    │
+┃ > Morning straddle  running  by hand      NIFTY              allowed                             ┃│    42  SANDBOX  24 Dec 06:00  running              --                                            │
+┃   Breakout          stopped  on a signal                     not allowed                         ┃│    39  LIVE     23 Dec 04:00  23 Dec 06:00  -5,024.00  stop loss                                 │
+┃   Evening           stopped  by hand                         not allowed                         ┃│                                                                                                  │
+┃                                                                                                  ┃│ 06:00:00 warn stop loss hit: last price 172.8 is at or above the stop 172.35                     │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┃                                                                                                  ┃│                                                                                                  │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ NFO:NIFTY29DEC2624500PE is in the basket.                                                                                                                                                              
+ b buy   s sell   S start   X stop   / find   a alert   z zoom   h hide   : commands   ? keys   q quit                                                                                                  

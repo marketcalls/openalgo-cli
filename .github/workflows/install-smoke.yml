@@ -4,11 +4,16 @@ name: Install smoke test
 # then installs the oldest release and runs `openalgo update --yes` to prove
 # an in-place upgrade works (on Windows this replaces a running .exe).
 on:
-  # A release created by GoReleaser with GITHUB_TOKEN does not fire
-  # release events, so follow the Release workflow instead.
-  workflow_run:
-    workflows: [Release]
-    types: [completed]
+  # The Release workflow makes a draft, which nobody can install yet. This
+  # fires when a person publishes it, and not for a pre-release.
+  release:
+    types: [released]
+  pull_request:
+    branches: [main]
+    paths:
+      - install.sh
+      - install.ps1
+      - .github/workflows/install-smoke.yml
   push:
     branches: [main]
     paths:
@@ -25,7 +30,6 @@ env:
 
 jobs:
   unix:
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -38,7 +42,10 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install latest release
-        run: sh install.sh
+        run: |
+          # Stands for a coding agent on the machine, so the skill is installed.
+          mkdir -p "$HOME/.claude"
+          sh install.sh
 
       - name: Verify
         run: |
@@ -49,11 +56,18 @@ jobs:
           [ "$got" = "${latest#v}" ]
           "$OPENALGO_INSTALL_DIR/openalgo" --help-all > /dev/null
           "$OPENALGO_INSTALL_DIR/openalgo" order place --symbol SBIN --exchange NSE --action BUY --quantity 1 --product CNC --dry-run
+          # The published release may be from before the skill command.
+          if "$OPENALGO_INSTALL_DIR/openalgo" skill --help > /dev/null 2>&1; then
+            "$OPENALGO_INSTALL_DIR/openalgo" skill show | cmp - "$HOME/.claude/skills/openalgo-cli/SKILL.md"
+          fi
 
       - name: Upgrade in place from the oldest release
         run: |
           set -e
-          OPENALGO_CLI_VERSION="$OLDEST_RELEASE" sh install.sh
+          OPENALGO_CLI_VERSION="$OLDEST_RELEASE" sh install.sh > install.log 2>&1 || { cat install.log; exit 1; }
+          cat install.log
+          # A release without the skill command must install quietly.
+          if grep -i -e skill -e 'unknown command' install.log; then exit 1; fi
           "$OPENALGO_INSTALL_DIR/openalgo" update --check
           "$OPENALGO_INSTALL_DIR/openalgo" update --yes
           latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
@@ -62,7 +76,6 @@ jobs:
           [ "$got" = "${latest#v}" ]
 
   windows:
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -80,6 +93,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:OPENALGO_INSTALL_DIR = "$env:RUNNER_TEMP\oa-bin"
+          # Stands for a coding agent on the machine, so the skill is installed.
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude" | Out-Null
           ./install.ps1
 
       - name: Verify
@@ -93,6 +108,13 @@ jobs:
           & $exe --help-all | Out-Null
           & $exe order place --symbol SBIN --exchange NSE --action BUY --quantity 1 --product CNC --dry-run
           if ($LASTEXITCODE -ne 0) { throw "dry-run failed" }
+          # The published release may be from before the skill command.
+          $ErrorActionPreference = 'SilentlyContinue'
+          & $exe skill --help 2>&1 | Out-Null
+          $hasSkill = $LASTEXITCODE -eq 0
+          $global:LASTEXITCODE = 0
+          $ErrorActionPreference = 'Stop'
+          if ($hasSkill -and -not (Test-Path "$env:USERPROFILE\.claude\skills\openalgo-cli\SKILL.md")) { throw "skill not installed" }
 
       - name: Upgrade in place from the oldest release
         run: |

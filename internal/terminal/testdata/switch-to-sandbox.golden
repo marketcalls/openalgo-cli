@@ -1,0 +1,20 @@
+[1;7m LIVE [m now     ->     [1m SANDBOX [m after the switch                          
+                                                                          
+[1mSwitch the server to SANDBOX?[m                                             
+                                                                          
+- This is for the whole server: every strategy, webhook and script and    
+  every other window that uses it.                                        
+- New orders of every program are then simulated. None reaches the broker.
+- What is open stays at the broker and is not watched here.               
+[1m  Open in LIVE:  positions 1, open orders 2, standing orders 2[m            
+- A strategy that is already running keeps the mode it was started with.  
+[1m! It is not certain what became of LIVE SELL 65 NIFTY29DEC2624500CE at the[m
+[1m  market. This stays in the mode it was sent in.[m                          
+[1m! Waiting for approval in OpenAlgo: BUY 40 ABC at 1,490.00. What is[m       
+[1m  approved later is placed in the mode of that moment.[m                    
+                                                                          
+                                                                          
+                                                                          
+                                                                          
+                                                                          
+[1menter[m switch to SANDBOX     [1mesc[m go back                                   

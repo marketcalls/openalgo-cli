@@ -1,0 +1,40 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR                                                  06:00:00 UTC 
+[1 Market]   2 Options    3 Portfolio    4 Orders    5 Basket    6 Standing    7 Strategies                             
+┏━ Watchlist ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ Chart  NSE:ABC  5m ─────────────────────────────────────────────────┐
+┃   SYMBOL            LAST   CHG%    VOLUME    ┃│ 24 Dec 11:30 IST  O 1,502.00  H 1,505.00  L 1,500.00  C 1,503.50     │
+┃ > ABC           1,500.00  +1.35  1,20,000    ┃│                   V 4,200  +0.07%                                    │
+┃   NIFTY        24,512.35  -0.36  1,20,000    ┃│ ⠒⠒ SMA 20 1,499.95                                                   │
+┃   BTCUSDFUT  95,000.0 1m     --        --    ┃│                        ╷ ╷ ╽                           │             │
+┃                               ┏━ Color themes ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓               ╷ │             │
+┃                               ┃ > midn                                               ┃         ╷ ╽ ╽ ┃ │             │
+┃                               ┃ 1 theme                                              ┃⣀⣀⣀╷⣀╽⠤╽⠤┃⠤╿⠤╿⠒╵ │LTP 1,500.00 │
+┃                               ┃                                                      ┃ ╽ ┃ ┃ ╿ │ ╵     │             │
+┃                               ┃ > midnight     dark blue ground                      ┃ ╿ │ ╵           │             │
+┃                               ┃                                                      ┃                 │             │
+┃                               ┃                                                      ┃                 │             │
+┃                               ┃                                                      ┃ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ │        4.2k │
+┃                               ┃                                                      ┃ █ █ █ █ █ █ █ █ │             │
+┃                               ┃                                                      ┃ █ █ █ █ █ █ █ █ │VOL          │
+┃                               ┃                                                      ┃                               │
+┃                               ┃                                                      ┃                 │             │
+┃                               ┃                                                      ┃·····⢀⣀⣀⣀⣀⣀⣀⡠⠤⠤⠄·│          70 │
+┃                               ┃                                                      ┃⠉⠉⠉⠉⠉⠁···········│          30 │
+┃                               ┃                                                      ┃                 │             │
+┃                               ┃                                                      ┃   11:00       11:30           │
+┃                               ┃                                                      ┃───────────────────────────────┘
+┃                               ┃ gain +1.25%  loss -1.25%  warning  key  caption      ┃───────────────────────────────┐
+┃                               ┃ chart lines  line 1  line 2  line 3  line 4          ┃          ASK         ASK QTY  │
+┃                               ┗━ enter use it   esc close ━━━━━━━━━━━━━━━━━━━━━━━━━━━┛     1,500.05             120  │
+┃                                              ┃│               50        1,499.90 |                                   │
+┃                                              ┃│                                                                      │
+┃                                              ┃│ spread 0.10  total bids 5,000  total asks 6,100                      │
+┃                                              ┃│ open 1,480.00  high 1,500.00  low 1,480.00  close before 1,480.00    │
+┃                                              ┃│ volume 1,20,000  open interest --                                    │
+┃                                              ┃│                                                                      │
+┃                                              ┃│                                                                      │
+┃                                              ┃│                                                                      │
+┃                                              ┃│                                                                      │
+┃                                              ┃│                                                                      │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────┘
+ UNKNOWN  LIVE secret BUY 7531: secret text (esc to dismiss, 1 more)                                                    
+ esc close   f2 hide figures   ctrl+c quit                                                                              
