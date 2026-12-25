@@ -32,7 +32,10 @@ var updateCmd = &cobra.Command{
 
 Queries GitHub for the latest release, detects your install method
 (Homebrew, go install, or the install script), and prompts to run the upgrade. Use --check
-to print structured JSON without prompting.`,
+to print structured JSON without prompting.
+
+After an upgrade, agent skills written by ` + "`openalgo skill install`" + ` in the user
+folders are updated too, unless they were edited by hand.`,
 	Example: `  openalgo update
   openalgo update --yes
   openalgo update --check`,
@@ -107,8 +110,27 @@ to print structured JSON without prompting.`,
 			}
 		}
 
-		return runUpgrade(upgradeCmd)
+		// Found before the upgrade, while this binary is still in place.
+		newBinary := upgradedBinary(runtime.GOOS, installDir())
+		return upgradeThenRefresh(os.Stderr, func() error {
+			return runUpgrade(upgradeCmd)
+		}, func(agent string) error {
+			c := exec.Command(newBinary, "skill", "install", "--agent", agent)
+			c.Stdout = os.Stdout
+			c.Stderr = os.Stderr
+			return c.Run()
+		})
 	},
+}
+
+// upgradeThenRefresh runs the upgrade and, if it worked, updates the installed
+// skills: upgradeEnv keeps the install script from doing that.
+func upgradeThenRefresh(notes io.Writer, upgrade func() error, install func(agent string) error) error {
+	if err := upgrade(); err != nil {
+		return err
+	}
+	refreshSkill(notes, install)
+	return nil
 }
 
 // runUpgrade shells out to the install-method-specific upgrade command and
@@ -120,12 +142,8 @@ func runUpgrade(upgradeCmd string) error {
 	c := exec.Command("sh", "-c", upgradeCmd)
 	if runtime.GOOS == goosWindows {
 		c = exec.Command("powershell", "-NoProfile", "-Command", upgradeCmd)
-		// Started from PowerShell 7, Windows PowerShell inherits a
-		// PSModulePath that points at PowerShell 7's modules and cannot load
-		// its own script modules. Dropping the variable lets it rebuild its
-		// default.
-		c.Env = withoutEnv(os.Environ(), "PSModulePath")
 	}
+	c.Env = upgradeEnv(runtime.GOOS, os.Environ())
 	c.Stdout = os.Stdout
 	c.Stderr = os.Stderr
 	c.Stdin = os.Stdin
@@ -133,6 +151,21 @@ func runUpgrade(upgradeCmd string) error {
 		return fmt.Errorf("upgrade command failed: %w", err)
 	}
 	return nil
+}
+
+// upgradeEnv is the environment of the upgrade command.
+func upgradeEnv(goos string, env []string) []string {
+	if goos == goosWindows {
+		// Started from PowerShell 7, Windows PowerShell inherits a
+		// PSModulePath that points at PowerShell 7's modules and cannot load
+		// its own script modules. Dropping the variable lets it rebuild its
+		// default.
+		env = withoutEnv(env, "PSModulePath")
+	}
+	// The install scripts write the skill for every agent they find. An
+	// update must not bring back one the user removed; refreshSkill updates
+	// the copies that are there.
+	return append(env, "OPENALGO_NO_SKILL=1")
 }
 
 func init() {

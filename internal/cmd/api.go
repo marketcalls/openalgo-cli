@@ -92,6 +92,7 @@ With --csv and no --jq, the response's data field is rendered as rows.`,
 		if err != nil {
 			return err
 		}
+		noteQueued(cmd, data)
 		out := any(voidOrData(data))
 		// --csv has no op schema here: render the envelope's data field
 		// (an object as one row, an array as rows) rather than the envelope.

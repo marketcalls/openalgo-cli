@@ -1,0 +1,24 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR          06:00:00 UTC 
+ 1  2  3  4 [5 Basket] 6  7                                                     
+┏━ Chain  [Basket]  2 legs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   #  SIDE  LOTS  QTY  CONTRACT             TYPE    PRICE  PRODUCT    LAST    ┃
+┃   1  SELL     2  130  NIFTY29DEC2624500CE  MARKET     --  NRML     101.50    ┃
+┃ > 2  SELL     2  130  NIFTY29DEC2624500PE  MARKET     --  NRML      88.00    ┃
+┃                                                                              ┃
+┃   Worth now: sells 24,622.00 INR                                             ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ NFO:NIFTY29DEC2624500PE is in the basket.                                      
+ b buy   s sell   enter review all   tab pane   h hide   : commands   ? keys    

@@ -1,0 +1,24 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR          06:00:00 UTC 
+ 1  2  3  4  5 [6 Standing] 7                                                   
+┏━ Standing orders  [Alerts]  only while this terminal is open ━━━━━━━━━━━━━━━━┓
+┃   CONTRACT             WHEN THE PRICE      STATE                             ┃
+┃ > ABC                  rises to 1,550.00   waiting                           ┃
+┃   BTCUSDFUT            falls to 96,000.00  rang 24 Dec 06:00                 ┃
+┃   NIFTY29DEC2624500CE  crosses 120.00      NOT WATCHED: no prices            ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ NFO:NIFTY29DEC2624500PE is in the basket.                                      
+ b buy   s sell   x remove   tab pane   h hide   : commands   ? keys            

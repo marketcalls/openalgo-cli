@@ -1,0 +1,24 @@
+ broker1 │ [1;7m LIVE [m │ [1mNIFTY[m NFO 24,512.40 │ 29DEC26 │ NRML │ feed ok   day +1,840 
+[1m KEYBOARD SCALPING OFF[m   turned off by you            lots 2 (130)[1m       a = on [m
+┌─[1m CALL 24500 (chart) [m───┬─[1m STRIKES [m─ at the money ───┬─[1m PUT 24500 [m────────────┐
+│ last [1m    112.35[m        │    172.10  24400     58.20 │ last [1m     98.60[m        │
+│ bid      112.30        │    140.25  24450     76.40 │ bid       98.55        │
+│ ask [1;7m[m┏━[1m Is NIFTY29DEC2624500CE still the same position? [m━━━━━━━━━━━━━━━━┓[1;7m[m     │
+│ Up  ┃ [1;7m LIVE [m     [1mevery order is real[m                                   ┃     │
+│ Down┃                                                                  ┃     │
+├─[1m POS[m┃ Its average price was 112.05 and is now 108.00. It changed while ┃[1m[m─────┤
+│[1;7m > 24[m[1m[m┃ this program was not watching. The position may have been closed ┃[1;7m[m[1m[m 10  │
+│   st┃ and opened again, or your broker works the price out anew each   ┃     │
+│     ┃ day.                                                             ┃     │
+│     ┃                                                                  ┃     │
+├─[1m LAS[m┃    the same: keep stop and target as they are                    ┃[1m[mTOOK ┤
+│ 11:0[1m[m[1m[m[1m[m┃    a new one: set stop and target again, from 108.00             ┃[1m[m[1m[m8 ms[1m [m│
+│ 11:0[1m[m[1m[m[1m[m┃                                                                  ┃[1m[m[1m[m2 ms[1m [m│
+│     ┗━[1m Arrows choose   Enter answer [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛     │
+│                                                                              │
+├─ MESSAGES ───────────────────────────────────────────────────────────────────┤
+│ 11:01:52  The stop moved to 102.35.                                          │
+│ 11:00:02  Keyboard scalping is on. LIVE, real orders.                        │
+└──────────────────────────────────────────────────────────────────────────────┘
+ [1m[ ][m strike  [1m+ -[m lots  [1mx[m close  [1mh[m half  [1mr[m reverse  [1mF6[m close all  [1mF7[m cancel      
+ [1mx[m closes +130 24500 CE                                                         

@@ -1,0 +1,40 @@
+  SANDBOX    secret-broker   prices live   P&L +7,531.75 INR                                               06:00:00 UTC 
+[1 Market]   2 Options    3 Portfolio    4 Orders    5 Basket    6 Standing    7 Strategies                             
+┏━ Watchlist ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ Chart  NSE:ABC  5m ─────────────────────────────────────────────────┐
+┃   SYMBOL            LAST   CHG%    VOLUME    ┃│ 24 Dec 11:30 IST  O 1,502.00  H 1,505.00  L 1,500.00  C 1,503.50     │
+┃ > ABC           1,500.00  +1.35  1,20,000    ┃│                   V 4,200  +0.07%                                    │
+┃   NIFTY        24,512.35  -0.36  1,20,000    ┃│ ⠒⠒ SMA 20 1,499.95                                                   │
+┃   BTCUSDFUT  95,000┏━ Mode of the server ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓      │             │
+┃                    ┃  SANDBOX  now     ->      LIVE  after the switch                           ┃    ╷ │             │
+┃                    ┃                                                                            ┃╽ ╽ ┃ │             │
+┃                    ┃ Switch the server to LIVE?                                                 ┃╿⠤╿⠒╵ │LTP 1,500.00 │
+┃                    ┃                                                                            ┃╵     │             │
+┃                    ┃ - This is for the whole server: every strategy, webhook and script and     ┃      │             │
+┃                    ┃   every other window that uses it.                                         ┃      │             │
+┃                    ┃ ! New orders of every program are then real, with real money.              ┃      │             │
+┃                    ┃ - What is open stays in the sandbox. While the server is live, its open    ┃▆ ▆ ▆ │        4.2k │
+┃                    ┃   orders do not fill and its positions are not squared off.                ┃█ █ █ │             │
+┃                    ┃   Open in SANDBOX:  positions 1, open orders 2, standing orders 2          ┃█ █ █ │VOL          │
+┃                    ┃ - A strategy that is already running keeps the mode it was started with.   ┃                    │
+┃                    ┃ ! It is not certain what became of LIVE SELL 65 NIFTY29DEC2624500CE at the ┃      │             │
+┃                    ┃   market. This stays in the mode it was sent in.                           ┃⣀⡠⠤⠤⠄·│          70 │
+┃                    ┃ ! Waiting for approval in OpenAlgo: BUY 40 ABC at 1,490.00. What is        ┃······│          30 │
+┃                    ┃   approved later is placed in the mode of that moment.                     ┃      │             │
+┃                    ┃                                                                            ┃    11:30           │
+┃                    ┃                                                                            ┃────────────────────┘
+┃                    ┃                                                                            ┃────────────────────┐
+┃                    ┃                                                                            ┃SK         ASK QTY  │
+┃                    ┃ y yes, trade with real money     esc go back                               ┃05             120  │
+┃                    ┗━ esc close ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                    │
+┃                                              ┃│                                                                      │
+┃                                              ┃│ spread 0.10  total bids 5,000  total asks 6,100                      │
+┃                                              ┃│ open 1,480.00  high 1,500.00  low 1,480.00  close before 1,480.00    │
+┃                                              ┃│ volume 1,20,000  open interest --                                    │
+┃                                              ┃│                                                                      │
+┃                                              ┃│                                                                      │
+┃                                              ┃│                                                                      │
+┃                                              ┃│                                                                      │
+┃                                              ┃│                                                                      │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────┘
+ ACCEPTED  LIVE BUY 130 NIFTY29DEC2624500CE at 99.50: accepted (esc to dismiss, 3 more)                                 
+ esc close   f2 hide figures   ctrl+c quit                                                                              

@@ -1,0 +1,24 @@
+ broker1 │ [1m SANDBOX [m │ [1mNIFTY[m NFO 24,512.40 │ 29DEC26 │ NRML │ feed ok    day -- 
+[1m KEYBOARD SCALPING OFF[m   turned off by you            lots 2 (130)[1m       a = on [m
+┌─[1m CALL 24500 (chart) [m───┬─[1m STRIKES [m─ at the money ───┬─[1m PUT 24500 [m────────────┐
+│ last [1m    112[m[1m[m┏━[1m COLOR THEMES [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓[1m[m[1m98.60[m        │
+│ bid      112┃ Colors are off, so every theme looks the same.   ┃98.55        │
+│ ask      112[1;7m[m┃                                                  ┃[1;7m[m98.65        │
+│ Up    buy (o┃ [1;7m> standard     the usual colors           in use[m ┃(off)        │
+│ Down  sell (┃   contrast     stronger text and rows            ┃ (off)       │
+├─[1m POSITION [m──┃   blue-orange  gain blue, loss orange            ┃[1m[mT ───────────┤
+│   no open po┃   ocean        cool, with cyan                   ┃             │
+│             ┃   forest       greens and earth                  ┃             │
+│             ┃   dusk         violet                            ┃             │
+│             ┃   ember        warm, with orange                 ┃             │
+├─[1m LAST ORDERS[m┃   slate        nearly gray                       ┃[1m[mSLIP ── TOOK ┤
+│ no order in ┃   midnight     dark blue ground                  ┃             │
+│             ┃                                                  ┃             │
+│             ┃ BUY +1.25%  SELL -1.25%  [1mwarning[m  [1mkey[m  caption   ┃             │
+│             ┃ [1mNumber 2 of your own themes is left out: the[m     ┃             │
+├─ MESSAGES ──┃ [1mname "ocean" belongs to a theme of the program.[m  ┃─────────────┤
+│ 11:02:11  Ke┗━[1m Up Down look   Enter keep   Esc go back [m━━━━━━━━┛             │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ [1m[ ][m strike  [1m+ -[m lots  [1mx[m close  [1mh[m half  [1mr[m reverse  [1mF6[m close all  [1mF7[m cancel      
+ [1mTab[m next  [1ms[m stops  [1m/[m symbol  [1me[m expiry  [1mp[m product  [1mc[m chart  [1m?[m help  [1mq[m quit      

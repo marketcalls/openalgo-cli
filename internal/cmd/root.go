@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -153,7 +154,7 @@ To update:    openalgo update`,
 		return nil
 	},
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-		if cmd.Name() == "help" {
+		if cmd.Name() == helpCommand {
 			return nil
 		}
 		if ha, _ := cmd.Flags().GetBool("help-all"); ha {
@@ -213,17 +214,26 @@ To update:    openalgo update`,
 			apiClient.Debug = debugFlag
 			apiClient.Quiet = quietFlag
 			apiClient.Trace = traceFlag
-			if timeoutFlag != 30 {
-				if timeoutFlag <= 0 {
-					return fmt.Errorf("--timeout must be a positive number of seconds")
+			op, _ := opForCommand(cmd)
+			apiClient.SlowOp = op.TimeoutSeconds > 0
+			// An explicit --timeout always wins, even with the default value;
+			// otherwise slow operations such as backtests get their own.
+			if cmd.Flags().Changed("timeout") {
+				if timeoutFlag <= 0 || int64(timeoutFlag) > maxTimeout {
+					return fmt.Errorf("--timeout must be a positive number of seconds, at most %d", maxTimeout)
 				}
 				apiClient.SetTimeout(time.Duration(timeoutFlag) * time.Second)
+			} else if op.TimeoutSeconds > 0 {
+				apiClient.SetTimeout(time.Duration(op.TimeoutSeconds) * time.Second)
 			}
 		}
 
 		return nil
 	},
 }
+
+// maxTimeout is the largest --timeout, in seconds, that a time.Duration can hold.
+const maxTimeout = int64(math.MaxInt64 / time.Second)
 
 // envBool treats any value other than "", "0", "false" or "no" as true, so
 // OPENALGO_QUIET=0 turns the setting off instead of on.
@@ -243,7 +253,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&debugFlag, "debug", false, "Show HTTP request/response headers and bodies on stderr (API key redacted)")
 	rootCmd.PersistentFlags().BoolVar(&traceFlag, "trace", false, "Show HTTP timing breakdown on stderr (DNS, TLS, TTFB)")
 	rootCmd.PersistentFlags().BoolVarP(&quietFlag, "quiet", "q", false, "Suppress non-data output (warnings, hints, color)")
-	rootCmd.PersistentFlags().IntVar(&timeoutFlag, "timeout", 30, "HTTP request timeout in seconds")
+	rootCmd.PersistentFlags().IntVar(&timeoutFlag, "timeout", 30, "HTTP request timeout in seconds (180 by default for backtests, holdings analysis, and sector rotation)")
 	rootCmd.PersistentFlags().BoolVar(&schemaFlag, "schema", false, "Show response schema for this command and exit")
 
 	rootCmd.Flags().Bool("help-all", false, "Print full reference for every command")
@@ -259,8 +269,8 @@ func init() {
 	rootCmd.SetCompletionCommandGroupID(utilGroup.ID)
 
 	addGroup(rootCmd, tradingGroup.ID, orderCmd, gttCmd, positionCmd, optionCmd, strategyCmd)
-	addGroup(rootCmd, accountGroup.ID, accountCmd, dataCmd, symbolCmd, marketCmd, analyzerCmd)
-	addGroup(rootCmd, notifyGroup.ID, telegramCmd, whatsappCmd)
+	addGroup(rootCmd, accountGroup.ID, accountCmd, dataCmd, symbolCmd, marketCmd, analyzerCmd, portfolioCmd, sipCmd, sectorCmd)
+	addGroup(rootCmd, notifyGroup.ID, telegramCmd, whatsappCmd, slackCmd, discordCmd)
 	addGroup(rootCmd, utilGroup.ID, chartCmd, pingCmd, profileCmd, apiCmd, doctorCmd, updateCmd, versionCmd)
 }
 
@@ -273,12 +283,17 @@ func addGroup(parent *cobra.Command, groupID string, cmds ...*cobra.Command) {
 
 // needsAuth reports whether a command talks to the API. Operational
 // commands work without credentials so users can set them up and debug.
-// A --dry-run only prints the request body, so it needs no key either.
+// A --dry-run only prints the request body, so it needs no key either. A
+// command opts out, with everything below it, by setting the annotation
+// "no-auth" to "true".
 func needsAuth(cmd *cobra.Command) bool {
 	if f := cmd.Flags().Lookup("dry-run"); f != nil && f.Changed && f.Value.String() == "true" {
 		return false
 	}
 	for c := cmd; c != nil; c = c.Parent() {
+		if c.Annotations["no-auth"] == "true" {
+			return false
+		}
 		// Shell completion (__complete) only lists flag values; it must work
 		// before any credentials exist.
 		if c.Name() == cobra.ShellCompRequestCmd || c.Name() == cobra.ShellCompNoDescRequestCmd {
@@ -286,7 +301,7 @@ func needsAuth(cmd *cobra.Command) bool {
 		}
 		if c.Parent() != nil && c.Parent().Parent() == nil {
 			switch c.Name() {
-			case "version", "help", "completion", "update", "doctor", "profile":
+			case "version", helpCommand, "completion", "update", "doctor", "profile":
 				return false
 			}
 		}

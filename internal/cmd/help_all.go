@@ -9,8 +9,10 @@ import (
 	"github.com/spf13/pflag"
 )
 
+const helpCommand = "help"
+
 var skipCommands = map[string]bool{
-	"help":       true,
+	helpCommand:  true,
 	"completion": true,
 }
 

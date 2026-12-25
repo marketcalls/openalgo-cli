@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/marketcalls/openalgo-cli/internal/config"
@@ -40,6 +42,9 @@ type Client struct {
 	Quiet     bool
 	Trace     bool
 	Timeout   time.Duration
+	// SlowOp is set for operations that can run for minutes. When a gateway
+	// gives up on one (504), repeating it would start the same heavy work again.
+	SlowOp bool
 }
 
 type APIError struct {
@@ -61,6 +66,9 @@ type APIError struct {
 	// always safe.
 	transport bool
 	unsent    bool
+	// timedOut is true when the server was reached but its reply was not
+	// complete before the timeout.
+	timedOut bool
 }
 
 // NewError builds an APIError that did not come from an HTTP response, such
@@ -80,7 +88,8 @@ func (e *APIError) Error() string {
 }
 
 // ExitCode maps the error to a process exit code. OpenAlgo answers an
-// invalid or missing API key with 401 or 403, so both are auth errors.
+// invalid or missing API key, and an ended broker session, with 401 or 403,
+// so both are auth errors.
 func (e *APIError) ExitCode() int {
 	if e.StatusCode == 401 || e.StatusCode == 403 {
 		return ExitAuthError
@@ -96,15 +105,37 @@ func (e *APIError) Hint() string {
 	case 400:
 		return "Validation error. Check parameter values. Common issues: unknown symbol, wrong exchange, bad price type, or missing required fields."
 	case 401, 403:
-		return "Invalid API key, or the operation is blocked by the current mode. Run `openalgo profile login` or check the key under API Key in the OpenAlgo dashboard."
+		return refusedHint(e.StatusCode, e.Message)
 	case 404:
 		return "Not found. Check the symbol, order ID, or strategy ID, and that the broker session is logged in."
 	case 429:
 		return "Rate limited. Reduce request frequency or add delays between calls."
 	case 500, 502, 503:
 		return "Server or broker error. Check that OpenAlgo is running and the broker session is active (`openalgo doctor`)."
+	case 504:
+		return "A proxy in front of OpenAlgo gave up before the server finished. Raise the read timeout of the proxy, or ask for less, such as a shorter date range."
 	}
 	return ""
+}
+
+// refusedHint explains a 401 or 403. OpenAlgo sends 403 "Invalid openalgo
+// apikey" both for a wrong key and for a valid key whose broker session has
+// ended, so that hint names both. It sends 401 only from operations that check
+// the key and need no broker. Any other refusal is not about the key, so the
+// hint must not send the user off to replace it.
+func refusedHint(status int, message string) string {
+	msg := strings.ToLower(message)
+	switch {
+	case strings.Contains(msg, "semi-auto"):
+		return "Semi-Auto mode is on, so OpenAlgo does not allow this action through the API. The API key is fine. Do it in the OpenAlgo dashboard, or switch the order mode to Auto on the API Key page."
+	case strings.Contains(msg, "broker session"), strings.Contains(msg, "broker login"):
+		return "The API key is fine, but the broker is not logged in. Complete the broker login in the OpenAlgo dashboard and retry. Broker sessions usually end daily."
+	case !strings.Contains(msg, "apikey") && !strings.Contains(msg, "api key"):
+		return "OpenAlgo, or a proxy in front of it, refused this request. The error message is the only reason it gave."
+	case status == 401:
+		return "The API key is missing or wrong. Copy it from API Key in the OpenAlgo dashboard, then run `openalgo profile login` or set OPENALGO_API_KEY."
+	}
+	return "Either the broker session has ended or the API key is wrong; OpenAlgo reports both the same way. First check the broker login in the OpenAlgo dashboard, because sessions usually end daily. If the broker is logged in, copy the key from API Key in the dashboard and run `openalgo profile login`. `openalgo doctor` tells the two apart."
 }
 
 var Version = "dev"
@@ -125,9 +156,10 @@ func (c *Client) SetTimeout(d time.Duration) {
 }
 
 // Do sends a request for an idempotent (read-only) operation. 429 and 5xx
-// responses are retried with exponential backoff.
+// responses are retried with exponential backoff, except a 504 when SlowOp is
+// set.
 func (c *Client) Do(method, path string, params url.Values, body any) (json.RawMessage, error) {
-	return c.request(method, c.BaseURL+path, params, body, true)
+	return c.request(method, c.BaseURL+path, params, body, readRequest)
 }
 
 // DoWrite sends a request for an operation with side effects (placing,
@@ -136,7 +168,14 @@ func (c *Client) Do(method, path string, params url.Values, body any) (json.RawM
 // replayed. Only 429 (rejected by the rate limiter before the handler runs)
 // is retried.
 func (c *Client) DoWrite(method, path string, params url.Values, body any) (json.RawMessage, error) {
-	return c.request(method, c.BaseURL+path, params, body, false)
+	return c.request(method, c.BaseURL+path, params, body, writeRequest)
+}
+
+// DoNotify sends a message to a chat channel. Like DoWrite it retries only
+// 429, so a message is never sent twice, but it trusts an OpenAlgo error body
+// on a 5xx: the handler answered, and nothing is at risk as with an order.
+func (c *Client) DoNotify(method, path string, params url.Values, body any) (json.RawMessage, error) {
+	return c.request(method, c.BaseURL+path, params, body, notifyRequest)
 }
 
 func (c *Client) Get(path string, params url.Values) (json.RawMessage, error) {
@@ -151,10 +190,19 @@ func (c *Client) Post(path string, body any) (json.RawMessage, error) {
 // where the CLI cannot know whether the endpoint is safe to replay, so it is
 // treated as a write.
 func (c *Client) RawRequest(method, fullURL string, body any) (json.RawMessage, error) {
-	return c.request(method, fullURL, nil, body, false)
+	return c.request(method, fullURL, nil, body, writeRequest)
 }
 
-func (c *Client) request(method, reqURL string, params url.Values, body any, idempotent bool) (json.RawMessage, error) {
+// requestKind decides what is retried and how a failure is reported.
+type requestKind int
+
+const (
+	readRequest requestKind = iota
+	writeRequest
+	notifyRequest
+)
+
+func (c *Client) request(method, reqURL string, params url.Values, body any, kind requestKind) (json.RawMessage, error) {
 	reqURL, payload, err := c.authenticate(method, reqURL, params, body)
 	if err != nil {
 		return nil, err
@@ -169,9 +217,19 @@ func (c *Client) request(method, reqURL string, params url.Values, body any, ide
 		lastErr = err
 
 		apiErr, ok := err.(*APIError)
-		if !ok || !isRetryable(apiErr, idempotent) || attempt == maxRetries-1 {
-			if ok && !idempotent {
+		retry := ok && isRetryable(apiErr, kind == readRequest)
+		if retry && c.SlowOp && apiErr.StatusCode == 504 {
+			retry = false
+		}
+		if !retry || attempt == maxRetries-1 {
+			switch {
+			case ok && kind == readRequest && apiErr.timedOut:
+				apiErr.Message = fmt.Sprintf("no complete reply from %s within %g seconds", c.scrub(stripQuery(reqURL)), c.HTTP.Timeout.Seconds())
+				apiErr.hint = readTimeoutHint
+			case ok && kind == writeRequest:
 				markOutcomeUnknown(apiErr)
+			case ok && kind == notifyRequest:
+				markNotifyFailure(apiErr)
 			}
 			return nil, err
 		}
@@ -270,6 +328,10 @@ func isRetryable(apiErr *APIError, idempotent bool) bool {
 	return false
 }
 
+// readTimeoutHint is shown when a read was too slow. The server was reached, so
+// it must not send the user off to check the host.
+const readTimeoutHint = "OpenAlgo was reached but did not finish in time. It may be busy: try again. For a slow command, allow more seconds with --timeout, or ask for less, such as a shorter date range."
+
 // outcomeUnknownHint is shown when a write may have been applied even though
 // the CLI saw an error. OpenAlgo has no idempotency key, so blindly repeating
 // the command can place a duplicate order.
@@ -290,6 +352,24 @@ func markOutcomeUnknown(e *APIError) {
 		return
 	}
 	e.hint = outcomeUnknownHint
+}
+
+// markNotifyFailure does the same for a message to a chat channel, where any
+// 5xx with an OpenAlgo error body is a definite failure and keeps its message.
+// Its hint is replaced too: the usual one for a 5xx is about the broker.
+func markNotifyFailure(e *APIError) {
+	switch {
+	case e.transport && !e.unsent:
+		e.Message = "outcome unknown: " + strings.TrimPrefix(e.Message, "could not reach ")
+	case e.StatusCode >= 500 && !e.envelope:
+		e.Message = "outcome unknown: " + e.Message
+	case e.StatusCode >= 500:
+		e.hint = "OpenAlgo reported that the message was not delivered. If the service did not answer in time, the message can still have arrived: check the channel before sending it again. Otherwise check the channel's settings in the OpenAlgo dashboard."
+		return
+	default:
+		return
+	}
+	e.hint = "The message may have been sent. Check the channel before sending it again."
 }
 
 // notSent reports whether a transport error happened before the request
@@ -345,6 +425,13 @@ func (c *Client) do(method, reqURL string, payload []byte) (json.RawMessage, err
 		req = req.WithContext(httptrace.WithClientTrace(req.Context(), tt.clientTrace()))
 	}
 
+	// A timeout alone does not tell a slow server from one that was never
+	// reached, such as a host that swallows packets.
+	var connected atomic.Bool
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	}))
+
 	path := c.scrub(urlPath(reqURL))
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
@@ -355,6 +442,7 @@ func (c *Client) do(method, reqURL string, payload []byte) (json.RawMessage, err
 			hint:      "check that OpenAlgo is running and the host is correct. Run `openalgo doctor` to verify configuration",
 			transport: true,
 			unsent:    notSent(err),
+			timedOut:  connected.Load() && errors.Is(err, context.DeadlineExceeded),
 		}
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -373,6 +461,7 @@ func (c *Client) do(method, reqURL string, payload []byte) (json.RawMessage, err
 			Method:    method,
 			Path:      path,
 			transport: true,
+			timedOut:  errors.Is(err, context.DeadlineExceeded),
 		}
 	}
 
@@ -423,6 +512,27 @@ func (c *Client) do(method, reqURL string, payload []byte) (json.RawMessage, err
 	}
 
 	return json.RawMessage(respBody), nil
+}
+
+// QueuedForApproval reports whether a successful order reply means the order
+// was queued in the Action Center (Semi-Auto mode) instead of being placed,
+// and the pending order's ID when the reply has one. OpenAlgo sends the ID as
+// a number; a string is accepted too.
+func QueuedForApproval(raw json.RawMessage) (pendingID string, queued bool) {
+	var reply struct {
+		Mode           any             `json:"mode"`
+		PendingOrderID json.RawMessage `json:"pending_order_id"`
+	}
+	if json.Unmarshal(raw, &reply) != nil {
+		return "", false
+	}
+	if json.Unmarshal(reply.PendingOrderID, &pendingID) != nil {
+		var n json.Number
+		if json.Unmarshal(reply.PendingOrderID, &n) == nil {
+			pendingID = n.String()
+		}
+	}
+	return pendingID, pendingID != "" || reply.Mode == "semi_auto"
 }
 
 type errorBody struct {

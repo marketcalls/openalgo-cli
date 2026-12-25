@@ -17,7 +17,20 @@ CancelOrder: "Cancel an order"
 ClosePosition: "Close all open positions"
   strategy (body, string, required, default=openalgo-cli, cli-default) -> strategy
 
+DiscordNotify: "Send a Discord message"
+  message (body, string, required) -> message
+  wait-for-delivery (body, bool, default=false) -> wait_for_delivery
+
 GetAnalyzerStatus: "Get analyzer status"
+  rows: data
+
+GetCharges: "Estimate charges for an order"
+  action (body, string, required) -> action
+  exchange (body, string, required) -> exchange
+  price (body, number, required) -> price
+  product (body, string, required) -> product
+  quantity (body, number, required) -> quantity
+  symbol (body, string, required) -> symbol
   rows: data
 
 GetChartPreferences: "Get chart preferences"
@@ -252,10 +265,100 @@ PlaceSmartOrder: "Place a position-aware smart order"
   product (body, string, default=MIS) -> product
   trigger-price (body, number, default=0) -> trigger_price
 
+PortfolioBacktest: "Backtest a weighted portfolio"
+  end-date (body, string, required) -> end_date
+  holdings (body, array, required) -> holdings
+  start-date (body, string, required) -> start_date
+  benchmark (body, string) -> benchmark
+  benchmark-exchange (body, string, default=NSE_INDEX) -> benchmark_exchange
+  brokerage-pct (body, number, default=0) -> brokerage_pct
+  charges (body, json) -> charges
+  cost-bps (body, number, default=0) -> cost_bps
+  cost-exchange (body, string, default=NSE) -> cost_exchange
+  cost-model (body, string, default=indian_equity) -> cost_model
+  drift-band (body, number, default=0) -> drift_band
+  gst-rate (body, number) -> gst_rate
+  initial-capital (body, number, default=100000) -> initial_capital
+  rebalance (body, string, default=never) -> rebalance
+  risk-free-rate (body, number, default=0) -> risk_free_rate
+  slippage (body, number, default=0) -> slippage
+  source (body, string, default=db) -> source
+  rows: items
+
+PortfolioBenchmarks: "List benchmark indices"
+  rows: data
+
+PortfolioHoldings: "Analyze the holdings in the broker account"
+  benchmark (body, string, default=NIFTY) -> benchmark
+  benchmark-exchange (body, string, default=NSE_INDEX) -> benchmark_exchange
+  lookback-days (body, int, default=365) -> lookback_days
+  risk-free-rate (body, number, default=0) -> risk_free_rate
+  source (body, string, default=db) -> source
+  rows: summary.holdings
+
+PortfolioTearsheet: "Render a portfolio tearsheet as HTML"
+  end-date (body, string, required) -> end_date
+  holdings (body, array, required) -> holdings
+  start-date (body, string, required) -> start_date
+  benchmark (body, string) -> benchmark
+  benchmark-exchange (body, string, default=NSE_INDEX) -> benchmark_exchange
+  brokerage-pct (body, number, default=0) -> brokerage_pct
+  charges (body, json) -> charges
+  cost-bps (body, number, default=0) -> cost_bps
+  cost-exchange (body, string, default=NSE) -> cost_exchange
+  cost-model (body, string, default=indian_equity) -> cost_model
+  drift-band (body, number, default=0) -> drift_band
+  gst-rate (body, number) -> gst_rate
+  initial-capital (body, number, default=100000) -> initial_capital
+  rebalance (body, string, default=never) -> rebalance
+  risk-free-rate (body, number, default=0) -> risk_free_rate
+  slippage (body, number, default=0) -> slippage
+  source (body, string, default=db) -> source
+
 SearchSymbols: "Search symbols"
   query (body, string, required) -> query
   exchange (body, string) -> exchange
   rows: data
+
+SectorOptions: "List sector rotation options"
+  rows: data.sectors
+
+SectorRotation: "Calculate sector rotation"
+  benchmark (body, string, default=NIFTY) -> benchmark
+  instruments (body, array) -> instruments
+  source (body, string, default=db) -> source
+  timeframe (body, string, default=daily) -> timeframe
+  rows: data.instruments
+
+SipBacktest: "Backtest a SIP"
+  amount (body, number, required) -> amount
+  end-date (body, string, required) -> end_date
+  start-date (body, string, required) -> start_date
+  symbol (body, string, required) -> symbol
+  benchmark (body, string) -> benchmark
+  benchmark-exchange (body, string, default=NSE_INDEX) -> benchmark_exchange
+  brokerage-flat (body, number, default=0) -> brokerage_flat
+  brokerage-percent (body, number, default=0) -> brokerage_percent
+  charges (body, json) -> charges
+  cost-bps (body, number, default=0) -> cost_bps
+  cost-exchange (body, string, default=NSE) -> cost_exchange
+  cost-model (body, string, default=indian_equity) -> cost_model
+  day-of-month (body, int, default=1) -> day_of_month
+  exchange (body, string, default=NSE) -> exchange
+  frequency (body, string, default=monthly) -> frequency
+  gst-rate (body, number) -> gst_rate
+  include-grids (body, bool, default=true) -> include_grids
+  slippage (body, number, default=0) -> slippage
+  source (body, string, default=db) -> source
+  step-up-percent (body, number, default=0) -> step_up_percent
+  rows: yearly
+
+SipFrequencies: "List SIP frequencies"
+  rows: data
+
+SlackNotify: "Send a Slack message"
+  message (body, string, required) -> message
+  wait-for-delivery (body, bool, default=false) -> wait_for_delivery
 
 SplitOrder: "Split a large order into smaller orders"
   action (body, string, required) -> action

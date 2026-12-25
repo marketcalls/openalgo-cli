@@ -59,3 +59,16 @@ func TestStreamCommandTree(t *testing.T) {
 		t.Errorf("stream group = %q", streamCmd.GroupID)
 	}
 }
+
+// The flag is only read here, never run: a stream would connect.
+func TestStreamDurationBeyondTheClock(t *testing.T) {
+	c, _, err := rootCmd.Find([]string{"stream", "ltp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"2562048h", "9999999999s", "soon"} {
+		if err := c.Flags().Set("duration", text); err == nil {
+			t.Errorf("--duration %s is accepted", text)
+		}
+	}
+}

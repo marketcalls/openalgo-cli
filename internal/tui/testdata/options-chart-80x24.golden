@@ -1,0 +1,24 @@
+ broker1 │ [1;7m LIVE [m │ [1mNIFTY[m NFO 24,512.40 │ 29DEC26 │ NRML │ feed ok   day +1,840 
+[1;7m KEYBOARD SCALPING ON   LIVE, real orders          lots 2 (130)       Esc = off [m
+┏━[1m NIFTY NFO 29DEC26 [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ [1m24500 CE           112.35[m  bid    112.30  ask    112.40  [1mUp[m [1mBUY[m  [1mDown[m [1mSELL[m   ┃
+┃ [1m24500 PE            98.60[m  bid     98.55  ask     98.65  [1mRight[m [1mBUY[m  [1mLeft[m [1mSELL[m┃
+┣━[1m CHART 24500 CE 1m [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ t interval ━━━┫
+┃1m  O 110.55  H 111.15  L 110.50  C 111.05  Vol 4550                          ┃
+┃       ╷         │ │                                               ^TGT 128.20┃
+┃     ╽ █ ╷       ┃ █ ╷ ╷ ╷         ╷ ╷   ╽ ▄                       │LTP 112.35┃
+┃ ╷ ╽ ┃ ▀ █   ╷ ╻ ┃ ▀ █ █ ┼ █       ┃ █ ╻ ┃ █       ╷   ╽ █ │       │          ┃
+┃ █ ┃ ╵   █ █ ┃ ╿     ╵   ╵ █ ▄ ╻ ▄ ┃ ╵ │   █ █     ╽ █ ┃ ▀ █ │   ┃ │          ┃
+┃ ╵       ╵ ╵ │             ╵ █ ┃ ╵ │         █ █ ┃ ╿ █ ╿   █ ┃ █ ╹ │          ┃
+┃                                             ╵ █ ┃ │         ╵     │    110.00┃
+┃                                               ╵ ╵                 │          ┃
+┃-------------------------------------------------------------------│ENT 108.20┃
+┃                                                                   vSL  102.35┃
+┃ 24 Dec    10:35     10:40     10:45     10:50     10:55     11:00            ┃
+┣━[1m POSITION [m━━━━━━━━━ QTY ━━━ ENTRY ━━━━━━━ P&L ━━━━ STOP ━━ TARGET ━━━━━━━━━━━┫
+┃[1;7m > 24500 CE      [m[1m   +130[m    108.20     +539.50    102.35    128.20  trail 10  ┃
+┃ 11:01:17 [1mBUY  [m    65 24500 CE entry   [1mFILLED        [m   108.45  -0.05   98 ms[1m [m┃
+┃ 11:01:52  The stop moved to 102.35.                                          ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ [1m[ ][m strike  [1m+ -[m lots  [1mx[m close  [1mh[m half  [1mr[m reverse  [1mF6[m close all  [1mF7[m cancel      
+ [1mTab[m next  [1ms[m stops  [1m/[m symbol  [1me[m expiry  [1mp[m product  [1mc[m chart  [1m?[m help  [1mq[m quit      

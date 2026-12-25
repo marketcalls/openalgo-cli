@@ -10,6 +10,13 @@ openalgo
   --trace (bool)
   --verbose (bool)
   --version (bool)
+openalgo account charges
+  --action (string)
+  --exchange (string)
+  --price (string)
+  --product (string)
+  --quantity (string)
+  --symbol (string)
 openalgo account funds
 openalgo account holdings
 openalgo account margin
@@ -23,6 +30,10 @@ openalgo api
   --body (string)
   --query (string)
 openalgo chart get
+openalgo chart open
+  --exchange (string)
+  --symbol (string)
+  --no-browser (bool)
 openalgo chart set
   --preferences (string)
   --dry-run (bool)
@@ -48,6 +59,10 @@ openalgo data ticker
   --to (string)
   --format (string)
   --interval (string)
+openalgo discord notify
+  --message (string)
+  --wait-for-delivery (bool)
+  --dry-run (bool)
 openalgo doctor
 openalgo gtt cancel
   --strategy (string, default=openalgo-cli)
@@ -214,6 +229,49 @@ openalgo order status
   --strategy (string, default=openalgo-cli)
 openalgo order trades
 openalgo ping
+openalgo portfolio backtest
+  --end-date (string)
+  --holdings (string)
+  --start-date (string)
+  --benchmark (string)
+  --benchmark-exchange (string)
+  --brokerage-pct (string)
+  --charges (string)
+  --cost-bps (string)
+  --cost-exchange (string)
+  --cost-model (string)
+  --drift-band (string)
+  --gst-rate (string)
+  --initial-capital (string)
+  --rebalance (string)
+  --risk-free-rate (string)
+  --slippage (string)
+  --source (string)
+openalgo portfolio benchmarks
+openalgo portfolio holdings
+  --benchmark (string)
+  --benchmark-exchange (string)
+  --lookback-days (int)
+  --risk-free-rate (string)
+  --source (string)
+openalgo portfolio tearsheet
+  --end-date (string)
+  --holdings (string)
+  --start-date (string)
+  --benchmark (string)
+  --benchmark-exchange (string)
+  --brokerage-pct (string)
+  --charges (string)
+  --cost-bps (string)
+  --cost-exchange (string)
+  --cost-model (string)
+  --drift-band (string)
+  --gst-rate (string)
+  --initial-capital (string)
+  --rebalance (string)
+  --risk-free-rate (string)
+  --slippage (string)
+  --source (string)
 openalgo position close-all
   --strategy (string, default=openalgo-cli)
   --dry-run (bool)
@@ -232,6 +290,58 @@ openalgo profile login
   --ws-url (string)
 openalgo profile logout
 openalgo profile switch
+openalgo scalp
+  --exchange (string)
+  --expiry (string)
+  --lots (int)
+  --max-lots (int, default=20)
+  --no-chart (bool)
+  --product (string)
+  --sl (string)
+  --symbol (string)
+  --target (string)
+  --trail (string)
+openalgo sector options
+openalgo sector rotation
+  --benchmark (string)
+  --instruments (string)
+  --source (string)
+  --timeframe (string)
+openalgo sip backtest
+  --amount (string)
+  --end-date (string)
+  --start-date (string)
+  --symbol (string)
+  --benchmark (string)
+  --benchmark-exchange (string)
+  --brokerage-flat (string)
+  --brokerage-percent (string)
+  --charges (string)
+  --cost-bps (string)
+  --cost-exchange (string)
+  --cost-model (string)
+  --day-of-month (int)
+  --exchange (string)
+  --frequency (string)
+  --gst-rate (string)
+  --include-grids (bool)
+  --slippage (string)
+  --source (string)
+  --step-up-percent (string)
+openalgo sip frequencies
+openalgo skill install
+  --agent (string)
+  --force (bool)
+  --project (bool)
+openalgo skill show
+openalgo skill status
+openalgo skill uninstall
+  --agent (string)
+  --project (bool)
+openalgo slack notify
+  --message (string)
+  --wait-for-delivery (bool)
+  --dry-run (bool)
 openalgo strategy close-all
   --strategy-id (int)
   --dry-run (bool)
@@ -341,6 +451,7 @@ openalgo telegram stop
 openalgo telegram users
   --broker (string)
   --notifications-enabled (string)
+openalgo tui
 openalgo update
   --check (bool)
   --yes (bool)

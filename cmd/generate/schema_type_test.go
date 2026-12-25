@@ -257,3 +257,28 @@ func TestJSONValueHint(t *testing.T) {
 		t.Errorf("jsonValueHint() = %q, want required item fields only", got)
 	}
 }
+
+func TestSchemaFlag_OpenEnum(t *testing.T) {
+	testSchemas(t)
+	compSchemas["OpenExchange"] = map[string]any{"type": "string", "description": "exchange code", "enum": []any{"NSE"}, "x-open-enum": true}
+
+	if f := schemaFlag("exchange", "body", "", map[string]any{"$ref": "#/components/schemas/OpenExchange", "description": "underlying exchange"}, true); !f.open {
+		t.Error("x-open-enum on a referenced schema should make the flag open")
+	}
+	if f := schemaFlag("product", "body", "", map[string]any{"$ref": "#/components/schemas/Product"}, true); f.open {
+		t.Error("a list without x-open-enum must stay closed")
+	}
+}
+
+func TestWriteDescriptionsFile_OpExtensions(t *testing.T) {
+	out := writeDescriptionsFile([]*opDesc{{
+		goName: "Slow", method: "POST", path: "/slow", timeoutSeconds: 180,
+		flags: []*flagDesc{{oasName: "exchange", flagName: "exchange", flagType: "string", enumValues: []string{"NSE"}, open: true, source: "body"}},
+	}, {goName: "Fast", method: "POST", path: "/fast"}})
+	if !strings.Contains(out, "TimeoutSeconds: 180,") || strings.Count(out, "TimeoutSeconds") != 1 {
+		t.Errorf("TimeoutSeconds should be written for the slow op only:\n%s", out)
+	}
+	if !strings.Contains(out, `Completions: []string{"NSE"}, Open: true`) {
+		t.Errorf("open flag not written:\n%s", out)
+	}
+}

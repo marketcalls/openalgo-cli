@@ -1,0 +1,24 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR          06:00:00 UTC 
+ 1  2  3  4  5 [6 Standing] 7                                                   
+┏━ [Standing orders]  Alerts  0s ago ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   CONTRACT  SIDE  QTY              TRIGGER                LIMIT  STATUS      ┃
+┃ > ABC       BUY    40             1,400.00             1,401.00  active      ┃
+┃   ABC       SELL   40  1,400.00 | 1,600.00  1,399.00 | 1,599.00  active      ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ NFO:NIFTY29DEC2624500PE is in the basket.                                      
+ b buy   s sell   m change   x cancel   tab pane   h hide   : commands   ? keys 

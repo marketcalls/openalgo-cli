@@ -54,15 +54,16 @@ func main() {
 
 	// Phase 2: derive flag/response descriptions and validate the registry
 	// before writing anything, so a failed run leaves the old files intact.
-	ops := collectDescriptions(endpoints)
-	checkExhaustive(epByOp, ops)
+	checkExhaustive(epByOp, collectDescriptions(endpoints))
 
-	writeGo(filepath.Join(apiDir, "openalgo_client.gen.go"), genClient(endpoints))
+	generated := withoutSkipped(endpoints)
+	ops := collectDescriptions(generated)
+	writeGo(filepath.Join(apiDir, "openalgo_client.gen.go"), genClient(generated))
 	writeGo(filepath.Join(apiDir, "descriptions.gen.go"), writeDescriptionsFile(ops))
 	writeGo(filepath.Join(cmdDir, "commands.gen.go"), genCommands(epByOp))
 
 	fmt.Printf("Generated %d endpoints, %d commands, %d skipped\n",
-		len(endpoints), len(cmdRegistry), len(cmdSkip))
+		len(generated), len(cmdRegistry), len(cmdSkip))
 }
 
 // --- Spec loading ---
@@ -201,11 +202,15 @@ type endpointInfo struct {
 	description string // OAS operation description (longer than summary)
 	tags        []string
 	mutating    bool // x-mutating: true - the op has side effects
-	pathParams  []paramInfo
-	queryParams []paramInfo
-	hasBody     bool           // operation declares an application/json requestBody
-	bodySchema  map[string]any // resolved request body schema
-	respSchema  map[string]any // resolved 200 response schema
+	// notification is x-notification: true - the op sends a chat message, so
+	// a 5xx with an OpenAlgo error body is a definite failure.
+	notification   bool
+	timeoutSeconds int // x-timeout-seconds: request timeout for a slow op, 0 for the default
+	pathParams     []paramInfo
+	queryParams    []paramInfo
+	hasBody        bool           // operation declares an application/json requestBody
+	bodySchema     map[string]any // resolved request body schema
+	respSchema     map[string]any // resolved 200 response schema
 }
 
 type paramInfo struct {
@@ -248,6 +253,10 @@ func extractEndpoints(spec map[string]any) []*endpointInfo {
 			ep.summary, _ = op["summary"].(string)
 			ep.description, _ = op["description"].(string)
 			ep.mutating, _ = op["x-mutating"].(bool)
+			ep.notification, _ = op["x-notification"].(bool)
+			if secs, ok := op["x-timeout-seconds"].(float64); ok {
+				ep.timeoutSeconds = int(secs)
+			}
 			if tags, ok := op["tags"].([]any); ok {
 				for _, t := range tags {
 					if s, ok := t.(string); ok {
@@ -309,6 +318,18 @@ func extractEndpoints(spec map[string]any) []*endpointInfo {
 		return result[i].path < result[j].path
 	})
 	return result
+}
+
+// withoutSkipped drops the operations listed in cmdSkip: they are in the spec
+// so the coverage is complete, but no code is generated for them.
+func withoutSkipped(endpoints []*endpointInfo) []*endpointInfo {
+	var kept []*endpointInfo
+	for _, ep := range endpoints {
+		if _, skipped := cmdSkip[ep.goName]; !skipped {
+			kept = append(kept, ep)
+		}
+	}
+	return kept
 }
 
 func methodOrder(m string) int {
@@ -658,7 +679,10 @@ func genEndpointMethod(buf *bytes.Buffer, ep *endpointInfo) {
 		bodyExpr = "body"
 	}
 	do := "Do"
-	if ep.mutating {
+	switch {
+	case ep.notification:
+		do = "DoNotify"
+	case ep.mutating:
 		do = "DoWrite"
 	}
 	fmt.Fprintf(buf, "\treturn c.Raw.%s(%q, %s, %s, %s)\n", do, ep.method, buildPathExpr(ep.path, ep.pathParams), paramsExpr, bodyExpr)
@@ -690,9 +714,11 @@ type opDesc struct {
 	summary  string
 	long     string
 	mutating bool
-	rowsPath string
-	flags    []*flagDesc
-	response []*responseFieldDesc
+	// timeoutSeconds is the request timeout for a slow op, 0 for the default.
+	timeoutSeconds int
+	rowsPath       string
+	flags          []*flagDesc
+	response       []*responseFieldDesc
 }
 
 type flagDesc struct {
@@ -702,6 +728,7 @@ type flagDesc struct {
 	defaultVal  string
 	description string
 	enumValues  []string
+	open        bool   // x-open-enum: true - enumValues are known values, not the full list
 	source      string // "path", "query", or "body"
 	required    bool
 	cliDefault  bool
@@ -730,6 +757,7 @@ func schemaFlag(name, source, paramDesc string, raw map[string]any, required boo
 	if desc == "" {
 		desc = humanize(name, enums)
 	}
+	open, _ := s["x-open-enum"].(bool)
 	typ := flagType(s)
 	desc = normalizeDesc(desc)
 	if hint := jsonValueHint(s); hint != "" && (typ == "array" || typ == "json") {
@@ -742,6 +770,7 @@ func schemaFlag(name, source, paramDesc string, raw map[string]any, required boo
 		defaultVal:  extractDefault(s),
 		description: desc,
 		enumValues:  enums,
+		open:        open,
 		source:      source,
 		required:    required,
 	}
@@ -857,6 +886,8 @@ func collectDescriptions(endpoints []*endpointInfo) []*opDesc {
 			long:     normalizeOASDescription(ep.description),
 			mutating: ep.mutating,
 			flags:    opFlags(ep, def),
+
+			timeoutSeconds: ep.timeoutSeconds,
 		}
 		if def.long != "" {
 			op.long = def.long
@@ -1031,13 +1062,14 @@ var imperativeVerbs = map[string]bool{
 	"start": true, "stop": true, "update": true, "send": true,
 	"broadcast": true, "set": true, "delete": true, "check": true,
 	"show": true, "fetch": true, "return": true, "returns": true,
+	"estimate": true, "backtest": true, "render": true, "analyze": true,
 }
 
 // properNouns keep their capitalization when a title-cased summary is
 // converted to sentence case.
 var properNouns = map[string]bool{
 	"OpenAlgo": true, "Telegram": true, "WhatsApp": true, "Greeks": true,
-	"Historify": true, "Black-76": true,
+	"Historify": true, "Black-76": true, "Slack": true, "Discord": true,
 }
 
 func normalizeSummary(method, summary string) string {
@@ -1199,6 +1231,9 @@ func writeDescriptionsFile(ops []*opDesc) string {
 		if op.mutating {
 			fmt.Fprintf(&buf, "\tMutating: true,\n")
 		}
+		if op.timeoutSeconds > 0 {
+			fmt.Fprintf(&buf, "\tTimeoutSeconds: %d,\n", op.timeoutSeconds)
+		}
 		if op.rowsPath != "" {
 			fmt.Fprintf(&buf, "\tRowsPath: %q,\n", op.rowsPath)
 		}
@@ -1213,6 +1248,9 @@ func writeDescriptionsFile(ops []*opDesc) string {
 				fmt.Fprintf(&buf, ", Description: %q", p.description)
 				if len(p.enumValues) > 0 {
 					fmt.Fprintf(&buf, ", Completions: %s", stringSliceLit(p.enumValues))
+				}
+				if p.open {
+					fmt.Fprintf(&buf, ", Open: true")
 				}
 				if p.required {
 					fmt.Fprintf(&buf, ", Required: true")

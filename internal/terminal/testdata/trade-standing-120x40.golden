@@ -1,0 +1,40 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR                                                  06:00:00 UTC 
+ 1 Market    2 Options    3 Portfolio    4 Orders    5 Basket   [6 Standing]   7 Strategies                             
+┏━ Standing orders  0s ago ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   CONTRACT  KIND    SIDE  QTY              TRIGGER                LIMIT  PRODUCT  EXCHANGE  STATUS  EXPIRES          ┃
+┃ > ABC       single  BUY    40             1,400.00             1,401.00  CNC      NSE       active  --               ┃
+┃   ABC       pair    SELL   40  1,400.00 | 1,600.00  1,399.00 | 1,599.00  CNC      NSE       active  2027-12-24       ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌─ Alerts  only while this terminal is open ───────────────────────────────────────────────────────────────────────────┐
+│   CONTRACT             WHEN THE PRICE              NOW  STATE                   SENT TO   NOTE                       │
+│ > ABC                  rises to 1,550.00      1,500.00  waiting                 telegram                             │
+│   BTCUSDFUT            falls to 96,000.00  95,000.0 1m  rang 24 Dec 06:00       --        look at the chart          │
+│   NIFTY29DEC2624500CE  crosses 120.00           101.50  NOT WATCHED: no prices  --                                   │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ NFO:NIFTY29DEC2624500PE is in the basket.                                                                              
+ b buy   s sell   m change   x cancel   n new   enter chart   / find   a alert   h hide   : commands   ? keys   q quit  

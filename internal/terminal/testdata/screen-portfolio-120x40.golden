@@ -1,0 +1,40 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR                                                  06:00:00 UTC 
+ 1 Market    2 Options   [3 Portfolio]   4 Orders    5 Basket    6 Standing    7 Strategies                             
+┏━ Positions  0s ago ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   CONTRACT             PRODUCT        QTY       AVG    LAST        P&L       EXCHANGE                                ┃
+┃ > NIFTY29DEC2624500CE  NRML     +7,531.75  7,531.75  101.50  +7,531.75  INR  NFO                                     ┃
+┃                                                                                                                      ┃
+┃   total P&L  +7,531.75 INR                                                                                           ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌─ Holdings  0s ago ───────────────────────────────────────────────────┐┌─ Funds  0s ago ──────────────────────────────┐
+│   CONTRACT       QTY       AVG      LAST        P&L      P&L%        ││ Available                 7,531.75           │
+│ > ABC       7,531.75  7,531.75  1,500.00  +7,531.75  +7531.75        ││ Used                      7,531.75           │
+│                                                                      ││ Collateral                7,531.75           │
+│   value 7,531.75   invested 7,531.75   P&L +7,531.75                 ││ Realized P&L              7,531.75           │
+│   The server names no currency.                                      ││ Unrealized P&L            7,531.75           │
+│                                                                      ││ Charges today             7,531.75           │
+│                                                                      ││                                              │
+│                                                                      ││ The server names no currency.                │
+│                                                                      ││                                              │
+│                                                                      ││                                              │
+│                                                                      ││                                              │
+│                                                                      ││                                              │
+│                                                                      ││                                              │
+└──────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────┘
+ UNKNOWN  LIVE secret BUY 7531: secret text (esc to dismiss, 1 more)                                                    
+ b buy   s sell   c close   enter chart   / find   a alert   z zoom   h hide   : commands   ? keys   q quit             

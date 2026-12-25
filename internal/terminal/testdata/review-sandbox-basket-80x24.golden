@@ -1,0 +1,20 @@
+[1m SANDBOX   sandbox mode, no real order is sent                            [m
+                                                                          
+[1mSend these 3 orders together?[m                                             
+                                                                          
+ 1 [1;7m BUY  [m [1m65  NIFTY29DEC2624000CE[m                                         
+          [1mLIMIT at 101.50[m                                                 
+          lot size not known   NFO   NRML                                 
+ 2 [1;7m SELL [m [1m130  NIFTY29DEC2624050CE[m                                        
+          [1mMARKET, at the price it gets[m                                    
+          lot size not known   NFO   NRML                                 
+ 3 [1;7m BUY  [m [1m65  NIFTY29DEC2624100CE[m                                         
+          [1mLIMIT at 101.50[m                                                 
+          lot size not known   NFO   NRML                                 
+                                                                          
+Value      not known                                                      
+Margin     being asked for                                                
+Charges    being asked for                                                
+                                                                          
+                                                                          
+[1mThe order is still being checked[m     [1mesc[m go back                          

@@ -1,0 +1,24 @@
+ broker1 │ [1m SANDBOX [m │ [1mNIFTY[m NFO 24,512.40 │ 29DEC26 │ NRML │ feed ok    day -- 
+[1m KEYBOARD SCALPING OFF[m   Not now: the positions have not been read             [1m [m
+┌─[1m CALL 24500 (chart) [m───┬─[1m STRIKES [m─ at the money ───┬─[1m PUT 24500 [m────────────┐
+│ last [1m    112.35[m        │    172.10  24400     58.20 │ last [1m     98.60[m        │
+│ bid   ┏━[1m TURN ON KEYBOARD SCALPING [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓       │
+│ ask   [1;7m[m┃                                                              ┃[1;7m[m       │
+│ Up    ┃ Mode          [1m SANDBOX [m  no real orders                      ┃       │
+│ Down  ┃ Broker        broker1                                        ┃       │
+├─[1m POSIT[m┃ Symbol        NIFTY NFO 29DEC26                              ┃[1m[m───────┤
+│   no o┃ Contract      NIFTY29DEC2624500CE                            ┃       │
+│       ┃               NIFTY29DEC2624500PE                            ┃       │
+│       ┃ Product       [1mNRML[m                                           ┃       │
+│       ┃ One press     [1m2 lots = 130[m                                   ┃       │
+├─[1m LAST [m┃ Stops         SL 10   TGT 20   trail 10                      ┃[1m[m─ TOOK ┤
+│ no ord┃ Held keys     1 order in 2 seconds, m measures the key       ┃       │
+│       ┃                                                              ┃       │
+│       ┃ [1mNot now: the positions have not been read                   [m ┃       │
+│       ┗━[1m Esc close [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛       │
+├─ MESSAGES ───────────────────────────────────────────────────────────────────┤
+│ 11:02:11  Keyboard scalping is off.                                          │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ [1m[ ][m strike  [1m+ -[m lots  [1mx[m close  [1mh[m half  [1mr[m reverse  [1mF6[m close all  [1mF7[m cancel      
+ [1mTab[m next  [1ms[m stops  [1m/[m symbol  [1me[m expiry  [1mp[m product  [1mc[m chart  [1m?[m help  [1mq[m quit      

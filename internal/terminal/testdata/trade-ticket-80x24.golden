@@ -1,0 +1,24 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR          06:00:00 UTC 
+ ┏━ Ticket ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓ 
+┏┃  LIVE   New BUY order                                                      ┃┓
+┃┃ NIFTY29DEC2624500CE   NFO   position +65                                   ┃┃
+┃┃ last 101.50   bid 101.45   ask 101.55                                      ┃┃
+┃┃ lot 65   tick 0.05   one order takes at most 1,800                         ┃┃
+┃┃                                                                            ┃┃
+┃┃   Side         [BUY]  SELL                                                 ┃┃
+┃┃   Type          MARKET  [LIMIT]  SL   SL-M                                 ┃┃
+┃┃ > Lots         1   = 65                                                    ┃┃
+┃┃   Price        101.50                                                      ┃┃
+┃┃   Product      [NRML]  MIS                                                 ┃┃
+┃┃   Show only    --   all of the quantity is shown to the market             ┃┃
+┃┃   Send as      [one order]  in pieces   standing order   basket leg        ┃┃
+┃┃                                                                            ┃┃
+┃┃                                                                            ┃┃
+┃┃                                                                            ┃┃
+┃┃                                                                            ┃┃
+┃┃                                                                            ┃┃
+┃┃                                                                            ┃┃
+┃┃                                                                            ┃┃
+┗┗━ enter review   tab next field   right choose   esc close ━━━━━━━━━━━━━━━━━┛┛
+ NFO:NIFTY29DEC2624500PE is in the basket.                                      
+ esc close   f2 hide figures   ctrl+c quit                                      

@@ -1,0 +1,24 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR          06:00:00 UTC 
+ 1  2  3 [4 Orders] 5  6  7                                                     
+┏━ Orders  Trades  [Sent from here] ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ > 05:59:00  LIVE  BUY 130 NIFTY29DEC2624500CE at 99.50                       ┃
+┃     ACCEPTED  The order book says what follows. Order 26122400017.           ┃
+┃   05:59:00  LIVE  SELL 65 NIFTY29DEC2624500CE at the market                  ┃
+┃     UNKNOWN  Look at the order book of your broker before you send it again. ┃
+┃   05:59:00  LIVE  BUY 40 ABC at 1,490.00                                     ┃
+┃     NOT PLACED  It waits for approval in OpenAlgo and will run in the mode   ┃
+┃     OpenAlgo is in when it is approved, LIVE included.                       ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ NFO:NIFTY29DEC2624500PE is in the basket.                                      
+ b buy   s sell   d dismiss   / find   tab pane   h hide   : commands   ? keys  

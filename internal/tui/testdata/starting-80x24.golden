@@ -1,0 +1,24 @@
+ not known │  MODE NOT KNOWN  │ nothing open │ [1mfeed down[m                 day -- 
+[1m KEYBOARD SCALPING OFF[m   Not now: reading the mode and the positions           [1m [m
+┌─[1m STARTING [m───────────────────────────────────────────────────────────────────┐
+│                                                                              │
+│                                                                              │
+│                    Reading the account from the server...                    │
+│                                                                              │
+│                                                                              │
+├─[1m POSITION [m───────── QTY ─── ENTRY ─────── P&L ──── STOP ── TARGET ───────────┤
+│   no open position                                                           │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+├─[1m LAST ORDERS [m─── QTY ──────── FOR ─── STATE ───────── AVERAGE ─ SLIP ── TOOK ┤
+│ no order in this session                                                     │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+├─ MESSAGES ───────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ [1m[ ][m strike  [1m+ -[m lots  [1mx[m close  [1mh[m half  [1mr[m reverse  [1mF6[m close all  [1mF7[m cancel      
+ [1mTab[m next  [1ms[m stops  [1m/[m symbol  [1me[m expiry  [1mp[m product  [1mc[m chart  [1m?[m help  [1mq[m quit      

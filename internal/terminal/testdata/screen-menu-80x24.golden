@@ -1,0 +1,24 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR          06:00:00 UTC 
+[1 Market] 2  3  4  5  6  7                                                     
+┏┏━ Commands ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┓
+┃┃ >                                                                          ┃┃
+┃┃ 107 commands                                                               ┃┃
+┃┃                                                                            ┃┃
+┃┃ > Show this symbol in every pane                      Watchlist      enter ┃┃
+┃┃   Add a symbol to the list                            Watchlist          + ┃┃
+┃┃   Remove the symbol from the list                     Watchlist          x ┃┃
+┃┃   Sort by name, change or volume, or as you put them  Watchlist          o ┃┃
+┃┃   Make a new list                                     Watchlist          n ┃┃
+┃┃   Rename the list                                     Watchlist          e ┃┃
+┃┃   Remove the whole list: the last list cannot be removed                 X ┃┃
+┃┃   Go to the next longer interval                          Chart          i ┃┃
+┃┃   Go to the next shorter interval                         Chart          I ┃┃
+┃┃   Choose the interval                                     Chart            ┃┃
+┃┃   Add an indicator                                        Chart          n ┃┃
+┃┃   Remove an indicator                                     Chart          x ┃┃
+┃┃   Show or hide the volume                                 Chart          v ┃┃
+┃┃   Go to Market                                        workspace          1 ┃┃
+┃┃   Go to Options                                       workspace          2 ┃┃
+┗┗━ enter do it   esc close ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛┛
+ UNKNOWN  LIVE secret BUY 7531: secret text (esc to dismiss, 1 more)            
+ esc close   f2 hide figures   ctrl+c quit                                      

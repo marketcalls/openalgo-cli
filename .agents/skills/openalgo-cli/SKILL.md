@@ -1,296 +1,326 @@
 ---
 name: openalgo-cli
-description: >
-  Install, configure, and use the OpenAlgo CLI - a command-line tool for the
-  OpenAlgo trading platform API (self-hosted, broker-agnostic, Indian
-  markets). Covers installation (install script, Go), API key authentication,
-  profile management, sandbox (analyzer) mode, and agent/automation
-  integration. Use when the user asks to install the OpenAlgo CLI, set up
-  OpenAlgo credentials, place or cancel orders on NSE/BSE/NFO/MCX from the
-  command line, read positions, funds or holdings, get quotes, history,
-  option chains or Greeks, stream live prices, or integrate the OpenAlgo CLI
-  into scripts, CI pipelines, or AI agent workflows. Keywords: openalgo,
-  algo trading, NSE, BSE, NFO, F&O, options, Zerodha, broker, market data,
-  analyzer mode, sandbox mode, command line, CLI tool, API key setup.
-compatibility: Requires a running OpenAlgo server and its API key. Install script (no Go needed) or Go 1.24+ (go install). macOS, Linux, and Windows supported.
+description: >-
+  Use the OpenAlgo CLI (`openalgo`), the command line for a self-hosted
+  OpenAlgo server that trades through the user's own broker. Use when the user
+  wants to place, modify or cancel orders, square off or flatten positions,
+  check positions, holdings, funds, P&L, margin or brokerage charges, get
+  quotes, historical candles, option chains or Greeks, stream live prices, open
+  a chart, backtest a portfolio or SIP, see sector rotation, run strategies, or
+  send Telegram, WhatsApp, Slack or Discord alerts from a terminal, script, CI
+  job or AI agent. Also use it to install or update the CLI, set up the API key
+  and profiles, or check sandbox (analyzer) mode. Works with stocks, futures
+  and options (F&O), commodities, currency and crypto on every exchange the
+  server supports, for example NSE, BSE, NFO and MCX. Keywords: openalgo, algo
+  trading, stock market, intraday, broker API, market data.
+compatibility: Requires a running OpenAlgo server and its API key. Prebuilt binaries for macOS 12+, Windows 10+ and Linux; Go 1.26+ only for go install.
 ---
 
 # OpenAlgo CLI
 
-The CLI talks to the user's own OpenAlgo server (default `http://127.0.0.1:5000`). OpenAlgo connects to the user's broker; the CLI never talks to the broker directly.
+`openalgo` talks to the user's own OpenAlgo server (default `http://127.0.0.1:5000`), which connects to their broker. The CLI never talks to the broker directly.
 
-## Install
+## Rules for trading
 
-Check if already installed:
+Commands act at once. There are **no confirmation prompts**.
+
+1. **Know the mode before any order.** Run `openalgo analyzer status --quiet`. `analyze_mode: true` is **sandbox mode** (also called analyzer mode): the server simulates orders. `false` is live: orders go to the broker with real money. The mode belongs to the server, not the CLI. **Strategy runs do not follow it:** `strategy start --mode live` sends real orders even in sandbox mode.
+2. **Never go live on your own.** Run `openalgo analyzer toggle --mode=false` or `openalgo strategy start --mode live` only when the user explicitly asks for it.
+3. **An order was placed only if the reply has an `orderid`** (`trigger_id` for `gtt place`). Exit code 0 alone does not prove it. For `order basket`, `order split`, `option multi-order` and split option orders, check `status`, `orderid` and `message` of every entry in `results`: some can fail while the command succeeds with exit code 0. Never resend the whole list; place only the entries that surely failed (rule 5).
+4. **`pending_order_id` or `"mode": "semi_auto"` means queued, not placed.** The server is in Semi-Auto mode and a person must approve the order in the OpenAlgo Action Center. Tell the user, and never resend it: each resend queues another order.
+5. **Never repeat an order after an error that starts with `outcome unknown`, after a timeout, or after a status of 500 or higher.** It may have reached the broker. The same holds for a failed entry in `results` whose `message` says the order may have been placed. Look in `openalgo order list` and `openalgo order trades` first.
+6. **Whole-account commands need an explicit request from the user:** `position close-all` (squares off every position), `order cancel-all` (cancels every open order). `strategy close-all --strategy-id N` exits every leg of that strategy. `--strategy` is only a tag for the order book and does not limit the first two.
+7. **Never guess a symbol, expiry or lot size.** Look it up (see Symbols).
+8. **Never start `openalgo tui` or `openalgo scalp`.** They are full-screen programs for a person and give you nothing to read, and in `scalp` single key presses trade at the market. Use `order`, `position`, `data` and `stream` instead. When the user wants to trade by hand, watch prices or see charts in the terminal, tell them to run one of the two themselves.
+9. **Preview when unsure:** `--dry-run` on any state-changing command prints the request body and sends nothing.
+
+## Install and update
 
 ```bash
-openalgo version
-```
+openalgo version       # already installed?
 
-If not installed:
-
-```bash
-# macOS / Linux (prebuilt binary, no Go needed)
+# macOS / Linux
 curl -fsSL https://raw.githubusercontent.com/marketcalls/openalgo-cli/main/install.sh | sh
 # Windows PowerShell
 irm https://raw.githubusercontent.com/marketcalls/openalgo-cli/main/install.ps1 | iex
-# or with Go 1.24+
+# or with Go 1.26+
 go install github.com/marketcalls/openalgo-cli/cmd/openalgo@latest
+
+openalgo update --check --quiet    # JSON with update_available and update_command
+openalgo update --yes              # upgrade without a prompt
 ```
+
+### Refresh this skill
+
+This text is built into the binary, so the installed binary always has the matching version. If a command here does not exist, or `--help` disagrees, trust the binary and refresh the skill:
+
+```bash
+openalgo skill status              # current, outdated, modified or missing, per location
+openalgo skill install             # write or update it in the user folders
+openalgo skill install --project   # the copy in the current project folder
+openalgo skill show                # print the version that matches the binary
+```
+
+`openalgo update` refreshes the copies in the user folders by itself. `modified` means someone edited the file or it is a symbolic link. It is left alone; `--force` replaces an edited file, so ask the user first.
 
 ## Authentication
 
-OpenAlgo uses one API key, generated on the server's API Key page. The key only works against the server that issued it, so the CLI always keeps the key and host together.
-
-### Environment variables (for scripts, CI, agents)
-
-No secrets touch disk. Preferred for automation:
+One API key, from the API Key page of the OpenAlgo dashboard. It works only with the server that issued it.
 
 ```bash
+# Scripts, CI and agents: nothing is written to disk
 export OPENALGO_API_KEY=...
 export OPENALGO_HOST=http://127.0.0.1:5000   # optional, this is the default
-```
 
-When `OPENALGO_API_KEY` is set, it and `OPENALGO_HOST` are the authoritative credentials - any profile on disk is ignored. `OPENALGO_HOST` without `OPENALGO_API_KEY` is ignored.
-
-### Interactive login (stores credentials on disk)
-
-```bash
+# Or a stored profile. This prompts, so let the user run it.
 openalgo profile login
-```
-
-Prompts for the host and API key and stores them in `~/.config/openalgo/profiles/<name>.yaml` with 0600 permissions.
-
-### Multiple profiles
-
-```bash
-openalgo profile login --name vps      # a second server
-openalgo profile switch vps            # switch active profile
+openalgo profile login --name test           # a second server, such as one for tests
 openalgo profile list
-openalgo doctor                        # show active profile + connectivity
+openalgo profile switch test
+openalgo -p test position list               # one command with another profile
 ```
 
-## Sandbox mode (analyzer mode)
+One OpenAlgo server connects to one broker. Most users have one server and need one profile.
 
-The OpenAlgo server decides whether orders are simulated or live. In **analyzer mode** (also called **sandbox mode**) orders are simulated by the server; otherwise they go to the broker as live orders. The CLI has no separate live/sandbox switch of its own.
+When `OPENALGO_API_KEY` is set, profiles are ignored. `OPENALGO_HOST` without `OPENALGO_API_KEY` is ignored (only `chart open` uses it, when no key is stored). Never put the key on the command line or in a committed file.
+
+Check the connection with `openalgo ping --quiet`: exit code `0` means the key works and the broker is logged in.
+
+## Find the command
+
+| Task | Command |
+|---|---|
+| Orders | `order place`, `smart`, `basket`, `split`, `modify`, `cancel`, `cancel-all`, `status`, `list`, `trades` |
+| Good-till-triggered orders | `gtt place`, `modify`, `cancel`, `list` (CNC or NRML only) |
+| Positions | `position list`, `get`, `close-all` |
+| Options | `option order`, `multi-order`, `symbol`, `chain`, `greeks`, `multi-greeks`, `synthetic-future` |
+| Strategies on the server | `strategy list`, `status`, `start`, `stop`, `close-leg`, `close-all`, `runs`, `orders`, `events` |
+| Account | `account funds`, `holdings`, `margin`, `charges` |
+| Market data | `data quote`, `quotes`, `depth`, `history`, `intervals`, `ticker` |
+| Symbols | `symbol search`, `get`, `expiry`, `instruments` |
+| Calendar | `market holidays`, `timings` |
+| Sandbox mode | `analyzer status`, `toggle`, `pnl` |
+| Portfolio analysis | `portfolio backtest`, `tearsheet`, `holdings`, `benchmarks` |
+| SIP | `sip backtest`, `frequencies` |
+| Sectors | `sector rotation`, `options` |
+| Alerts | `telegram notify`, `whatsapp notify`, `slack notify`, `discord notify` |
+| Live feeds | `stream ltp`, `quote`, `depth`, `orders` |
+| Charts | `chart open` (browser), `chart get`, `set` (preferences) |
+| Any other endpoint | `api [METHOD] <path>` |
 
 ```bash
-openalgo analyzer status --quiet
+openalgo --help-all               # every command and flag
+openalgo option chain --help      # flags, allowed values, examples
+openalgo option chain --schema    # response fields, no API call
 ```
 
-Always check this before placing orders. Do not call `openalgo analyzer toggle --mode=false` unless the user explicitly asks to go live.
+## Output
 
-In analyzer (sandbox) mode, `MIS` orders are refused after the square-off time (15:15 IST by default) until the next session; use `CNC` for equity and `NRML` for futures and options.
-
-## Verify installation
+API commands print the server's JSON on stdout and errors as JSON on stderr. Always pass `--quiet` (or set `OPENALGO_QUIET=1`) so that no notes or hints are mixed in.
 
 ```bash
-openalgo version
-openalgo ping --quiet
+openalgo order list --quiet --jq '.data.orders[] | {orderid, symbol, order_status}'
+openalgo position list --quiet --csv
 ```
 
-Exit code `0` = success, `2` = auth error.
+`--jq` needs no external `jq`. `--csv` renders the list inside the reply. `version`, `doctor`, `profile`, `skill`, `chart open` and `update` print plain text; use their exit code (`update --check` prints JSON).
 
-## Agent and automation usage
+| Exit code | Meaning |
+|---|---|
+| `0` | Success |
+| `1` | API or general error |
+| `2` | Refused (401 or 403), or no API key configured |
 
-API commands are non-interactive and have **no confirmations**. These act immediately on everything in scope:
+### Exit code 2
 
-- `openalgo position close-all` - squares off every open position in the account
-- `openalgo order cancel-all` - cancels every open order in the account
-- `openalgo strategy close-all --strategy-id N` - exits every leg of a strategy
-- `openalgo analyzer toggle` - switches the server between sandbox and live
+Do not retry. The `error` and `hint` fields carry the server's reason, usually one of these:
 
-`openalgo profile login` prompts on a TTY. For unattended workflows, prefer environment variables.
+- **The broker is logged out.** The most common cause, because broker sessions usually end daily. Only the user can fix it, by logging in to the broker in the OpenAlgo dashboard. Ask them to.
+- **The API key is missing or wrong.** The user copies it from the API Key page into `OPENALGO_API_KEY` or `openalgo profile login`.
+- **Semi-Auto mode.** In live trading the server refuses to modify or cancel orders and to close positions through the API, and it always refuses to switch analyzer mode. The key is fine. The user does it in the dashboard or switches the order mode to Auto.
 
-### Always use `--quiet`
+The server answers the first two with the same `Invalid openalgo apikey`. Run `openalgo doctor` to tell them apart: it prints `API key is valid, broker is not logged in` or `API key is wrong`.
 
-JSON is the default output format. `--quiet` suppresses all non-data output (warnings, hints):
+### Retries
 
-```bash
-openalgo position list --quiet
-openalgo data quote --symbol RELIANCE --exchange NSE --quiet
-```
+Reads are retried on 429 and 5xx, except that the slow commands (see Backtests) are not repeated after a 504. Orders and other changes are retried only on 429, so the CLI never places a duplicate by itself.
 
-Or once for the session:
+## Orders
 
-```bash
-export OPENALGO_QUIET=1
-```
-
-### Placing orders
-
-Every parameter is a `--flag` named after the API field in kebab-case:
+Every parameter is a `--flag` named after the API field in kebab-case.
 
 ```bash
-# Equity delivery, limit
+# Limit order for equity delivery
 openalgo order place --symbol SBIN --exchange NSE --action BUY --quantity 1 \
-  --pricetype LIMIT --price 800 --product CNC
+  --pricetype LIMIT --price 800 --product CNC --quiet
 
 # Stop-loss limit on a future
 openalgo order place --symbol BANKNIFTY27OCT26FUT --exchange NFO --action SELL --quantity 30 \
-  --pricetype SL --price 51000 --trigger-price 51050 --product NRML
+  --pricetype SL --price 51000 --trigger-price 51050 --product NRML --quiet
 
-# Target a net position size (buys or sells the difference)
-openalgo order smart --symbol SBIN --exchange NSE --action BUY --quantity 1 --position-size 5 --product CNC
-
-# ATM call on NIFTY by offset
+# At-the-money call by offset
 openalgo option order --underlying NIFTY --exchange NSE_INDEX --expiry-date 27OCT26 \
-  --offset ATM --option-type CE --action BUY --quantity 65 --product NRML
+  --offset ATM --option-type CE --action BUY --quantity 65 --product NRML --quiet
 
-# Modify / cancel / status
 openalgo order modify --orderid 250926000012345 --symbol SBIN --exchange NSE --action BUY \
-  --product CNC --pricetype LIMIT --price 795 --quantity 1
-openalgo order cancel --orderid 250926000012345
-openalgo order status --orderid 250926000012345
+  --product CNC --pricetype LIMIT --price 795 --quantity 1 --quiet
+openalgo order cancel --orderid 250926000012345 --quiet
+openalgo order status --orderid 250926000012345 --quiet
 ```
 
-`order modify` sends `--disclosed-quantity 0 --trigger-price 0` unless you set them (the server requires both). For `--pricetype SL` or `SL-M`, every order command requires an explicit `--trigger-price` above 0. When `--product` or `--pricetype` is omitted the server applies MIS and MARKET; in analyzer (sandbox) mode MIS is refused after the square-off time (15:15 IST by default), so pass CNC (equity) or NRML (F&O). F&O quantities must be a multiple of the lot size: check `openalgo symbol get --symbol <symbol> --exchange NFO --jq .data.lotsize` (NIFTY 65, BANKNIFTY 30 at the time of writing).
+- **Always pass `--product` and `--pricetype`.** The server otherwise uses `MIS` (intraday) and `MARKET`.
+- `LIMIT` and `SL` need `--price` above 0, also for each basket item and option leg. `SL` and `SL-M` need `--trigger-price` above 0; for basket items and option legs the CLI does not check this, so check it yourself.
+- Futures and options quantities are units, not lots, and must be a multiple of the lot size: `openalgo symbol get --symbol <symbol> --exchange NFO --jq .data.lotsize`.
+- In sandbox mode, `MIS` orders are refused after the exchange's square-off time (15:15 IST for NSE and BSE by default) until the next session. Use `CNC` for equity or `NRML` for futures and options.
+- `order modify` replaces the whole order: pass every field, including the ones that stay the same.
+- `--strategy` defaults to `openalgo-cli`, a tag that makes these orders easy to find in the order book.
 
-`--strategy` defaults to `openalgo-cli`. It is a tag for the order book only - it does not limit what `position close-all` or `order cancel-all` touch; those act on the whole account.
+### Set or flatten the position in one symbol
 
-### Dry run
-
-Preview any state-changing request without sending it (the API key is never printed):
+`order smart` moves the open position to `--position-size` (positive long, negative short) and works out the side and quantity itself.
 
 ```bash
-openalgo order place --symbol SBIN --exchange NSE --action BUY --quantity 1 --pricetype MARKET --product CNC --dry-run
+# Go to 5 shares long
+openalgo order smart --symbol SBIN --exchange NSE --action BUY --quantity 1 --position-size 5 \
+  --product CNC --pricetype MARKET --quiet
+
+# Flatten: close whatever is open in this symbol
+openalgo order smart --symbol SBIN --exchange NSE --action SELL --quantity 0 --position-size 0 \
+  --product CNC --pricetype MARKET --quiet
 ```
 
-### Retries and duplicates
+To flatten, always pass **both** `--quantity 0` and `--position-size 0`. With a quantity above 0, a symbol that is already flat gets a **new trade**. `--product` must match the open position; read it from `openalgo position list`.
 
-Read requests retry on 429 and 5xx. Order requests retry only on 429, so a server error never places a duplicate. After a timeout or ambiguous failure on an order, check `openalgo order list --quiet` before resubmitting.
+A reply without an `orderid`, or the error `No OpenPosition Found. Not placing Exit order.`, means the symbol was already flat and nothing was placed.
 
-### JSON-valued flags
-
-`--orders`, `--legs`, `--positions`, `--symbols`, `--preferences`, `--filters` take literal JSON, `@file.json`, or `-` for stdin. Array flags must be JSON arrays (`--phones '["919876543210"]'`, not a bare number); `--help` shows the item fields each one needs:
+### Charges before an order
 
 ```bash
-openalgo data quotes --symbols '[{"symbol":"RELIANCE","exchange":"NSE"},{"symbol":"INFY","exchange":"NSE"}]'
-openalgo order basket --orders @basket.json
+openalgo account charges --symbol SBIN --exchange NSE --action BUY --product CNC \
+  --quantity 10 --price 800 --quiet --jq .data.charges.total
 ```
 
-On Windows, prefer a file (`--orders "@basket.json"`, quoted in PowerShell) or stdin (`--orders -`) over literal JSON: Windows PowerShell 5.1 strips inner double quotes and `cmd.exe` has no single quotes. PowerShell 7.3+ and Git Bash accept the literal form above. See "Windows shells" in the README.
+All six flags are required; for a market order, pass the expected price. The result is an **estimate** from the brokerage plan saved on the OpenAlgo server, not the broker's own figure. Say so when you report it.
 
-### Symbols and constants
+## Symbols
 
-- Equity `RELIANCE`; future `BANKNIFTY24APR24FUT`; option `NIFTY28MAR2420800CE`.
-- Exchanges: `NSE BSE NFO BFO CDS BCD MCX NCDEX NCO NSE_INDEX BSE_INDEX MCX_INDEX GLOBAL_INDEX CRYPTO` (index exchanges are quote-only).
-- Product: `CNC NRML MIS`. Price type: `MARKET LIMIT SL SL-M`. Action: `BUY SELL`.
-- Option expiry: `DDMMMYY`, e.g. `27OCT26`. Find expiries with `openalgo symbol expiry --symbol NIFTY --exchange NFO --instrumenttype options`; its `DD-MMM-YY` output (`27-OCT-26`) is also accepted by `--expiry-date` and converted.
-- `--help` marks required flags and lists allowed values for enum flags; values outside the list are rejected before any request is sent.
-- Never guess a symbol: `openalgo symbol search --query "NIFTY 27OCT26" --exchange NFO`.
-
-### Structured errors on stderr
-
-```json
-{"error":"Invalid openalgo apikey","status":403,"hint":"...","method":"POST","path":"/api/v1/funds"}
-```
-
-HTTP 200 with `{"status":"error"}` is also reported as an error.
-
-### Exit codes
-
-| Code | Meaning |
-|------|---------|
-| `0` | Success |
-| `1` | API or general error |
-| `2` | Authentication error (401/403) |
-
-### Filter and shape output
+| Instrument | Format | Example |
+|---|---|---|
+| Equity | base symbol | `RELIANCE` |
+| Future | base, `DDMMMYY`, `FUT` | `BANKNIFTY27OCT26FUT` |
+| Option | base, `DDMMMYY`, strike, `CE` or `PE` | `NIFTY27OCT2626000CE` |
 
 ```bash
-openalgo order list --jq '.data.orders[] | {orderid, symbol, order_status}'
-openalgo position list --csv
-openalgo order list --schema     # response fields, no API call
+openalgo symbol search --query "NIFTY 27OCT26" --exchange NFO --quiet
+openalgo symbol expiry --symbol NIFTY --exchange NFO --instrumenttype options --quiet
 ```
 
-`--jq` works without an external `jq` install.
+- **Exchange:** the server decides which codes it supports. `--help` lists the known ones; any other code is sent as typed. Codes ending in `_INDEX` are quote-only.
+- **Product:** `CNC` (delivery), `NRML` (futures and options), `MIS` (intraday). **Price type:** `MARKET`, `LIMIT`, `SL`, `SL-M`. **Action:** `BUY`, `SELL`. Other values are rejected before anything is sent.
+- `--expiry-date` takes `27OCT26` or the `27-OCT-26` form that `symbol expiry` prints.
+- Quantities are whole numbers, except on `CRYPTO`, where fractions are allowed.
 
-### Streaming
+**A symbol alone does not name a contract:** two exchanges can list the same symbol with another price and lot size, such as `GOLD` on `MCX` and `NCO`. Keep the exchange beside it. **The legs of `option chain` name no exchange,** in JSON and in CSV. They are on `--exchange` when it lists options itself (such as `NFO`, `BFO`, `MCX`, `NCO`, `CRYPTO`), on `NFO` for `NSE` and `NSE_INDEX`, and on `BFO` for `BSE` and `BSE_INDEX`. `underlying_exchange` in the reply is where the price of the underlying comes from: never send an order for a leg there.
+
+## JSON flags
+
+`--orders`, `--legs`, `--positions`, `--symbols` (`data quotes`, `option multi-greeks`), `--holdings`, `--instruments`, `--charges`, `--preferences`, `--filters` and `--phones` take literal JSON, `@file.json`, or `-` for stdin. `--help` lists the fields of each item.
 
 ```bash
-openalgo stream ltp --help
+openalgo data quotes --symbols '[{"symbol":"RELIANCE","exchange":"NSE"},{"symbol":"INFY","exchange":"NSE"}]' --quiet
+openalgo order basket --orders @basket.json --quiet
+```
+
+On Windows, use a file or stdin. In PowerShell, quote it: `--orders "@basket.json"`. Windows PowerShell 5.1 strips inner double quotes from literal JSON, and Command Prompt has no single quotes.
+
+## Backtests and analysis
+
+Nothing here places an order. These calls can take minutes, so their timeout is 180 seconds instead of 30; `--timeout` overrides it.
+
+```bash
+openalgo portfolio backtest --holdings '[{"symbol":"RELIANCE","weight":60},{"symbol":"INFY","weight":40}]' \
+  --start-date 2023-01-01 --end-date 2025-12-31 --benchmark NIFTY --quiet --jq .metrics
+openalgo portfolio tearsheet --holdings @holdings.json \
+  --start-date 2023-01-01 --end-date 2025-12-31 --quiet > report.html
+openalgo portfolio holdings --quiet --jq '{analysis_error, metrics: .analysis.metrics}'
+openalgo sip backtest --symbol INFY --exchange NSE --start-date 2020-01-01 --end-date 2025-12-31 \
+  --amount 5000 --include-grids=false --quiet --jq .headline
+openalgo sector rotation --benchmark NIFTY --timeframe weekly --quiet --csv
+```
+
+- **`portfolio holdings` always reads the live broker account, even in sandbox mode.** It needs a broker login. If `analysis` is null, `analysis_error` has the reason although the command succeeds. If both are null, no holding could be analyzed: see `skipped`.
+- `portfolio tearsheet` prints HTML, so redirect it to a file. `--jq` does not work on it.
+- **Units differ:** `portfolio ... --brokerage-pct` is a fraction (`0.001` is 0.1 percent), `sip backtest --brokerage-percent` is a percent (`0.1` is 0.1 percent). Returned rates such as `cagr` and `xirr` are fractions.
+- Backtest returns exclude dividends.
+- `--source db` (default) uses price history stored on the OpenAlgo server. `--source api` asks the broker and needs a broker login.
+- `sector rotation` puts each symbol in a quadrant: leading, weakening, lagging or improving. Symbols without enough history are in `.data.unavailable`. `openalgo sector options` lists the accepted values.
+
+## Alerts
+
+```bash
+openalgo telegram notify --username <openalgo-user> --message "Order filled" --quiet
+openalgo whatsapp notify --self --message "Order filled" --quiet
+openalgo slack notify --message "Order filled" --wait-for-delivery=true --quiet
+openalgo discord notify --message "Order filled" --wait-for-delivery=true --quiet
+```
+
+For Telegram, Slack and Discord, success means only **queued** unless you pass `--wait-for-delivery=true`. WhatsApp waits by default.
+
+- **Telegram reports success even when that attempt failed.** Read `message` in the reply: only `Notification sent successfully` means delivered; `Notification queued for delivery` does not.
+- After `outcome unknown`, or an error saying that the service `did not answer in time`, the message may have arrived. Check the channel before sending again.
+- HTTP 409 means the channel is off or not set up on the server, which the user fixes in the dashboard.
+
+## Charts, streams and raw calls
+
+```bash
+openalgo chart open --symbol SBIN --exchange NSE                # opens the user's browser, prints the URL
+openalgo chart open --symbol SBIN --exchange NSE --no-browser   # only prints the URL
+
 openalgo stream quote --symbols NSE:RELIANCE,NSE:SBIN --count 5
 openalgo stream orders --duration 10m
-```
 
-Output is NDJSON (one JSON object per line). Always bound streams with `--count` or `--duration` in automation.
-
-### Raw API
-
-```bash
 openalgo api POST /funds
-echo '{"symbol":"RELIANCE","exchange":"NSE"}' | openalgo api POST /quotes
+openalgo api POST /quotes --body '{"symbol":"RELIANCE","exchange":"NSE"}'
 ```
 
-Paths are relative to `/api/v1`; the API key is injected.
+- Streams print one JSON object per line. Always set `--count` or `--duration`, or the command never ends.
+- `api` paths are relative to `/api/v1` and the key is added for you. It does not check values, so prefer the named commands for orders.
 
-### Debug API calls
+## The two programs for the user
 
-```bash
-openalgo account funds --verbose   # one-line request/response summary on stderr
-openalgo account funds --trace     # timing breakdown on stderr
-openalgo account funds --debug     # full headers and bodies on stderr
-```
+`openalgo tui` and `openalgo scalp` are for the user, never for you (rule 8). Both need a terminal of at least 80 by 24 and end with exit code 1 in a pipe or a script. `?` inside shows every key. When the user asks about them:
 
-The API key is always scrubbed from debug output.
+| | `openalgo tui`, the trading terminal | `openalgo scalp`, the keyboard scalper |
+|---|---|---|
+| For | market, account, orders of every kind | fast trades in one contract |
+| Orders | each one is reviewed, Enter sends it | one key sends a market order at once. The arrow keys only after `a` and Enter; Esc or another symbol turns them off |
+| From one to the other | `K` opens the scalper with the selected symbol | `q` comes back, when `K` opened it |
+| Stops | runs none; only `SL`, `SL-M` or good-till-triggered orders protect a position | run inside it, only while it is open, awake and connected. A target or a trailing stop alone does not limit a loss |
+| Tag in the order book | `openalgo-tui` | `openalgo-scalp` |
+
+- **The stops of the scalper are not orders at the broker** and do not appear in `order list`. On quitting it offers to leave a stop order at the broker.
+- **One window on a computer trades an account,** whichever of the two it is. A second one only watches. This lock does not cover you: `order` and `position` commands act on the same account at the same time.
+- **Do not close or change a position the user is trading there unless they ask**, and never close one again because a reply was slow.
+- The terminal has no key that closes all positions or cancels all orders. In Semi-Auto mode its orders wait for approval, and so do the exits of the scalper, which then protects nothing.
+- Do not delete the config folder while a position is open: the saved stops are in `scalp/`, and the API key in `profiles/`. The scalper finds saved stops only with the same server address and API key.
 
 ## Environment variables
 
-| Variable | Description |
-|----------|-------------|
-| `OPENALGO_API_KEY` | API key. Env credentials beat any profile. |
-| `OPENALGO_HOST` | Server address used with `OPENALGO_API_KEY` (default `http://127.0.0.1:5000`) |
-| `OPENALGO_WS_URL` | WebSocket URL for `stream`, only with `OPENALGO_API_KEY`; profiles use `ws_url` (default derived from host) |
-| `OPENALGO_PROFILE` | Profile name to use |
-| `OPENALGO_OUTPUT` | Default output format (`json`, `csv`) |
-| `OPENALGO_CONFIG_DIR` | Config directory (default: `~/.config/openalgo`) |
-| `OPENALGO_QUIET` | Suppress non-data output - warnings, hints, color |
-| `OPENALGO_VERBOSE` | Show HTTP request summaries on stderr |
-| `OPENALGO_DEBUG` | Show HTTP request/response headers and bodies on stderr |
-| `OPENALGO_TRACE` | Show HTTP timing breakdown on stderr |
-
-## Self-update
-
-```bash
-openalgo update --check --quiet
-```
-
-Returns JSON with `update_available` and `update_command`. Run `update_command`, or `openalgo update --yes`.
-
-## Discovering commands
-
-```bash
-openalgo --help-all                  # all commands, subcommands, and flags
-openalgo option --help               # help for a command group
-openalgo option chain --help         # help for a specific command
-openalgo option chain --schema       # response fields for a command
-openalgo doctor                      # config and server connectivity
-```
-
-The installed binary is always current - prefer it over any stale documentation.
+| Variable | Meaning |
+|---|---|
+| `OPENALGO_API_KEY`, `OPENALGO_HOST` | Credentials, always used together |
+| `OPENALGO_WS_URL` | WebSocket URL for `stream`, `tui` and `scalp`, only with `OPENALGO_API_KEY` (default derived from the host) |
+| `OPENALGO_PROFILE` | Profile to use |
+| `OPENALGO_CONFIG_DIR` | Config folder (default `~/.config/openalgo`) |
+| `OPENALGO_OUTPUT` | `json` (default) or `csv` |
+| `OPENALGO_QUIET`, `OPENALGO_VERBOSE`, `OPENALGO_DEBUG`, `OPENALGO_TRACE` | Set to 1 for the same effect as the flag |
 
 ## Troubleshooting
 
-**`command not found: openalgo`** - Ensure `$GOPATH/bin` (usually `~/go/bin`) is in your `PATH`.
+- **`command not found: openalgo`**: the install folder is not on `PATH`. It is `/usr/local/bin` or `~/.local/bin` for the install script, `%LOCALAPPDATA%\Programs\openalgo` on Windows, and `~/go/bin` for `go install`.
+- **`could not reach`**: the server is not running or the host is wrong. Run `openalgo doctor`.
+- **`no complete reply`**: the server was reached but was too slow. Raise `--timeout`, or ask for less, such as a shorter date range.
+- **5xx on data or orders**: often an ended broker session. Run `openalgo doctor`.
+- **To see the exact request**: add `--debug`. The API key is always removed from the output.
 
-**Connection refused** - The OpenAlgo server is not running or `OPENALGO_HOST` is wrong. Run `openalgo doctor`.
-
-**Exit code 2 on every command** - The API key is missing, invalid, or belongs to another server. Regenerate it on the server's API Key page and re-run `openalgo profile login`, or fix `OPENALGO_API_KEY`.
-
-**5xx on data or order commands** - Usually the broker session on the server has expired. Log in to the broker again from the OpenAlgo dashboard.
-
-**Order rejected in sandbox mode** - Switch `MIS` to `CNC` (equity) or `NRML` (F&O).
-
-**Error starts with `outcome unknown`** - A write timed out or lost its connection after it was sent. The order may exist: check `openalgo order list` / `openalgo order trades` before retrying, or you may place a duplicate.
-
-## Anti-patterns
-
-- **NEVER** turn analyzer mode off (`analyzer toggle --mode=false`) without explicit user intent - every later order becomes a live order.
-- **NEVER** place orders without first checking `openalgo analyzer status` when the mode is not known.
-- **NEVER** run `position close-all`, `order cancel-all`, or `strategy close-all` without explicit user intent - they act on the whole account (or the whole strategy) with no confirmation.
-- **NEVER** put the API key on the command line or in committed files - use `OPENALGO_API_KEY` or `openalgo profile login`.
-- **NEVER** ignore exit code `2` - authentication failed. Do not retry; fix credentials first.
-- **NEVER** omit `--quiet` in automation.
-- **NEVER** guess symbols or expiries - look them up with `symbol search` / `symbol expiry`.
-- **NEVER** call it "paper trading" - the OpenAlgo terms are sandbox mode and analyzer mode.
+Say sandbox mode or analyzer mode, the names OpenAlgo uses for simulated trading.

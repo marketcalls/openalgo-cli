@@ -1,0 +1,40 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR                                                  06:00:00 UTC 
+ 1 Market    2 Options    3 Portfolio   [4 Orders]   5 Basket    6 Standing    7 Strategies                             
+┏━ Orders  all  0s ago ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃   TIME      CONTRACT             SIDE  QTY  FILLED  TYPE       PRICE  TRIGGER    AVG  PRODUCT  STATUS                ┃
+┃ > 11:29:10  NIFTY29DEC2624500CE  BUY   130      65  LIMIT      99.50       --     --  NRML     open                  ┃
+┃   11:20:41  NIFTY29DEC2624500PE  SELL  130      --  SL-M          --    75.00     --  NRML     trigger pending       ┃
+┃   10:58:03  NIFTY29DEC2624500PE  BUY   130     130  MARKET        --       --  81.35  NRML     complete              ┃
+┃   10:12:55  ABC                  BUY   130      --  LIMIT   1,490.00       --     --  NRML     rejected              ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┃                                                                                                                      ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+┌─ Trades  0s ago ─────────────────────────────────────────┐┌─ Sent from here ─────────────────────────────────────────┐
+│   TIME      CONTRACT             SIDE  QTY  PRICE        ││ > 05:59:00  LIVE  BUY 130 NIFTY29DEC2624500CE at 99.50   │
+│ > 10:58:03  NIFTY29DEC2624500PE  BUY   130  81.35        ││     ACCEPTED  The order book says what follows. Order    │
+│                                                          ││     26122400017.                                         │
+│                                                          ││   05:59:00  LIVE  SELL 65 NIFTY29DEC2624500CE at the     │
+│                                                          ││   market                                                 │
+│                                                          ││     UNKNOWN  Look at the order book of your broker       │
+│                                                          ││     before you send it again.                            │
+│                                                          ││   05:59:00  LIVE  BUY 40 ABC at 1,490.00                 │
+│                                                          ││     NOT PLACED  It waits for approval in OpenAlgo and    │
+│                                                          ││     will run in the mode OpenAlgo is in when it is       │
+│                                                          ││     approved, LIVE included.                             │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+└──────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────────┘
+ NFO:NIFTY29DEC2624500PE is in the basket.                                                                              
+ b buy   s sell   m change   x cancel   f open or all   enter chart   / find   h hide   : commands   ? keys   q quit    

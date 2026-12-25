@@ -10,6 +10,9 @@ type Op struct {
 	Long     string
 	Example  string
 	Mutating bool // true when the operation has side effects (orders, toggles, notifications)
+	// TimeoutSeconds replaces the default request timeout for slow operations
+	// such as backtests. 0 means the default; an explicit --timeout wins.
+	TimeoutSeconds int
 	// RowsPath is the dotted path (e.g. "data" or "data.orders") to the array
 	// of records used for --csv output. Empty when the response has no table.
 	RowsPath string
@@ -25,8 +28,11 @@ type FlagDef struct {
 	Default     string
 	Description string
 	Completions []string // enum values for shell completion
-	Required    bool     // true if OAS marks this parameter as required
-	Source      string   // "path", "query", or "body"
+	// Open marks Completions as known examples rather than the full list, as
+	// for exchange codes: any other value is sent and the server decides.
+	Open     bool
+	Required bool   // true if OAS marks this parameter as required
+	Source   string // "path", "query", or "body"
 	// CLIDefault marks a default supplied by the CLI rather than the server
 	// (e.g. strategy=openalgo-cli). It is sent even when the flag is unset
 	// and satisfies Required.

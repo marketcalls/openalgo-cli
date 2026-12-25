@@ -1,0 +1,24 @@
+ broker1 │ [1;7m LIVE [m │ [1mBTCINR[m CRYPTO │ NRML │ feed ok                   day +1,840 
+[1;7m KEYBOARD SCALPING ON   LIVE, real orders    lots 1250 (0.0125)       Esc = off [m
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃                                                                              ┃
+┃[1;7m                                    ALARM                                     [m┃
+┃[1;7m                      NIFTY29DEC2624500CE IS NOT CLOSED                       [m┃
+┃                                                                              ┃
+┃    [1mThe stop at 102.35 was reached, and three orders to close +130 were[m       ┃
+┃    [1mrejected: price outside the allowed range. It is tried again every 10[m     ┃
+┃    [1mseconds. Close it at your broker if you can, or press x to try now.[m       ┃
+┃                                                                              ┃
+┃    since 11:02:14, 17s ago                                                   ┃
+┃                                                                              ┃
+┣━[1m POSITION [m━━━━━━━━━ QTY ━━━━━━ ENTRY ━━━━━━━ P&L ━━━━━━ STOP ━━━━ TARGET ━━━━┫
+┃   RELIANCE NSE[1m     -100[m     1,286.10     +155.00    1,292.55          --     ┃
+┃[1;7m > BTCINR      [m[1m +0.01237[m ~8,498,750.4 +13,595 pts 8,491,064.7 8,583,737.9  tr…┃
+┃   stop active, follows 21,280.8 behind the best price                        ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━[1m x close selected   Tab next   F6 close all   Enter I have read this [m━━━━━━━━┛

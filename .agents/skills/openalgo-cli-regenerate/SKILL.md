@@ -34,6 +34,17 @@ Rules for editing the spec:
 - One operation per endpoint, with a unique PascalCase `operationId`.
 - Omit `apikey` everywhere - the CLI injects it.
 - Mark every operation with side effects `"x-mutating": true`.
+- Mark an operation that sends a chat message `"x-notification": true` as
+  well, so that a 5xx with an OpenAlgo error body counts as a definite
+  failure. Never use it on an order.
+- Give an operation that can run longer than 30 seconds an
+  `"x-timeout-seconds"` value. An explicit `--timeout` still wins. It is also
+  not repeated after a 504.
+- Make every exchange field an open list, also inside array items: reference
+  the shared `Exchange` schema, or list the values with
+  `"x-open-enum": true`. A code the CLI does not know is then sent to the
+  server. Use it also for other lists that grow with the
+  market, such as benchmark indices. Lists OpenAlgo defines stay closed.
 - Reference `components/schemas` `Exchange`, `Product`, `PriceType`,
   `Action` instead of repeating enums.
 - Describe the response (including the list to render for `--csv`) so
@@ -88,7 +99,7 @@ Rules for registry entries:
 - `examples` is **required** - the generator fails without it
 - Examples use OpenAlgo symbol format and prefer `CNC` (equity) / `NRML`
   (F&O) - analyzer (sandbox) mode refuses `MIS` after the
-  square-off time (15:15 IST by default)
+  square-off time (15:15 IST by default for NSE and BSE)
 - Add `defaults` for CLI defaults (order ops with a `strategy` field
   default it to `openalgo-cli`)
 - Add `flagAliases` when a property name collides with a global flag
@@ -102,14 +113,17 @@ Rules for registry entries:
   between live and analyzer mode use a type array such as
   `["string", "number"]` in the spec
 
-To skip an operation, add it to `cmdSkip` with a reason.
+To skip an operation that no CLI user can call, such as a webhook called by
+another service, add it to `cmdSkip` with a reason. It stays in the spec, but
+no client method or command is generated.
 
 #### New parent group needed
 
 Add the parent group in the generator. Top-level groups also need root
 wiring in `internal/cmd/root.go` under the right cobra group ("Trading",
 "Account & Market Data", "Notifications", "Utilities"), or the command will
-not appear in `--help` or `--help-all`.
+not appear in `--help` or `--help-all`. `TestEveryOperationIsReachable` fails
+when a group is not attached.
 
 After fixing, re-run `make generate` until it succeeds.
 
@@ -156,7 +170,9 @@ git diff --stat
 - [ ] `cmd/generate/` - new operations registered with examples
 - [ ] `internal/cmd/root.go` - new top-level groups wired
 - [ ] `test/integration/` - tests added for new commands (see `AGENTS.md`)
-- [ ] `README.md` command tables and `.agents/skills/openalgo-cli/SKILL.md` updated
+- [ ] `README.md` command tables, `docs/openalgo-cli.md` and
+  `.agents/skills/openalgo-cli/SKILL.md` updated (the skill is built into the
+  binary, so rebuild after editing it)
 
 ## Quick reference
 
@@ -185,6 +201,7 @@ git diff --stat
 - **NEVER** edit `*.gen.go` files directly.
 - **NEVER** add a field to the spec that the server's `restx_api` schema does not accept.
 - **NEVER** forget `"x-mutating": true` on an operation with side effects - it controls `--dry-run` and retries.
+- **NEVER** close an exchange list - the server decides which exchanges exist.
 - **NEVER** put an API key in the spec, examples, tests, or golden files.
 - **NEVER** skip `make check` after generating.
 - **NEVER** update golden files without reviewing the diff.

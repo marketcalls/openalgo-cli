@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"os"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/marketcalls/openalgo-cli/internal/api"
+	"github.com/marketcalls/openalgo-cli/internal/client"
 	"github.com/marketcalls/openalgo-cli/internal/cmdutil"
 	"github.com/spf13/cobra"
 )
@@ -57,6 +59,9 @@ func wireOp(cmd *cobra.Command, op api.Op, fetch func(cmd *cobra.Command, args [
 		if err != nil {
 			return err
 		}
+		if op.Mutating {
+			noteQueued(cmd, data)
+		}
 		return renderData(cmd, data)
 	}
 	for _, fn := range configure {
@@ -66,6 +71,25 @@ func wireOp(cmd *cobra.Command, op api.Op, fetch func(cmd *cobra.Command, args [
 	if op.Mutating && cmd.Flags().Lookup("dry-run") == nil {
 		cmd.Flags().Bool("dry-run", false, dryRunUsage)
 	}
+}
+
+// noteQueued says on stderr when OpenAlgo queued an order for approval
+// (Semi-Auto mode) instead of placing it. The reply is a success either way,
+// so without the note a queued order is easy to take for a placed one.
+func noteQueued(cmd *cobra.Command, data any) {
+	raw, ok := data.(json.RawMessage)
+	if !ok || quietFlag {
+		return
+	}
+	id, queued := client.QueuedForApproval(raw)
+	if !queued {
+		return
+	}
+	pending := ""
+	if id != "" {
+		pending = " (pending order " + id + ")"
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "Order queued, not placed: approve it in the OpenAlgo Action Center%s.\n", pending)
 }
 
 // requireFlags validates that all OAS-required flags have been provided,
@@ -269,7 +293,64 @@ func bodyFromFlags(cmd *cobra.Command, op api.Op) (map[string]any, error) {
 		}
 	}
 	normalizeExpiries(body)
+	if err := checkLimitPrices(op, body); err != nil {
+		return nil, err
+	}
 	return body, nil
+}
+
+// checkLimitPrices refuses LIMIT and SL orders without a price above 0: the
+// server accepts 0 and would forward it to the broker unchecked. It works on
+// the finished body, so it also covers basket items and option legs, which
+// have no flags of their own.
+func checkLimitPrices(op api.Op, body map[string]any) error {
+	for _, f := range op.Flags {
+		switch f.OASName {
+		case "pricetype":
+			pt, _ := body["pricetype"].(string)
+			if pt == "" {
+				pt = f.Default
+			}
+			// OCO orders take their prices from --stoploss and --target.
+			trigger, _ := body["trigger_type"].(string)
+			if !strings.EqualFold(trigger, "OCO") && missingLimitPrice(pt, body["price"]) {
+				return fmt.Errorf("--price above 0 is required when --pricetype is %s", strings.ToUpper(pt))
+			}
+		case "orders", "legs":
+			items, _ := body[f.OASName].([]any)
+			for i, item := range items {
+				m, _ := item.(map[string]any)
+				pt, _ := m["pricetype"].(string)
+				if missingLimitPrice(pt, m["price"]) {
+					return fmt.Errorf("--%s: item %d (%s) needs a price above 0 because its pricetype is %s", f.Name, i+1, itemName(m), strings.ToUpper(pt))
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func missingLimitPrice(pricetype string, price any) bool {
+	if !strings.EqualFold(pricetype, "LIMIT") && !strings.EqualFold(pricetype, "SL") {
+		return false
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprint(price)), 64)
+	return err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0
+}
+
+// itemName identifies a basket order by its symbol and an option leg by its
+// strike offset and type.
+func itemName(item map[string]any) string {
+	var parts []string
+	for _, k := range []string{"symbol", "offset", "option_type"} {
+		if s, ok := item[k].(string); ok && s != "" {
+			parts = append(parts, s)
+		}
+	}
+	if len(parts) == 0 {
+		return "no symbol"
+	}
+	return strings.Join(parts, " ")
 }
 
 // stdinReader is swapped out by tests.

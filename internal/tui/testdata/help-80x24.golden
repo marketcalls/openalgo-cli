@@ -1,0 +1,24 @@
+ broker1 │ [1m SANDBOX [m │ [1mNIFTY[m NFO 24,512.40 │ 29DEC26 │ NRML │ feed ok    day -- 
+[1m KEYBOARD SCALPING OFF[m   turned off by you            lots 2 (130)[1m       a = on [m
+┌─[1m[m[1m[m[1m[m┏━[1m HELP [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓[1m[m[1m[m[1m[m─┐
+│ [1m[m[1m[m┃ [1ma, Enter   [mturn keyboard scalping on                                     ┃[1m[m[1m[m │
+│ ┃ [1mEsc        [mturn it off, always first; then close a window                ┃ │
+│ [1;7m[m┃ [1mUp Down    [mON: buy, sell the call or the symbol. OFF: move the strike    ┃[1;7m[m │
+│ ┃ [1mRight Left [mON: buy, sell the put or the symbol. OFF: put or call         ┃ │
+│ ┃ [1mx  h       [mclose, or halve, the selected position                        ┃ │
+├─[1m[m┃ [1mr          [mON: reverse it (close, then enter the other way)              ┃[1m[m─┤
+│ ┃ [1mF6         [mclose every position opened here                              ┃ │
+│ ┃ [1mF7         [mcancel every order placed here                                ┃ │
+│ ┃ [1mTab        [mselect the next position                                      ┃ │
+│ ┃ [1m[ ]  + -   [mstrike, lots                                                  ┃ │
+├─[1m[m┃ [1ms          [mstop, target and trail                                        ┃[1m[m ┤
+│ ┃ [1m/  1-9     [mfind a symbol, open a recent one                              ┃ │
+│ ┃ [1me  p  t    [mnext expiry, product, chart interval                          ┃ │
+│ ┃ [1mc  o       [mchart on or off, open it in the browser                       ┃ │
+│ ┃ [1mM  F8      [mOFF: switch the server between LIVE and SANDBOX               ┃ │
+├─┃ [1mT          [mOFF: color themes, the same as in openalgo tui                ┃─┤
+│ ┃ [1mq          [mquit                                                          ┃ │
+│ ┃                                                                          ┃ │
+└─┃ Stops run in this terminal, and only while it is open. They stop working ┃─┘
+ [1m[[m[1m[m[1m[m[1m[m[1m[m[1m[m[1m[m┗━[1m Up Down more   Esc close [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛[1m[m[1m[m[1m[m[1m[m[1m[m[1m[m[1m[m  
+ [1mTab[m next  [1ms[m stops  [1m/[m symbol  [1me[m expiry  [1mp[m product  [1mc[m chart  [1m?[m help  [1mq[m quit      

@@ -65,7 +65,8 @@ func TestReadImplicitStdin_SilentPipeDoesNotBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = r.Close(); _ = w.Close() }()
+	// The writing end first: that ends the read which goes on in the background.
+	defer func() { _ = w.Close(); _ = r.Close() }()
 	start := time.Now()
 	b, err := readImplicitStdin(r, 50*time.Millisecond)
 	if err != nil || b != nil {

@@ -27,7 +27,8 @@ var BasketOrderOp = Op{
 			{Name: "is_last_order", Type: "boolean", Description: "true for the final order of the batch"},
 		}},
 		{Name: "message", Type: "string", Description: "error or informational message"},
-		{Name: "mode", Type: "string", Description: "execution mode, live or analyze (analyzer mode)"},
+		{Name: "mode", Type: "string", Description: "live, analyze (analyzer mode), or semi_auto when the order was queued for approval and not placed"},
+		{Name: "pending_order_id", Type: "integer", Description: "id in the Action Center when the order was queued for approval (Semi-Auto mode) and not placed"},
 	},
 }
 
@@ -109,6 +110,23 @@ var ClosePositionOp = Op{
 	},
 }
 
+var DiscordNotifyOp = Op{
+	Name: "DiscordNotify", Method: "POST", Path: "/discord/notify",
+	Summary: "Send a Discord message",
+	Long:    "Post a message of up to 2000 characters to the Discord channel whose webhook is saved in OpenAlgo. Without --wait-for-delivery=true, success only means the message was queued. Returns 409 when the channel is turned off or has no webhook saved.",
+	Example: `  openalgo discord notify --message "SBIN order filled"
+  openalgo discord notify --message "Stoploss hit" --wait-for-delivery=true`,
+	Mutating: true,
+	Flags: []FlagDef{
+		{Name: "message", OASName: "message", Type: "string", Description: "text to post, at most 2000 characters", Required: true, Source: "body"},
+		{Name: "wait-for-delivery", OASName: "wait_for_delivery", Type: "bool", Default: "false", Description: "post now and report whether Discord accepted it, instead of queueing", Source: "body"},
+	},
+	Response: []ResponseField{
+		{Name: "status", Type: "string", Description: "success or error", EnumValues: []string{"success", "error"}},
+		{Name: "message", Type: "string", Description: "result or error message"},
+	},
+}
+
 var GetAnalyzerStatusOp = Op{
 	Name: "GetAnalyzerStatus", Method: "POST", Path: "/analyzer",
 	Summary:  "Get analyzer status",
@@ -122,6 +140,52 @@ var GetAnalyzerStatusOp = Op{
 			{Name: "analyze_mode", Type: "boolean", Description: "true if analyzer mode is active"},
 			{Name: "mode", Type: "string", Description: "current mode", EnumValues: []string{"analyze", "live"}},
 			{Name: "total_logs", Type: "integer", Description: "number of orders logged in analyzer mode"},
+		}},
+	},
+}
+
+var GetChargesOp = Op{
+	Name: "GetCharges", Method: "POST", Path: "/charges",
+	Summary: "Estimate charges for an order",
+	Long:    "Estimate brokerage and statutory charges for one order before it is placed. The figures are an estimate from the brokerage plan saved on the OpenAlgo server, not the broker's own figure. --price is needed for MARKET orders too: pass the price you expect the order to trade at. Nothing is placed.",
+	Example: `  openalgo account charges --symbol RELIANCE --exchange NSE --action BUY --product CNC --quantity 50 --price 1350
+  openalgo account charges --symbol NIFTY27OCT26FUT --exchange NFO --action SELL --product NRML --quantity 65 --price 25000 --jq '.data.charges.total'`,
+	RowsPath: "data",
+	Flags: []FlagDef{
+		{Name: "action", OASName: "action", Type: "string", Description: "order action", Completions: []string{"BUY", "SELL"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
+		{Name: "price", OASName: "price", Type: "number", Description: "price the order is expected to trade at, above 0; needed for MARKET orders too", Required: true, Source: "body"},
+		{Name: "product", OASName: "product", Type: "string", Description: "product type", Completions: []string{"MIS", "CNC", "NRML"}, Required: true, Source: "body"},
+		{Name: "quantity", OASName: "quantity", Type: "number", Description: "order quantity, above 0; fractional values allowed only for CRYPTO", Required: true, Source: "body"},
+		{Name: "symbol", OASName: "symbol", Type: "string", Description: "trading symbol in OpenAlgo format", Required: true, Source: "body"},
+	},
+	Response: []ResponseField{
+		{Name: "status", Type: "string", Description: "request status", EnumValues: []string{"success", "error"}},
+		{Name: "message", Type: "string", Description: "error message, present on failure"},
+		{Name: "data", Type: "object", Description: "the order and its estimated charges", Fields: []ResponseField{
+			{Name: "symbol", Type: "string", Description: "trading symbol"},
+			{Name: "exchange", Type: "string", Description: "exchange code"},
+			{Name: "product", Type: "string", Description: "product type"},
+			{Name: "action", Type: "string", Description: "BUY or SELL"},
+			{Name: "quantity", Type: "number", Description: "order quantity"},
+			{Name: "price", Type: "number", Description: "price the estimate is based on"},
+			{Name: "segment", Type: "string", Description: "charge segment the order falls in, as named on the server's commissions page"},
+			{Name: "trade_value", Type: "number", Description: "price times quantity, and the contract multiplier where there is one"},
+			{Name: "charges", Type: "object", Description: "estimated charges", Fields: []ResponseField{
+				{Name: "total", Type: "number", Description: "all charges added up"},
+				{Name: "brokerage", Type: "number", Description: "brokerage under the plan saved on the server"},
+				{Name: "taxes", Type: "object", Description: "taxes and duties", Fields: []ResponseField{
+					{Name: "gst", Type: "number", Description: "tax on brokerage and exchange fees"},
+					{Name: "stt", Type: "number", Description: "transaction tax on the trade"},
+					{Name: "stamp_duty", Type: "number", Description: "stamp duty"},
+				}},
+				{Name: "other_charges", Type: "object", Description: "exchange and regulator fees", Fields: []ResponseField{
+					{Name: "transaction", Type: "number", Description: "exchange transaction charge"},
+					{Name: "clearing", Type: "number", Description: "clearing charge, currently always 0"},
+					{Name: "ipft", Type: "number", Description: "investor protection fund charge"},
+					{Name: "sebi_turnover", Type: "number", Description: "regulator turnover fee"},
+				}},
+			}},
 		}},
 	},
 }
@@ -145,7 +209,7 @@ var GetDepthOp = Op{
 	Example:  `  openalgo data depth --symbol SBIN --exchange NSE`,
 	RowsPath: "data",
 	Flags: []FlagDef{
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "symbol", OASName: "symbol", Type: "string", Description: "trading symbol", Required: true, Source: "body"},
 	},
 	Response: []ResponseField{
@@ -182,7 +246,7 @@ var GetExpiryOp = Op{
   openalgo symbol expiry --symbol CRUDEOIL --exchange MCX --instrumenttype futures`,
 	RowsPath: "data",
 	Flags: []FlagDef{
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "derivatives exchange code", Completions: []string{"NFO", "BFO", "MCX", "CDS", "NCO", "BCD", "NCDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "derivatives exchange code", Completions: []string{"NFO", "BFO", "MCX", "CDS", "NCO", "BCD", "NCDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "instrumenttype", OASName: "instrumenttype", Type: "string", Description: "instrument type to list expiries for", Completions: []string{"futures", "options"}, Required: true, Source: "body"},
 		{Name: "symbol", OASName: "symbol", Type: "string", Description: "underlying symbol, e.g. NIFTY", Required: true, Source: "body"},
 	},
@@ -267,7 +331,7 @@ var GetHistoryOp = Op{
 	RowsPath: "data",
 	Flags: []FlagDef{
 		{Name: "end-date", OASName: "end_date", Type: "string", Description: "end date in YYYY-MM-DD format", Required: true, Source: "body"},
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "interval", OASName: "interval", Type: "string", Description: "candle interval; run 'openalgo data intervals' to see what the broker supports", Completions: []string{"1s", "5s", "10s", "15s", "30s", "45s", "1m", "2m", "3m", "5m", "10m", "15m", "20m", "30m", "1h", "2h", "3h", "4h", "D", "W", "M", "Q", "Y"}, Required: true, Source: "body"},
 		{Name: "start-date", OASName: "start_date", Type: "string", Description: "start date in YYYY-MM-DD format", Required: true, Source: "body"},
 		{Name: "symbol", OASName: "symbol", Type: "string", Description: "trading symbol", Required: true, Source: "body"},
@@ -326,7 +390,7 @@ var GetInstrumentsOp = Op{
   openalgo symbol instruments --exchange NFO --format csv > nfo.csv`,
 	RowsPath: "data",
 	Flags: []FlagDef{
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange to filter by; current OpenAlgo servers reject a request without it", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Source: "query"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange to filter by; current OpenAlgo servers reject a request without it", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Source: "query"},
 		{Name: "format", OASName: "format", Type: "string", Default: "json", Description: "output format", Completions: []string{"json", "csv"}, Source: "query"},
 	},
 	Response: []ResponseField{
@@ -523,7 +587,7 @@ var GetOpenPositionOp = Op{
 	Example: `  openalgo position get --symbol SBIN --exchange NSE --product CNC
   openalgo position get --symbol NIFTY27OCT26FUT --exchange NFO --product NRML --jq '.quantity'`,
 	Flags: []FlagDef{
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "product", OASName: "product", Type: "string", Description: "product type", Completions: []string{"MIS", "CNC", "NRML"}, Required: true, Source: "body"},
 		{Name: "strategy", OASName: "strategy", Type: "string", Default: "openalgo-cli", Description: "strategy identifier used for tracking", Required: true, Source: "body", CLIDefault: true},
 		{Name: "symbol", OASName: "symbol", Type: "string", Description: "trading symbol", Required: true, Source: "body"},
@@ -539,12 +603,12 @@ var GetOpenPositionOp = Op{
 var GetOptionChainOp = Op{
 	Name: "GetOptionChain", Method: "POST", Path: "/optionchain",
 	Summary: "Get option chain",
-	Long:    "Return the option chain for an underlying and expiry with quotes for each strike, optionally with Black-76 implied volatility and Greeks per leg at no extra broker calls",
+	Long:    "Return the option chain for an underlying and expiry with quotes for each strike, optionally with Black-76 implied volatility and Greeks per leg at no extra broker calls. The legs name no exchange, in JSON and in CSV: they are on --exchange when it lists options itself, such as NFO, BFO, MCX, NCO or CRYPTO, on NFO for NSE and NSE_INDEX, and on BFO for BSE and BSE_INDEX. Keep that exchange beside each symbol, because two exchanges can list the same symbol. underlying_exchange in the reply is where the price of the underlying comes from, not where the legs are.",
 	Example: `  openalgo option chain --underlying NIFTY --exchange NSE_INDEX --expiry-date 27OCT26 --strike-count 10
   openalgo option chain --underlying NIFTY --exchange NSE_INDEX --expiry-date 27OCT26 --strike-count 5 --with-greeks`,
 	RowsPath: "chain",
 	Flags: []FlagDef{
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "underlying exchange, e.g. NSE_INDEX", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "underlying exchange, e.g. NSE_INDEX", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "expiry-date", OASName: "expiry_date", Type: "string", Description: "expiry date in DDMMMYY format (DD-MMM-YY also accepted), e.g. 25AUG26", Required: true, Source: "body"},
 		{Name: "underlying", OASName: "underlying", Type: "string", Description: "underlying symbol, e.g. NIFTY", Required: true, Source: "body"},
 		{Name: "interest-rate", OASName: "interest_rate", Type: "number", Description: "annualized risk-free rate in percent, used for Greeks only (defaults to 0)", Source: "body"},
@@ -556,7 +620,7 @@ var GetOptionChainOp = Op{
 		{Name: "message", Type: "string", Description: "human-readable message"},
 		{Name: "underlying", Type: "string", Description: "underlying symbol"},
 		{Name: "underlying_symbol", Type: "string", Description: "underlying symbol used for the quote"},
-		{Name: "underlying_exchange", Type: "string", Description: "exchange of the underlying quote, e.g. NSE_INDEX"},
+		{Name: "underlying_exchange", Type: "string", Description: "where the price of the underlying (underlying_ltp) comes from, e.g. NSE_INDEX; not the exchange of the legs"},
 		{Name: "underlying_ltp", Type: "number", Description: "current underlying price"},
 		{Name: "underlying_prev_close", Type: "number", Description: "underlying previous close"},
 		{Name: "expiry_date", Type: "string", Description: "expiry date in DDMMMYY format"},
@@ -566,7 +630,7 @@ var GetOptionChainOp = Op{
 		{Name: "quotes_included", Type: "boolean", Description: "whether live quotes were fetched"},
 		{Name: "greeks_included", Type: "boolean", Description: "whether Greeks were attached"},
 		{Name: "forward_price", Type: "number|null", Description: "forward price used for Greeks, null when Greeks were not requested"},
-		{Name: "chain", Type: "[]object", Description: "per-strike call and put data", Fields: []ResponseField{
+		{Name: "chain", Type: "[]object", Description: "per-strike call and put data; the legs name no exchange", Fields: []ResponseField{
 			{Name: "strike", Type: "number", Description: "strike price"},
 			{Name: "ce", Type: "object|null", Description: "call leg, null when not in the master contract", Fields: []ResponseField{
 				{Name: "symbol", Type: "string", Description: "option symbol"},
@@ -623,12 +687,12 @@ var GetOptionGreeksOp = Op{
 	Example: `  openalgo option greeks --symbol NIFTY27OCT2626000CE --exchange NFO
   openalgo option greeks --symbol NIFTY27OCT2626000PE --exchange NFO --interest-rate 6.5`,
 	Flags: []FlagDef{
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "derivatives exchange code", Completions: []string{"NFO", "BFO", "MCX", "CDS", "NCO", "BCD", "NCDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "derivatives exchange code", Completions: []string{"NFO", "BFO", "MCX", "CDS", "NCO", "BCD", "NCDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "symbol", OASName: "symbol", Type: "string", Description: "option symbol, e.g. NIFTY25AUG2626000CE", Required: true, Source: "body"},
 		{Name: "expiry-time", OASName: "expiry_time", Type: "string", Description: "custom expiry time in HH:MM format, e.g. 15:30", Source: "body"},
 		{Name: "forward-price", OASName: "forward_price", Type: "number", Description: "custom forward price that bypasses automatic forward resolution", Source: "body"},
 		{Name: "interest-rate", OASName: "interest_rate", Type: "number", Description: "annualized risk-free rate in percent; exchange default when omitted", Source: "body"},
-		{Name: "underlying-exchange", OASName: "underlying_exchange", Type: "string", Description: "override for the underlying exchange, e.g. NSE_INDEX", Source: "body"},
+		{Name: "underlying-exchange", OASName: "underlying_exchange", Type: "string", Description: "override for the underlying exchange, e.g. NSE_INDEX", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Source: "body"},
 		{Name: "underlying-symbol", OASName: "underlying_symbol", Type: "string", Description: "override for the underlying symbol, e.g. NIFTY", Source: "body"},
 	},
 	Response: []ResponseField{
@@ -662,7 +726,7 @@ var GetOptionSymbolOp = Op{
 	Example: `  openalgo option symbol --underlying NIFTY --exchange NSE_INDEX --expiry-date 27OCT26 --offset ATM --option-type CE
   openalgo option symbol --underlying BANKNIFTY --exchange NSE_INDEX --expiry-date 27OCT26 --offset ITM3 --option-type PE`,
 	Flags: []FlagDef{
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "underlying exchange, e.g. NSE_INDEX or BSE_INDEX", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "underlying exchange, e.g. NSE_INDEX or BSE_INDEX", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "offset", OASName: "offset", Type: "string", Description: "strike offset: ATM, ITM1-ITM50 or OTM1-OTM50", Required: true, Source: "body"},
 		{Name: "option-type", OASName: "option_type", Type: "string", Description: "CE for call or PE for put", Completions: []string{"CE", "PE"}, Required: true, Source: "body"},
 		{Name: "underlying", OASName: "underlying", Type: "string", Description: "underlying symbol, e.g. NIFTY, or a futures symbol that embeds the expiry", Required: true, Source: "body"},
@@ -830,7 +894,7 @@ var GetQuotesOp = Op{
   openalgo data quote --symbol NIFTY --exchange NSE_INDEX --jq '.data.ltp'`,
 	RowsPath: "data",
 	Flags: []FlagDef{
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "symbol", OASName: "symbol", Type: "string", Description: "trading symbol", Required: true, Source: "body"},
 	},
 	Response: []ResponseField{
@@ -860,7 +924,7 @@ var GetSymbolOp = Op{
   openalgo symbol get --symbol NIFTY27OCT26FUT --exchange NFO`,
 	RowsPath: "data",
 	Flags: []FlagDef{
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "symbol", OASName: "symbol", Type: "string", Description: "trading symbol in OpenAlgo format", Required: true, Source: "body"},
 	},
 	Response: []ResponseField{
@@ -890,7 +954,7 @@ var GetSyntheticFutureOp = Op{
 	Long:    "Calculate the synthetic futures price from ATM call and put premiums via put-call parity. Does not place any orders",
 	Example: `  openalgo option synthetic-future --underlying NIFTY --exchange NSE_INDEX --expiry-date 27OCT26`,
 	Flags: []FlagDef{
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "underlying exchange, e.g. NSE_INDEX or BSE_INDEX", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "underlying exchange, e.g. NSE_INDEX or BSE_INDEX", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "expiry-date", OASName: "expiry_date", Type: "string", Description: "expiry date in DDMMMYY format (DD-MMM-YY also accepted), e.g. 25AUG26", Required: true, Source: "body"},
 		{Name: "underlying", OASName: "underlying", Type: "string", Description: "underlying symbol, e.g. NIFTY", Required: true, Source: "body"},
 	},
@@ -968,7 +1032,7 @@ var ModifyGTTOrderOp = Op{
 	Mutating: true,
 	Flags: []FlagDef{
 		{Name: "action", OASName: "action", Type: "string", Description: "order action; for OCO applies to both legs", Completions: []string{"BUY", "SELL"}, Required: true, Source: "body"},
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "price", OASName: "price", Type: "number", Description: "SINGLE child order limit price; send 0 for MARKET, ignored for OCO", Required: true, Source: "body"},
 		{Name: "product", OASName: "product", Type: "string", Description: "product type; GTT supports only CNC or NRML", Completions: []string{"CNC", "NRML"}, Required: true, Source: "body"},
 		{Name: "quantity", OASName: "quantity", Type: "number", Description: "order quantity; fractional values allowed only for CRYPTO", Required: true, Source: "body"},
@@ -1000,7 +1064,7 @@ var ModifyOrderOp = Op{
 	Flags: []FlagDef{
 		{Name: "action", OASName: "action", Type: "string", Description: "order action; cannot be changed", Completions: []string{"BUY", "SELL"}, Required: true, Source: "body"},
 		{Name: "disclosed-quantity", OASName: "disclosed_quantity", Type: "int", Default: "0", Description: "new disclosed quantity; send 0 when unused", Required: true, Source: "body", CLIDefault: true},
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "orderid", OASName: "orderid", Type: "string", Description: "broker order id to modify", Required: true, Source: "body"},
 		{Name: "price", OASName: "price", Type: "number", Description: "new order price", Required: true, Source: "body"},
 		{Name: "pricetype", OASName: "pricetype", Type: "string", Description: "price type", Completions: []string{"MARKET", "LIMIT", "SL", "SL-M"}, Required: true, Source: "body"},
@@ -1026,7 +1090,7 @@ var OptionsMultiOrderOp = Op{
   openalgo option multi-order --underlying NIFTY --exchange NSE_INDEX --expiry-date 27OCT26 --legs @legs.json`,
 	Mutating: true,
 	Flags: []FlagDef{
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange of the underlying, typically NSE_INDEX, BSE_INDEX, NSE or BSE", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange of the underlying, typically NSE_INDEX, BSE_INDEX, NSE or BSE", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "legs", OASName: "legs", Type: "array", Description: "option legs (1 to 20); JSON array of {offset, option_type, action, quantity} objects; literal, @file, or - for stdin", Required: true, Source: "body"},
 		{Name: "strategy", OASName: "strategy", Type: "string", Default: "openalgo-cli", Description: "strategy identifier used for tracking", Required: true, Source: "body", CLIDefault: true},
 		{Name: "underlying", OASName: "underlying", Type: "string", Description: "underlying symbol, e.g. NIFTY, BANKNIFTY, RELIANCE", Required: true, Source: "body"},
@@ -1060,7 +1124,8 @@ var OptionsMultiOrderOp = Op{
 			{Name: "mode", Type: "string", Description: "execution mode, live or analyze (analyzer mode)"},
 		}},
 		{Name: "message", Type: "string", Description: "error or informational message"},
-		{Name: "mode", Type: "string", Description: "execution mode, live or analyze (analyzer mode)"},
+		{Name: "mode", Type: "string", Description: "live, analyze (analyzer mode), or semi_auto when the order was queued for approval and not placed"},
+		{Name: "pending_order_id", Type: "integer", Description: "id in the Action Center when the order was queued for approval (Semi-Auto mode) and not placed"},
 	},
 }
 
@@ -1073,7 +1138,7 @@ var OptionsOrderOp = Op{
 	Mutating: true,
 	Flags: []FlagDef{
 		{Name: "action", OASName: "action", Type: "string", Description: "order action", Completions: []string{"BUY", "SELL"}, Required: true, Source: "body"},
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange of the underlying, typically NSE_INDEX, BSE_INDEX, NSE, BSE, NFO or BFO", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange of the underlying, typically NSE_INDEX, BSE_INDEX, NSE, BSE, NFO or BFO", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "offset", OASName: "offset", Type: "string", Description: "strike offset relative to ATM: ATM, ITM1 to ITM50 or OTM1 to OTM50", Required: true, Source: "body"},
 		{Name: "option-type", OASName: "option_type", Type: "string", Description: "option type, CE for call or PE for put", Completions: []string{"CE", "PE"}, Required: true, Source: "body"},
 		{Name: "quantity", OASName: "quantity", Type: "int", Description: "order quantity", Required: true, Source: "body"},
@@ -1107,7 +1172,8 @@ var OptionsOrderOp = Op{
 			{Name: "message", Type: "string", Description: "error or informational message"},
 		}},
 		{Name: "message", Type: "string", Description: "error or informational message"},
-		{Name: "mode", Type: "string", Description: "execution mode, live or analyze (analyzer mode)"},
+		{Name: "mode", Type: "string", Description: "live, analyze (analyzer mode), or semi_auto when the order was queued for approval and not placed"},
+		{Name: "pending_order_id", Type: "integer", Description: "id in the Action Center when the order was queued for approval (Semi-Auto mode) and not placed"},
 	},
 }
 
@@ -1130,13 +1196,13 @@ var PingOp = Op{
 var PlaceGTTOrderOp = Op{
 	Name: "PlaceGTTOrder", Method: "POST", Path: "/placegttorder",
 	Summary: "Place a GTT order",
-	Long:    "Place a Good Till Triggered order that fires a child order when LTP crosses the trigger. OCO requires triggerprice_sl, stoploss, triggerprice_tg and target with triggerprice_sl below triggerprice_tg; on Upstox an OCO opens a position at market first",
+	Long:    "Place a Good Till Triggered order that fires a child order when LTP crosses the trigger. OCO requires triggerprice_sl, stoploss, triggerprice_tg and target with triggerprice_sl below triggerprice_tg; with some brokers an OCO opens a position at market first",
 	Example: `  openalgo gtt place --trigger-type SINGLE --symbol SBIN --exchange NSE --action BUY --product CNC --quantity 1 --pricetype LIMIT --price 756 --triggerprice-sl 755
   openalgo gtt place --trigger-type OCO --symbol SBIN --exchange NSE --action SELL --product CNC --quantity 1 --price 0 --triggerprice-sl 740 --stoploss 739 --triggerprice-tg 860 --target 861`,
 	Mutating: true,
 	Flags: []FlagDef{
 		{Name: "action", OASName: "action", Type: "string", Description: "order action; for OCO applies to both legs", Completions: []string{"BUY", "SELL"}, Required: true, Source: "body"},
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "price", OASName: "price", Type: "number", Description: "SINGLE child order limit price; send 0 for MARKET, ignored for OCO", Required: true, Source: "body"},
 		{Name: "product", OASName: "product", Type: "string", Description: "product type; GTT supports only CNC or NRML", Completions: []string{"CNC", "NRML"}, Required: true, Source: "body"},
 		{Name: "quantity", OASName: "quantity", Type: "number", Description: "order quantity; fractional values allowed only for CRYPTO", Required: true, Source: "body"},
@@ -1154,7 +1220,8 @@ var PlaceGTTOrderOp = Op{
 		{Name: "status", Type: "string", Description: "request outcome", EnumValues: []string{"success", "error"}},
 		{Name: "trigger_id", Type: "string", Description: "GTT trigger id"},
 		{Name: "message", Type: "string", Description: "error or informational message"},
-		{Name: "mode", Type: "string", Description: "execution mode, live or analyze (analyzer mode)"},
+		{Name: "mode", Type: "string", Description: "live, analyze (analyzer mode), or semi_auto when the order was queued for approval and not placed"},
+		{Name: "pending_order_id", Type: "integer", Description: "id in the Action Center when the order was queued for approval (Semi-Auto mode) and not placed"},
 	},
 }
 
@@ -1169,7 +1236,7 @@ var PlaceOrderOp = Op{
 	Mutating: true,
 	Flags: []FlagDef{
 		{Name: "action", OASName: "action", Type: "string", Description: "order action", Completions: []string{"BUY", "SELL"}, Required: true, Source: "body"},
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "quantity", OASName: "quantity", Type: "number", Description: "positive order quantity; fractional values allowed only for CRYPTO", Required: true, Source: "body"},
 		{Name: "strategy", OASName: "strategy", Type: "string", Default: "openalgo-cli", Description: "strategy identifier used for tracking", Required: true, Source: "body", CLIDefault: true},
 		{Name: "symbol", OASName: "symbol", Type: "string", Description: "trading symbol in OpenAlgo format, e.g. RELIANCE or NIFTY25AUG26FUT", Required: true, Source: "body"},
@@ -1183,22 +1250,23 @@ var PlaceOrderOp = Op{
 		{Name: "status", Type: "string", Description: "request outcome", EnumValues: []string{"success", "error"}},
 		{Name: "orderid", Type: "string", Description: "broker order id (on success)"},
 		{Name: "message", Type: "string", Description: "error or informational message"},
-		{Name: "mode", Type: "string", Description: "execution mode, live or analyze (analyzer mode)"},
+		{Name: "mode", Type: "string", Description: "live, analyze (analyzer mode), or semi_auto when the order was queued for approval and not placed"},
+		{Name: "pending_order_id", Type: "integer", Description: "id in the Action Center when the order was queued for approval (Semi-Auto mode) and not placed"},
 	},
 }
 
 var PlaceSmartOrderOp = Op{
 	Name: "PlaceSmartOrder", Method: "POST", Path: "/placesmartorder",
 	Summary: "Place a position-aware smart order",
-	Long:    "Place an order sized to move the current open position for the symbol to --position-size (positive long, negative short, 0 flat). No order is placed if the position already matches. When --product or --pricetype is omitted the server uses MIS and MARKET; in analyzer (sandbox) mode MIS is refused after the 15:15 IST square-off, so prefer CNC for equity and NRML for F&O. F&O quantities must be a multiple of the lot size shown by 'openalgo symbol get --symbol <symbol> --exchange NFO --jq .data.lotsize'.",
+	Long:    "Place an order sized to move the open position for the symbol and product to --position-size (positive long, negative short, 0 flat). The server works out the side and quantity; nothing is placed if the position already matches. To flatten one symbol, pass --quantity 0 --position-size 0: an open position is closed, and a symbol that is already flat is left alone. With --position-size 0 and --quantity above 0, a symbol that is already flat gets a NEW trade of that quantity in the --action direction. When --product or --pricetype is omitted the server uses MIS and MARKET; in analyzer (sandbox) mode MIS is refused after the 15:15 IST square-off, so prefer CNC for equity and NRML for F&O. F&O quantities must be a multiple of the lot size shown by 'openalgo symbol get --symbol <symbol> --exchange NFO --jq .data.lotsize'.",
 	Example: `  openalgo order smart --symbol SBIN --exchange NSE --action BUY --quantity 1 --position-size 5 --product CNC
-  openalgo order smart --symbol SBIN --exchange NSE --action SELL --quantity 1 --position-size 0 --product CNC`,
+  openalgo order smart --symbol SBIN --exchange NSE --action SELL --quantity 0 --position-size 0 --product CNC`,
 	Mutating: true,
 	Flags: []FlagDef{
 		{Name: "action", OASName: "action", Type: "string", Description: "order action", Completions: []string{"BUY", "SELL"}, Required: true, Source: "body"},
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "position-size", OASName: "position_size", Type: "number", Description: "target net position size; positive for long, negative for short, zero for flat", Required: true, Source: "body"},
-		{Name: "quantity", OASName: "quantity", Type: "number", Description: "order quantity; fractional values allowed only for CRYPTO", Required: true, Source: "body"},
+		{Name: "quantity", OASName: "quantity", Type: "number", Description: "used only when the target and the open position are both 0: above 0 opens a new trade, 0 places nothing", Required: true, Source: "body"},
 		{Name: "strategy", OASName: "strategy", Type: "string", Default: "openalgo-cli", Description: "strategy identifier used for tracking", Required: true, Source: "body", CLIDefault: true},
 		{Name: "symbol", OASName: "symbol", Type: "string", Description: "trading symbol in OpenAlgo format", Required: true, Source: "body"},
 		{Name: "disclosed-quantity", OASName: "disclosed_quantity", Type: "int", Default: "0", Description: "disclosed quantity for iceberg orders", Source: "body"},
@@ -1211,7 +1279,166 @@ var PlaceSmartOrderOp = Op{
 		{Name: "status", Type: "string", Description: "request outcome", EnumValues: []string{"success", "error"}},
 		{Name: "orderid", Type: "string", Description: "broker order id (on success)"},
 		{Name: "message", Type: "string", Description: "error or informational message"},
-		{Name: "mode", Type: "string", Description: "execution mode, live or analyze (analyzer mode)"},
+		{Name: "mode", Type: "string", Description: "live, analyze (analyzer mode), or semi_auto when the order was queued for approval and not placed"},
+		{Name: "pending_order_id", Type: "integer", Description: "id in the Action Center when the order was queued for approval (Semi-Auto mode) and not placed"},
+	},
+}
+
+var PortfolioBacktestOp = Op{
+	Name: "PortfolioBacktest", Method: "POST", Path: "/portfolio/backtest",
+	Summary: "Backtest a weighted portfolio",
+	Long:    "Simulate a weighted portfolio of cash equities and ETFs over past prices. No order is placed. Prices come from Historify on the OpenAlgo server unless --source api asks the broker, and exclude dividends. --brokerage-pct is a fraction (0.001 is 0.1 percent), unlike 'openalgo sip backtest', which takes a percent. It can take longer than most commands, so the timeout is 180 seconds unless --timeout is given.",
+	Example: `  openalgo portfolio backtest --holdings '[{"symbol":"RELIANCE","weight":60},{"symbol":"INFY","weight":40}]' --start-date 2023-01-01 --end-date 2025-12-31 --benchmark NIFTY
+  openalgo portfolio backtest --holdings @holdings.json --start-date 2023-01-01 --end-date 2025-12-31 --rebalance quarterly --brokerage-pct 0.001 --jq '.metrics'
+  openalgo portfolio backtest --holdings @holdings.json --start-date 2023-01-01 --end-date 2025-12-31 --charges '{"brokerage":{"flat":10}}' --csv`,
+	TimeoutSeconds: 180,
+	RowsPath:       "items",
+	Flags: []FlagDef{
+		{Name: "end-date", OASName: "end_date", Type: "string", Description: "last day, YYYY-MM-DD", Required: true, Source: "body"},
+		{Name: "holdings", OASName: "holdings", Type: "array", Description: "1 to 50 holdings, each with an optional exchange (default NSE); only the ratio of the weights matters; JSON array of {symbol, weight} objects; literal, @file, or - for stdin", Required: true, Source: "body"},
+		{Name: "start-date", OASName: "start_date", Type: "string", Description: "first day, YYYY-MM-DD", Required: true, Source: "body"},
+		{Name: "benchmark", OASName: "benchmark", Type: "string", Description: "index to compare with, e.g. NIFTY (see 'openalgo portfolio benchmarks'); none when omitted", Source: "body"},
+		{Name: "benchmark-exchange", OASName: "benchmark_exchange", Type: "string", Default: "NSE_INDEX", Description: "exchange of the benchmark index", Completions: []string{"NSE_INDEX", "BSE_INDEX", "GLOBAL_INDEX"}, Open: true, Source: "body"},
+		{Name: "brokerage-pct", OASName: "brokerage_pct", Type: "number", Default: "0", Description: "brokerage as a fraction from 0 to 0.05 (0.001 is 0.1 percent), capped at 20 per order", Source: "body"},
+		{Name: "charges", OASName: "charges", Type: "json", Description: "brokerage takes rate, flat or cap; stt, exchange_txn, sebi, stamp_duty take rate, a fraction; other keys are ignored; JSON object; literal, @file, or - for stdin", Source: "body"},
+		{Name: "cost-bps", OASName: "cost_bps", Type: "number", Default: "0", Description: "cost in basis points (0 to 1000), used only with --cost-model flat_bps", Source: "body"},
+		{Name: "cost-exchange", OASName: "cost_exchange", Type: "string", Default: "NSE", Description: "exchange whose transaction charge applies", Completions: []string{"NSE", "BSE"}, Open: true, Source: "body"},
+		{Name: "cost-model", OASName: "cost_model", Type: "string", Default: "indian_equity", Description: "indian_equity itemizes statutory charges, flat_bps applies --cost-bps", Completions: []string{"indian_equity", "flat_bps"}, Source: "body"},
+		{Name: "drift-band", OASName: "drift_band", Type: "number", Default: "0", Description: "rebalance when a weight drifts this far, as a fraction from 0 to 0.99 (0.05 is 5 points); 0 is off", Source: "body"},
+		{Name: "gst-rate", OASName: "gst_rate", Type: "number", Description: "tax on taxable charges, as a fraction from 0 to 1; the server uses 0.18 when omitted", Source: "body"},
+		{Name: "initial-capital", OASName: "initial_capital", Type: "number", Default: "100000", Description: "starting capital, 1 or more", Source: "body"},
+		{Name: "rebalance", OASName: "rebalance", Type: "string", Default: "never", Description: "how often to reset to the target weights", Completions: []string{"never", "monthly", "quarterly", "yearly"}, Source: "body"},
+		{Name: "risk-free-rate", OASName: "risk_free_rate", Type: "number", Default: "0", Description: "annual risk-free rate as a fraction from 0 to 0.5 (0.06 is 6 percent)", Source: "body"},
+		{Name: "slippage", OASName: "slippage", Type: "number", Default: "0", Description: "slippage as a fraction of traded value, from 0 to 0.1 (0.001 is 0.1 percent)", Source: "body"},
+		{Name: "source", OASName: "source", Type: "string", Default: "db", Description: "price history: db reads Historify on the server, api asks the broker and needs a broker login", Completions: []string{"db", "api"}, Source: "body"},
+	},
+	Response: []ResponseField{
+		{Name: "status", Type: "string", Description: "request status", EnumValues: []string{"success", "error"}},
+		{Name: "message", Type: "string", Description: "error message, present on failure"},
+		{Name: "meta", Type: "object", Description: "run settings: symbols, target_weights, start, end, sessions, orders, source and data_warnings"},
+		{Name: "equity", Type: "[]object", Description: "portfolio value per session"},
+		{Name: "benchmark_equity", Type: "[]object", Description: "benchmark value per session from the same starting capital; empty without a benchmark"},
+		{Name: "metrics", Type: "object", Description: "cagr, volatility, sharpe, sortino, max_drawdown and more; rates are fractions (0.12 is 12 percent)"},
+		{Name: "items", Type: "[]object", Description: "result per holding", Fields: []ResponseField{
+			{Name: "symbol", Type: "string", Description: "trading symbol"},
+			{Name: "weight_target", Type: "number", Description: "target weight as a fraction of the portfolio"},
+			{Name: "weight_final", Type: "number", Description: "weight on the last session as a fraction of the portfolio"},
+			{Name: "invested", Type: "number", Description: "capital allocated at the start"},
+			{Name: "price_pnl", Type: "number", Description: "profit or loss from price moves, before costs"},
+			{Name: "costs", Type: "number", Description: "trading costs paid"},
+			{Name: "net_pnl", Type: "number", Description: "profit or loss after costs"},
+			{Name: "contribution_pct", Type: "number", Description: "net_pnl as a fraction of the starting capital (0.05 is 5 percent), despite the name"},
+			{Name: "symbol_return", Type: "number", Description: "the symbol's own return over the period, as a fraction"},
+		}},
+		{Name: "correlation", Type: "object", Description: "symbols, their return correlation matrix and the average pairwise correlation"},
+		{Name: "diversification", Type: "object", Description: "concentration (hhi), effective_holdings, largest_weight and diversification_ratio"},
+		{Name: "series", Type: "object", Description: "drawdown, rolling risk, monthly, weekly and yearly returns, seasonality and return quantiles"},
+		{Name: "walk_forward", Type: "object", Description: "the same portfolio over rolling windows, with a summary"},
+		{Name: "monte_carlo", Type: "object", Description: "spread of outcomes from resampled returns, including probability_of_loss"},
+		{Name: "rebalancing_sweep", Type: "object", Description: "the same portfolio under every rebalancing rule, with the best by Sharpe and by return"},
+		{Name: "attribution", Type: "object", Description: "excess return over the benchmark split into selection, allocation and cost effects"},
+		{Name: "asset_returns", Type: "[]object", Description: "trailing return per holding, as fractions: 1W, 1M, 3M, 1Y, 3Y, 5Y"},
+		{Name: "structure", Type: "object", Description: "instrument classes and groups of holdings that move together"},
+		{Name: "allocation", Type: "object", Description: "portfolio weights over time and the average weight per holding"},
+		{Name: "crisis", Type: "object", Description: "returns during past market crises the data covers, with a summary"},
+		{Name: "health", Type: "object", Description: "overall score and grade, with the working behind each part"},
+		{Name: "costs", Type: "object", Description: "trading costs by type, the total, and the drag on return as a fraction"},
+		{Name: "rebalancing", Type: "object", Description: "rule, count and dates of rebalances, with their turnover and cost drag"},
+		{Name: "insights", Type: "object", Description: "strengths, weaknesses, opportunities and threats derived from the figures above"},
+	},
+}
+
+var PortfolioBenchmarksOp = Op{
+	Name: "PortfolioBenchmarks", Method: "GET", Path: "/portfolio/benchmarks",
+	Summary: "List benchmark indices",
+	Long:    "List the index symbols that can be used as a benchmark, read from the instrument master of the connected broker",
+	Example: `  openalgo portfolio benchmarks
+  openalgo portfolio benchmarks --jq '.data[] | select(.exchange == "NSE_INDEX") | .symbol'`,
+	RowsPath: "data",
+	Response: []ResponseField{
+		{Name: "status", Type: "string", Description: "request status", EnumValues: []string{"success", "error"}},
+		{Name: "message", Type: "string", Description: "error message, present on failure"},
+		{Name: "data", Type: "[]object", Description: "index symbols usable as a benchmark", Fields: []ResponseField{
+			{Name: "symbol", Type: "string", Description: "index symbol, for --benchmark"},
+			{Name: "exchange", Type: "string", Description: "index exchange, for --benchmark-exchange"},
+			{Name: "name", Type: "string", Description: "index name"},
+		}},
+	},
+}
+
+var PortfolioHoldingsOp = Op{
+	Name: "PortfolioHoldings", Method: "POST", Path: "/portfolio/holdings",
+	Summary: "Analyze the holdings in the broker account",
+	Long:    "Analyze the holdings in the broker account by running their current weights over past prices. It ALWAYS reads the live broker account, even when analyzer (sandbox) mode is on, and needs a broker login. It shows how today's holdings would have behaved, not how the account performed. When the analysis fails, the reply still reports success with analysis null and the reason in analysis_error, so check that field. When both are null, no holding could be analyzed: see skipped. It can take longer than most commands, so the timeout is 180 seconds unless --timeout is given.",
+	Example: `  openalgo portfolio holdings
+  openalgo portfolio holdings --lookback-days 730 --benchmark NIFTY --jq '{analysis_error, metrics: .analysis.metrics}'
+  openalgo portfolio holdings --csv`,
+	TimeoutSeconds: 180,
+	RowsPath:       "summary.holdings",
+	Flags: []FlagDef{
+		{Name: "benchmark", OASName: "benchmark", Type: "string", Default: "NIFTY", Description: "index to compare with (see 'openalgo portfolio benchmarks'); pass an empty value for none", Source: "body"},
+		{Name: "benchmark-exchange", OASName: "benchmark_exchange", Type: "string", Default: "NSE_INDEX", Description: "exchange of the benchmark index", Completions: []string{"NSE_INDEX", "BSE_INDEX", "GLOBAL_INDEX"}, Open: true, Source: "body"},
+		{Name: "lookback-days", OASName: "lookback_days", Type: "int", Default: "365", Description: "days of price history to use, from 60 to 3650", Source: "body"},
+		{Name: "risk-free-rate", OASName: "risk_free_rate", Type: "number", Default: "0", Description: "annual risk-free rate as a fraction from 0 to 0.5 (0.06 is 6 percent)", Source: "body"},
+		{Name: "source", OASName: "source", Type: "string", Default: "db", Description: "price history: db reads Historify on the server, api asks the broker", Completions: []string{"db", "api"}, Source: "body"},
+	},
+	Response: []ResponseField{
+		{Name: "status", Type: "string", Description: "request status", EnumValues: []string{"success", "error"}},
+		{Name: "message", Type: "string", Description: "error message, present on failure"},
+		{Name: "summary", Type: "object", Description: "holdings and their totals", Fields: []ResponseField{
+			{Name: "holdings", Type: "[]object", Description: "holdings, largest first", Fields: []ResponseField{
+				{Name: "symbol", Type: "string", Description: "trading symbol"},
+				{Name: "exchange", Type: "string", Description: "exchange code"},
+				{Name: "quantity", Type: "number", Description: "quantity held"},
+				{Name: "average_price", Type: "number", Description: "average buy price, 0 when the broker does not report it"},
+				{Name: "last_price", Type: "number", Description: "last traded price"},
+				{Name: "invested", Type: "number", Description: "quantity times average price"},
+				{Name: "current", Type: "number", Description: "quantity times last price"},
+				{Name: "pnl", Type: "number", Description: "profit or loss reported by the broker"},
+				{Name: "pnl_pct", Type: "number|null", Description: "profit or loss in percent (5 is 5 percent), null without an average price"},
+				{Name: "weight", Type: "number", Description: "share of the current value, as a fraction"},
+				{Name: "product", Type: "string", Description: "product type"},
+			}},
+			{Name: "weights", Type: "object", Description: "weight per symbol in percent"},
+			{Name: "invested", Type: "number|null", Description: "total cost, null when a holding has no average price"},
+			{Name: "current", Type: "number", Description: "total current value"},
+			{Name: "pnl", Type: "number", Description: "total profit or loss"},
+			{Name: "pnl_pct", Type: "number|null", Description: "total profit or loss in percent, null when a holding has no average price"},
+			{Name: "has_cost_basis", Type: "boolean", Description: "true when every holding has an average price"},
+			{Name: "count", Type: "integer", Description: "number of holdings"},
+		}},
+		{Name: "analysis", Type: "object|null", Description: "same shape as 'openalgo portfolio backtest'; null when it failed (analysis_error) or had nothing to analyze (skipped)"},
+		{Name: "analysis_error", Type: "string|null", Description: "why the analysis failed; also null when no holding could be analyzed, see skipped"},
+		{Name: "skipped", Type: "[]string", Description: "symbols listed in summary but left out of the analysis because their exchange is not supported"},
+		{Name: "meta", Type: "object", Description: "lookback_days, start, end and the basis of the analysis"},
+	},
+}
+
+var PortfolioTearsheetOp = Op{
+	Name: "PortfolioTearsheet", Method: "POST", Path: "/portfolio/tearsheet",
+	Summary: "Render a portfolio tearsheet as HTML",
+	Long:    "Run a portfolio backtest and write the full report to stdout as one self-contained HTML document, so redirect it to a file. The flags are the same as for 'openalgo portfolio backtest'; --jq does not apply. No order is placed. --brokerage-pct is a fraction (0.001 is 0.1 percent), unlike 'openalgo sip backtest', which takes a percent. It can take longer than most commands, so the timeout is 180 seconds unless --timeout is given.",
+	Example: `  openalgo portfolio tearsheet --holdings '[{"symbol":"RELIANCE","weight":60},{"symbol":"INFY","weight":40}]' --start-date 2023-01-01 --end-date 2025-12-31 --benchmark NIFTY > report.html
+  openalgo portfolio tearsheet --holdings @holdings.json --start-date 2023-01-01 --end-date 2025-12-31 > report.html`,
+	TimeoutSeconds: 180,
+	Flags: []FlagDef{
+		{Name: "end-date", OASName: "end_date", Type: "string", Description: "last day, YYYY-MM-DD", Required: true, Source: "body"},
+		{Name: "holdings", OASName: "holdings", Type: "array", Description: "1 to 50 holdings, each with an optional exchange (default NSE); only the ratio of the weights matters; JSON array of {symbol, weight} objects; literal, @file, or - for stdin", Required: true, Source: "body"},
+		{Name: "start-date", OASName: "start_date", Type: "string", Description: "first day, YYYY-MM-DD", Required: true, Source: "body"},
+		{Name: "benchmark", OASName: "benchmark", Type: "string", Description: "index to compare with, e.g. NIFTY (see 'openalgo portfolio benchmarks'); none when omitted", Source: "body"},
+		{Name: "benchmark-exchange", OASName: "benchmark_exchange", Type: "string", Default: "NSE_INDEX", Description: "exchange of the benchmark index", Completions: []string{"NSE_INDEX", "BSE_INDEX", "GLOBAL_INDEX"}, Open: true, Source: "body"},
+		{Name: "brokerage-pct", OASName: "brokerage_pct", Type: "number", Default: "0", Description: "brokerage as a fraction from 0 to 0.05 (0.001 is 0.1 percent), capped at 20 per order", Source: "body"},
+		{Name: "charges", OASName: "charges", Type: "json", Description: "brokerage takes rate, flat or cap; stt, exchange_txn, sebi, stamp_duty take rate, a fraction; other keys are ignored; JSON object; literal, @file, or - for stdin", Source: "body"},
+		{Name: "cost-bps", OASName: "cost_bps", Type: "number", Default: "0", Description: "cost in basis points (0 to 1000), used only with --cost-model flat_bps", Source: "body"},
+		{Name: "cost-exchange", OASName: "cost_exchange", Type: "string", Default: "NSE", Description: "exchange whose transaction charge applies", Completions: []string{"NSE", "BSE"}, Open: true, Source: "body"},
+		{Name: "cost-model", OASName: "cost_model", Type: "string", Default: "indian_equity", Description: "indian_equity itemizes statutory charges, flat_bps applies --cost-bps", Completions: []string{"indian_equity", "flat_bps"}, Source: "body"},
+		{Name: "drift-band", OASName: "drift_band", Type: "number", Default: "0", Description: "rebalance when a weight drifts this far, as a fraction from 0 to 0.99 (0.05 is 5 points); 0 is off", Source: "body"},
+		{Name: "gst-rate", OASName: "gst_rate", Type: "number", Description: "tax on taxable charges, as a fraction from 0 to 1; the server uses 0.18 when omitted", Source: "body"},
+		{Name: "initial-capital", OASName: "initial_capital", Type: "number", Default: "100000", Description: "starting capital, 1 or more", Source: "body"},
+		{Name: "rebalance", OASName: "rebalance", Type: "string", Default: "never", Description: "how often to reset to the target weights", Completions: []string{"never", "monthly", "quarterly", "yearly"}, Source: "body"},
+		{Name: "risk-free-rate", OASName: "risk_free_rate", Type: "number", Default: "0", Description: "annual risk-free rate as a fraction from 0 to 0.5 (0.06 is 6 percent)", Source: "body"},
+		{Name: "slippage", OASName: "slippage", Type: "number", Default: "0", Description: "slippage as a fraction of traded value, from 0 to 0.1 (0.001 is 0.1 percent)", Source: "body"},
+		{Name: "source", OASName: "source", Type: "string", Default: "db", Description: "price history: db reads Historify on the server, api asks the broker and needs a broker login", Completions: []string{"db", "api"}, Source: "body"},
 	},
 }
 
@@ -1224,7 +1451,7 @@ var SearchSymbolsOp = Op{
 	RowsPath: "data",
 	Flags: []FlagDef{
 		{Name: "query", OASName: "query", Type: "string", Description: "search query string, e.g. NIFTY 26000 DEC CE", Required: true, Source: "body"},
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "optional exchange filter", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "optional exchange filter", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Source: "body"},
 	},
 	Response: []ResponseField{
 		{Name: "status", Type: "string", Description: "request status", EnumValues: []string{"success", "error"}},
@@ -1246,6 +1473,180 @@ var SearchSymbolsOp = Op{
 	},
 }
 
+var SectorOptionsOp = Op{
+	Name: "SectorOptions", Method: "GET", Path: "/sectorrotation/options",
+	Summary: "List sector rotation options",
+	Long:    "List the benchmarks, timeframes, exchanges and sectors that a sector rotation request accepts",
+	Example: `  openalgo sector options
+  openalgo sector options --jq '.data.benchmarks[].symbol'`,
+	RowsPath: "data.sectors",
+	Response: []ResponseField{
+		{Name: "status", Type: "string", Description: "request status", EnumValues: []string{"success", "error"}},
+		{Name: "message", Type: "string", Description: "error message, present on failure"},
+		{Name: "data", Type: "object", Description: "accepted values", Fields: []ResponseField{
+			{Name: "benchmarks", Type: "[]object", Description: "indices accepted by --benchmark", Fields: []ResponseField{
+				{Name: "symbol", Type: "string", Description: "trading symbol"},
+				{Name: "exchange", Type: "string", Description: "exchange code"},
+				{Name: "label", Type: "string", Description: "display name"},
+			}},
+			{Name: "timeframes", Type: "[]string", Description: "values accepted by --timeframe"},
+			{Name: "exchanges", Type: "[]string", Description: "exchanges accepted in --instruments"},
+			{Name: "max_instruments", Type: "integer", Description: "most symbols allowed in one request"},
+			{Name: "sectors", Type: "[]object", Description: "sectors used when --instruments is omitted", Fields: []ResponseField{
+				{Name: "symbol", Type: "string", Description: "trading symbol"},
+				{Name: "exchange", Type: "string", Description: "exchange code"},
+				{Name: "label", Type: "string", Description: "display name"},
+			}},
+			{Name: "optional_sectors", Type: "[]object", Description: "further sectors that not every broker publishes", Fields: []ResponseField{
+				{Name: "symbol", Type: "string", Description: "trading symbol"},
+				{Name: "exchange", Type: "string", Description: "exchange code"},
+				{Name: "label", Type: "string", Description: "display name"},
+			}},
+			{Name: "max_tail", Type: "integer", Description: "most points returned in each tail"},
+		}},
+	},
+}
+
+var SectorRotationOp = Op{
+	Name: "SectorRotation", Method: "POST", Path: "/sectorrotation",
+	Summary: "Calculate sector rotation",
+	Long:    "Compare the relative strength of sectors, or of the symbols in --instruments, with a benchmark index. Each symbol is placed in a quadrant: leading, weakening, lagging or improving. Symbols without enough history are listed under data.unavailable with the reason. The server answers any invalid value with one general message, so check values against 'openalgo sector options'. It can take longer than most commands, so the timeout is 180 seconds unless --timeout is given.",
+	Example: `  openalgo sector rotation
+  openalgo sector rotation --benchmark NIFTY500 --timeframe weekly --csv
+  openalgo sector rotation --instruments '[{"symbol":"RELIANCE","exchange":"NSE"},{"symbol":"NIFTYIT","exchange":"NSE_INDEX","label":"IT"}]' --jq '.data.instruments[] | {symbol, quadrant}'`,
+	TimeoutSeconds: 180,
+	RowsPath:       "data.instruments",
+	Flags: []FlagDef{
+		{Name: "benchmark", OASName: "benchmark", Type: "string", Default: "NIFTY", Description: "index to measure against", Completions: []string{"NIFTY", "NIFTY500", "BANKNIFTY", "SENSEX", "NIFTYNXT50", "MIDCPNIFTY", "FINNIFTY"}, Open: true, Source: "body"},
+		{Name: "instruments", OASName: "instruments", Type: "array", Description: "up to 40 symbols, each with an optional label; the default sectors when omitted; JSON array of {symbol, exchange} objects; literal, @file, or - for stdin", Source: "body"},
+		{Name: "source", OASName: "source", Type: "string", Default: "db", Description: "price history: db reads Historify on the server, api asks the broker and needs a broker login", Completions: []string{"db", "api"}, Source: "body"},
+		{Name: "timeframe", OASName: "timeframe", Type: "string", Default: "daily", Description: "length of one bar", Completions: []string{"daily", "weekly"}, Source: "body"},
+	},
+	Response: []ResponseField{
+		{Name: "status", Type: "string", Description: "request status", EnumValues: []string{"success", "error"}},
+		{Name: "message", Type: "string", Description: "error message, present on failure"},
+		{Name: "data", Type: "object", Description: "the rotation map", Fields: []ResponseField{
+			{Name: "benchmark", Type: "string", Description: "benchmark symbol"},
+			{Name: "benchmark_exchange", Type: "string", Description: "benchmark exchange"},
+			{Name: "benchmark_label", Type: "string", Description: "benchmark display name"},
+			{Name: "timeframe", Type: "string", Description: "daily or weekly"},
+			{Name: "source", Type: "string", Description: "db or api"},
+			{Name: "as_of", Type: "string", Description: "date of the latest bar used"},
+			{Name: "max_tail", Type: "integer", Description: "most points returned in each tail"},
+			{Name: "instruments", Type: "[]object", Description: "symbols placed on the map", Fields: []ResponseField{
+				{Name: "symbol", Type: "string", Description: "trading symbol"},
+				{Name: "exchange", Type: "string", Description: "exchange code"},
+				{Name: "label", Type: "string", Description: "display name"},
+				{Name: "quadrant", Type: "string", Description: "leading, weakening, lagging or improving"},
+				{Name: "rs_ratio", Type: "number", Description: "relative strength against the benchmark; 100 or more is stronger"},
+				{Name: "rs_momentum", Type: "number", Description: "momentum of rs_ratio; 100 or more is rising"},
+				{Name: "bars_in_quadrant", Type: "integer", Description: "bars in a row spent in the current quadrant"},
+				{Name: "tail", Type: "[]object", Description: "recent path: date, rs_ratio and rs_momentum, oldest first"},
+			}},
+			{Name: "unavailable", Type: "[]object", Description: "symbols that could not be placed, each with a reason", Fields: []ResponseField{
+				{Name: "symbol", Type: "string", Description: "trading symbol"},
+				{Name: "exchange", Type: "string", Description: "exchange code"},
+				{Name: "label", Type: "string", Description: "display name"},
+				{Name: "reason", Type: "string", Description: "why the symbol is missing"},
+			}},
+		}},
+	},
+}
+
+var SipBacktestOp = Op{
+	Name: "SipBacktest", Method: "POST", Path: "/sip/backtest",
+	Summary: "Backtest a SIP",
+	Long:    "Simulate a systematic investment plan (SIP), a fixed amount invested at a regular interval, in one cash equity or ETF. No order is placed. --include-grids=false leaves out the rolling returns, heatmaps and crisis tables and is much faster. Brokerage here is in percent (0 to 5), unlike the fraction 'openalgo portfolio backtest' takes. It can take longer than most commands, so the timeout is 180 seconds unless --timeout is given.",
+	Example: `  openalgo sip backtest --symbol INFY --exchange NSE --start-date 2020-01-01 --end-date 2025-12-31 --amount 5000 --include-grids=false
+  openalgo sip backtest --symbol INFY --start-date 2020-01-01 --end-date 2025-12-31 --amount 5000 --step-up-percent 10 --benchmark NIFTY --jq '.headline'
+  openalgo sip backtest --symbol INFY --start-date 2020-01-01 --end-date 2025-12-31 --amount 5000 --include-grids=false --csv`,
+	TimeoutSeconds: 180,
+	RowsPath:       "yearly",
+	Flags: []FlagDef{
+		{Name: "amount", OASName: "amount", Type: "number", Description: "amount per installment before any step-up, from 1 to 10000000", Required: true, Source: "body"},
+		{Name: "end-date", OASName: "end_date", Type: "string", Description: "last day, YYYY-MM-DD; at most 30 years after the start", Required: true, Source: "body"},
+		{Name: "start-date", OASName: "start_date", Type: "string", Description: "day the plan starts, YYYY-MM-DD; the first installment is on or after it", Required: true, Source: "body"},
+		{Name: "symbol", OASName: "symbol", Type: "string", Description: "cash equity or ETF symbol in OpenAlgo format", Required: true, Source: "body"},
+		{Name: "benchmark", OASName: "benchmark", Type: "string", Description: "index to run the same plan in, e.g. NIFTY (see 'openalgo portfolio benchmarks'); none when omitted", Source: "body"},
+		{Name: "benchmark-exchange", OASName: "benchmark_exchange", Type: "string", Default: "NSE_INDEX", Description: "exchange of the benchmark index", Completions: []string{"NSE_INDEX", "BSE_INDEX", "GLOBAL_INDEX"}, Open: true, Source: "body"},
+		{Name: "brokerage-flat", OASName: "brokerage_flat", Type: "number", Default: "0", Description: "flat brokerage per installment, from 0 to 10000; replaces --brokerage-percent when above 0", Source: "body"},
+		{Name: "brokerage-percent", OASName: "brokerage_percent", Type: "number", Default: "0", Description: "brokerage in percent from 0 to 5 (0.1 is 0.1 percent), capped at 20 per installment", Source: "body"},
+		{Name: "charges", OASName: "charges", Type: "json", Description: "brokerage takes rate, flat or cap; stt, exchange_txn, sebi, stamp_duty take rate, a fraction; other keys are ignored; JSON object; literal, @file, or - for stdin", Source: "body"},
+		{Name: "cost-bps", OASName: "cost_bps", Type: "number", Default: "0", Description: "cost in basis points (0 to 1000), used only with --cost-model flat_bps", Source: "body"},
+		{Name: "cost-exchange", OASName: "cost_exchange", Type: "string", Default: "NSE", Description: "exchange whose transaction charge applies", Completions: []string{"NSE", "BSE"}, Open: true, Source: "body"},
+		{Name: "cost-model", OASName: "cost_model", Type: "string", Default: "indian_equity", Description: "indian_equity itemizes statutory charges, flat_bps applies --cost-bps", Completions: []string{"indian_equity", "flat_bps"}, Source: "body"},
+		{Name: "day-of-month", OASName: "day_of_month", Type: "int", Default: "1", Description: "day for monthly and quarterly installments, from 1 to 28", Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Default: "NSE", Description: "exchange code", Completions: []string{"NSE", "BSE"}, Open: true, Source: "body"},
+		{Name: "frequency", OASName: "frequency", Type: "string", Default: "monthly", Description: "installment frequency", Completions: []string{"monthly", "fortnightly", "weekly", "quarterly"}, Source: "body"},
+		{Name: "gst-rate", OASName: "gst_rate", Type: "number", Description: "tax on taxable charges, as a fraction from 0 to 1; the server uses 0.18 when omitted", Source: "body"},
+		{Name: "include-grids", OASName: "include_grids", Type: "bool", Default: "true", Description: "include rolling returns, heatmaps and crisis tables, which take most of the time", Source: "body"},
+		{Name: "slippage", OASName: "slippage", Type: "number", Default: "0", Description: "slippage as a fraction of traded value, from 0 to 0.1 (0.001 is 0.1 percent)", Source: "body"},
+		{Name: "source", OASName: "source", Type: "string", Default: "db", Description: "price history: db reads Historify on the server, api asks the broker and needs a broker login", Completions: []string{"db", "api"}, Source: "body"},
+		{Name: "step-up-percent", OASName: "step_up_percent", Type: "number", Default: "0", Description: "yearly increase of the installment, in percent from 0 to 100", Source: "body"},
+	},
+	Response: []ResponseField{
+		{Name: "status", Type: "string", Description: "request status", EnumValues: []string{"success", "error"}},
+		{Name: "message", Type: "string", Description: "error message, present on failure"},
+		{Name: "request", Type: "object", Description: "the plan that was simulated"},
+		{Name: "headline", Type: "object", Description: "invested, final_value, gain, xirr, absolute_return, charges and more; rates are fractions (0.12 is 12 percent)"},
+		{Name: "underwater", Type: "object", Description: "how long the value was below the money paid in, and the worst shortfall"},
+		{Name: "drawdown", Type: "object", Description: "largest fall from a peak, its recovery, and the curve"},
+		{Name: "yearly", Type: "[]object", Description: "result per calendar year", Fields: []ResponseField{
+			{Name: "year", Type: "integer", Description: "calendar year"},
+			{Name: "invested_during_year", Type: "number", Description: "money paid in during the year, not counting its first session"},
+			{Name: "invested_to_date", Type: "number", Description: "money paid in up to the end of the year"},
+			{Name: "value", Type: "number", Description: "value at the end of the year"},
+			{Name: "gain", Type: "number", Description: "value minus money paid in to date"},
+			{Name: "change", Type: "number", Description: "change in value during the year, not counting new money"},
+		}},
+		{Name: "monthly_heatmap", Type: "object", Description: "return per month with new money removed, as fractions"},
+		{Name: "lumpsum", Type: "object|null", Description: "the same total invested on the first day, for comparison"},
+		{Name: "charges", Type: "object", Description: "total, per installment, drag as a fraction of the money invested, and a breakdown"},
+		{Name: "frequency_comparison", Type: "[]object", Description: "the same yearly amount invested at each frequency"},
+		{Name: "curves", Type: "object", Description: "value and invested amount per session"},
+		{Name: "installments", Type: "[]object", Description: "requested date, executed date and amount of each installment"},
+		{Name: "warnings", Type: "[]string", Description: "data problems found while loading prices"},
+		{Name: "rolling_xirr", Type: "[]object", Description: "returns of every 1, 3, 5, 7 and 10 year window; only with grids"},
+		{Name: "start_date_heatmap", Type: "object", Description: "return by start month and holding period; only with grids"},
+		{Name: "crisis", Type: "object", Description: "starting in a past crisis compared with waiting for its end; only with grids"},
+		{Name: "sip_date_heatmap", Type: "object|null", Description: "return by day of month; only with grids, null for weekly and fortnightly plans"},
+		{Name: "benchmark", Type: "object", Description: "the same plan in the benchmark index, or an error field; only with a benchmark"},
+	},
+}
+
+var SipFrequenciesOp = Op{
+	Name: "SipFrequencies", Method: "GET", Path: "/sip/frequencies",
+	Summary:  "List SIP frequencies",
+	Long:     "List the installment frequencies a SIP backtest supports",
+	Example:  `  openalgo sip frequencies`,
+	RowsPath: "data",
+	Response: []ResponseField{
+		{Name: "status", Type: "string", Description: "request status", EnumValues: []string{"success", "error"}},
+		{Name: "message", Type: "string", Description: "error message, present on failure"},
+		{Name: "data", Type: "[]object", Description: "supported frequencies", Fields: []ResponseField{
+			{Name: "value", Type: "string", Description: "value for --frequency"},
+			{Name: "label", Type: "string", Description: "display name"},
+		}},
+	},
+}
+
+var SlackNotifyOp = Op{
+	Name: "SlackNotify", Method: "POST", Path: "/slack/notify",
+	Summary: "Send a Slack message",
+	Long:    "Post a message of up to 4000 characters to the Slack channel whose webhook is saved in OpenAlgo. Without --wait-for-delivery=true, success only means the message was queued. Returns 409 when the channel is turned off or has no webhook saved.",
+	Example: `  openalgo slack notify --message "SBIN order filled"
+  openalgo slack notify --message "Stoploss hit" --wait-for-delivery=true`,
+	Mutating: true,
+	Flags: []FlagDef{
+		{Name: "message", OASName: "message", Type: "string", Description: "text to post, at most 4000 characters", Required: true, Source: "body"},
+		{Name: "wait-for-delivery", OASName: "wait_for_delivery", Type: "bool", Default: "false", Description: "post now and report whether Slack accepted it, instead of queueing", Source: "body"},
+	},
+	Response: []ResponseField{
+		{Name: "status", Type: "string", Description: "success or error", EnumValues: []string{"success", "error"}},
+		{Name: "message", Type: "string", Description: "result or error message"},
+	},
+}
+
 var SplitOrderOp = Op{
 	Name: "SplitOrder", Method: "POST", Path: "/splitorder",
 	Summary: "Split a large order into smaller orders",
@@ -1256,7 +1657,7 @@ var SplitOrderOp = Op{
 	RowsPath: "results",
 	Flags: []FlagDef{
 		{Name: "action", OASName: "action", Type: "string", Description: "order action", Completions: []string{"BUY", "SELL"}, Required: true, Source: "body"},
-		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Required: true, Source: "body"},
+		{Name: "exchange", OASName: "exchange", Type: "string", Description: "exchange code", Completions: []string{"NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "NCO", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "GLOBAL_INDEX", "CRYPTO"}, Open: true, Required: true, Source: "body"},
 		{Name: "quantity", OASName: "quantity", Type: "number", Description: "total quantity to split; fractional values allowed only for CRYPTO", Required: true, Source: "body"},
 		{Name: "splitsize", OASName: "splitsize", Type: "int", Description: "quantity of each child order", Required: true, Source: "body"},
 		{Name: "strategy", OASName: "strategy", Type: "string", Default: "openalgo-cli", Description: "strategy identifier used for tracking", Required: true, Source: "body", CLIDefault: true},
@@ -1279,7 +1680,8 @@ var SplitOrderOp = Op{
 			{Name: "message", Type: "string", Description: "error or informational message"},
 		}},
 		{Name: "message", Type: "string", Description: "error or informational message"},
-		{Name: "mode", Type: "string", Description: "execution mode, live or analyze (analyzer mode)"},
+		{Name: "mode", Type: "string", Description: "live, analyze (analyzer mode), or semi_auto when the order was queued for approval and not placed"},
+		{Name: "pending_order_id", Type: "integer", Description: "id in the Action Center when the order was queued for approval (Semi-Auto mode) and not placed"},
 	},
 }
 
@@ -1709,7 +2111,7 @@ var TelegramGetPreferencesOp = Op{
 var TelegramNotifyOp = Op{
 	Name: "TelegramNotify", Method: "POST", Path: "/telegram/notify",
 	Summary: "Send a Telegram notification to one user",
-	Long:    "Send a message to one OpenAlgo user linked to Telegram. By default it is queued and HTTP 200 means queued, not delivered. Returns 409 when the bot is stopped and 404 when the user is not linked",
+	Long:    "Send a message to one OpenAlgo user linked to Telegram. Without --wait-for-delivery=true, success only means the message was queued. With it, check the message field: only 'Notification sent successfully' means it was delivered, while 'Notification queued for delivery' means the attempt failed, although the status is success. Returns 409 when the bot is stopped and 404 when the user is not linked.",
 	Example: `  openalgo telegram notify --username admin --message "SBIN order filled"
   openalgo telegram notify --username admin --message "Stoploss hit" --priority 9 --wait-for-delivery=true`,
 	Mutating: true,
@@ -1717,7 +2119,7 @@ var TelegramNotifyOp = Op{
 		{Name: "message", OASName: "message", Type: "string", Description: "notification message", Required: true, Source: "body"},
 		{Name: "username", OASName: "username", Type: "string", Description: "openAlgo username linked to a Telegram id", Required: true, Source: "body"},
 		{Name: "priority", OASName: "priority", Type: "int", Default: "5", Description: "priority from 1 to 10; out-of-range values fall back to 5", Source: "body"},
-		{Name: "wait-for-delivery", OASName: "wait_for_delivery", Type: "bool", Default: "false", Description: "wait for an immediate delivery attempt instead of queueing", Source: "body"},
+		{Name: "wait-for-delivery", OASName: "wait_for_delivery", Type: "bool", Default: "false", Description: "send now instead of queueing; delivered only if the reply's message is 'Notification sent successfully'", Source: "body"},
 	},
 	Response: []ResponseField{
 		{Name: "status", Type: "string", Description: "success or error", EnumValues: []string{"success", "error"}},
@@ -1820,7 +2222,7 @@ var TelegramUsersOp = Op{
 	Summary: "List linked Telegram users",
 	Long:    "List active Telegram users linked to OpenAlgo, optionally filtered by broker or notification setting",
 	Example: `  openalgo telegram users
-  openalgo telegram users --broker zerodha --notifications-enabled true --csv`,
+  openalgo telegram users --broker broker1 --notifications-enabled true --csv`,
 	RowsPath: "data",
 	Flags: []FlagDef{
 		{Name: "broker", OASName: "broker", Type: "string", Description: "filter by broker name", Source: "query"},
@@ -1926,7 +2328,9 @@ var AllOps = []Op{
 	CancelGTTOrderOp,
 	CancelOrderOp,
 	ClosePositionOp,
+	DiscordNotifyOp,
 	GetAnalyzerStatusOp,
+	GetChargesOp,
 	GetChartPreferencesOp,
 	GetDepthOp,
 	GetExpiryOp,
@@ -1962,7 +2366,16 @@ var AllOps = []Op{
 	PlaceGTTOrderOp,
 	PlaceOrderOp,
 	PlaceSmartOrderOp,
+	PortfolioBacktestOp,
+	PortfolioBenchmarksOp,
+	PortfolioHoldingsOp,
+	PortfolioTearsheetOp,
 	SearchSymbolsOp,
+	SectorOptionsOp,
+	SectorRotationOp,
+	SipBacktestOp,
+	SipFrequenciesOp,
+	SlackNotifyOp,
 	SplitOrderOp,
 	StrategyCloseAllOp,
 	StrategyCloseLegOp,

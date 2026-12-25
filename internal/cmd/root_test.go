@@ -236,6 +236,42 @@ func TestNeedsAuth_DryRunSkipsAuth(t *testing.T) {
 	}
 }
 
+func TestNeedsAuth_NoAuthAnnotation(t *testing.T) {
+	newTree := func() (root, group, leaf *cobra.Command) {
+		root = &cobra.Command{Use: "openalgo"}
+		group = &cobra.Command{Use: "tools"}
+		leaf = &cobra.Command{Use: "show", RunE: func(*cobra.Command, []string) error { return nil }}
+		root.AddCommand(group)
+		group.AddCommand(leaf)
+		return root, group, leaf
+	}
+	noAuth := map[string]string{"no-auth": "true"}
+
+	_, group, leaf := newTree()
+	if !needsAuth(leaf) {
+		t.Fatal("a command without the annotation should need auth")
+	}
+	leaf.Annotations = noAuth
+	if needsAuth(leaf) {
+		t.Error("no-auth on the command itself was ignored")
+	}
+	if !needsAuth(group) {
+		t.Error("no-auth on a child must not cover its parent")
+	}
+
+	_, group, leaf = newTree()
+	group.Annotations = noAuth
+	if needsAuth(leaf) {
+		t.Error("no-auth on a parent was ignored")
+	}
+
+	_, _, leaf = newTree()
+	leaf.Annotations = map[string]string{"no-auth": "false"}
+	if !needsAuth(leaf) {
+		t.Error("only the value true turns auth off")
+	}
+}
+
 func TestEnvBool(t *testing.T) {
 	for v, want := range map[string]bool{"": false, "0": false, "false": false, "no": false, "1": true, "true": true, "yes": true} {
 		t.Setenv("OPENALGO_TEST_BOOL", v)
@@ -249,7 +285,8 @@ func TestRootGroups(t *testing.T) {
 	want := map[string]string{
 		"order": "trading", "gtt": "trading", "position": "trading", "option": "trading", "strategy": "trading",
 		"account": "account", "data": "account", "symbol": "account", "market": "account", "analyzer": "account",
-		"telegram": "notify", "whatsapp": "notify",
+		"portfolio": "account", "sip": "account", "sector": "account",
+		"telegram": "notify", "whatsapp": "notify", "slack": "notify", "discord": "notify",
 		"chart": "util", "ping": "util", "profile": "util", "api": "util", "doctor": "util", "update": "util", "version": "util",
 	}
 	for name, group := range want {
@@ -260,6 +297,25 @@ func TestRootGroups(t *testing.T) {
 		}
 		if c.GroupID != group {
 			t.Errorf("%s group = %q, want %q", name, c.GroupID, group)
+		}
+	}
+}
+
+// TestEveryOperationIsReachable fails when a generated group is not attached
+// to the root command: its commands compile but never appear in the CLI.
+func TestEveryOperationIsReachable(t *testing.T) {
+	reachable := map[string]bool{}
+	var walk func(*cobra.Command)
+	walk = func(c *cobra.Command) {
+		reachable[c.Annotations["op"]] = true
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+	}
+	walk(rootCmd)
+	for _, op := range api.AllOps {
+		if !reachable[op.Name] {
+			t.Errorf("no command runs %s %s (%s); attach its group in root.go", op.Method, op.Path, op.Name)
 		}
 	}
 }

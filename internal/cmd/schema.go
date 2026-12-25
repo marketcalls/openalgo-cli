@@ -35,7 +35,7 @@ func printCommandSchema(cmd *cobra.Command) error {
 	}
 	fields, ok := api.ResponseSchema(opName)
 	if !ok {
-		return fmt.Errorf("no response schema available for %q", cmd.CommandPath())
+		return fmt.Errorf("no response schema for %q: it does not return JSON", cmd.CommandPath())
 	}
 
 	w := cmd.OutOrStdout()

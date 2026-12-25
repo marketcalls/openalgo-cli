@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # The release workflow runs all of this before it builds a release.
+  workflow_call:
 
 permissions:
   contents: read
@@ -17,7 +19,8 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: "1.26.x"
+          check-latest: true
 
       - name: Vet (all release targets)
         run: |
@@ -27,6 +30,9 @@ jobs:
               GOOS=$os GOARCH=$arch go vet ./...
             done
           done
+
+      - name: Module files are tidy
+        run: go mod tidy -diff
 
       - name: Spec check
         run: make spec-check
@@ -41,27 +47,43 @@ jobs:
 
   # Unit tests on every OS the release ships for. The binary is pure Go, but
   # paths, file permissions, shells and process handling differ per OS.
+  # Two packages take most of the time with the race detector, so they run beside
+  # the others. "rest" is every package but those two, so a new one is never missed.
   test:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        part: [terminal, engine, rest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: "1.26.x"
+          check-latest: true
 
       - name: Test
-        run: go test -race -count=1 ./...
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          if [ "$PART" = rest ]; then
+            packages=$(go list ./... | grep -vE '/internal/(terminal|engine)(/|$)')
+          else
+            packages="./internal/$PART/..."
+          fi
+          # shellcheck disable=SC2086 # one word for each package
+          go test -race -count=1 -timeout 45m $packages
 
       - name: Build binary
+        if: ${{ matrix.part == 'rest' }}
         shell: bash
         run: go build -o bin/openalgo$(go env GOEXE) ./cmd/openalgo
 
       - name: Verify binary runs
+        if: ${{ matrix.part == 'rest' }}
         shell: bash
         run: |
           bin/openalgo$(go env GOEXE) version
@@ -84,7 +106,8 @@ jobs:
       - uses: actions/setup-go@v5
         if: ${{ env.OPENALGO_TEST_API_KEY != '' }}
         with:
-          go-version-file: go.mod
+          go-version: "1.26.x"
+          check-latest: true
 
       - name: Integration tests
         if: ${{ env.OPENALGO_TEST_API_KEY != '' }}
@@ -101,7 +124,8 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: "1.26.x"
+          check-latest: true
 
       - uses: golangci/golangci-lint-action@4afd733a84b1f43292c63897423277bb7f4313a9 # v8
         with:
@@ -117,7 +141,8 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: "1.26.x"
+          check-latest: true
 
       - name: Build
         shell: bash

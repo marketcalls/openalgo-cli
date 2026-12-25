@@ -1,0 +1,24 @@
+  LIVE    secret-broker   prices live   P&L +7,531.75 INR          06:00:00 UTC 
+[1 Market] 2  3  4  5  6  7                                                     
+┏━ [Watchlis┏━ Color themes ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓━━━━━━━━━━━┓
+┃   SYMBOL  ┃ > midn                                               ┃NGE        ┃
+┃ > ABC     ┃ 1 theme                                              ┃           ┃
+┃   NIFTY   ┃                                                      ┃NDEX       ┃
+┃   BTCUSDFU┃ > midnight     dark blue ground                      ┃O          ┃
+┃           ┃                                                      ┃           ┃
+┃           ┃                                                      ┃           ┃
+┃           ┃                                                      ┃           ┃
+┃           ┃                                                      ┃           ┃
+┃           ┃                                                      ┃           ┃
+┃           ┃                                                      ┃           ┃
+┃           ┃                                                      ┃           ┃
+┃           ┃                                                      ┃           ┃
+┃           ┃                                                      ┃           ┃
+┃           ┃                                                      ┃           ┃
+┃           ┃                                                      ┃           ┃
+┃           ┃                                                      ┃           ┃
+┃           ┃ gain +1.25%  loss -1.25%  warning  key  caption      ┃           ┃
+┃           ┃ chart lines  line 1  line 2  line 3  line 4          ┃           ┃
+┗━━━━━━━━━━━┗━ enter use it   esc close ━━━━━━━━━━━━━━━━━━━━━━━━━━━┛━━━━━━━━━━━┛
+ UNKNOWN  LIVE secret BUY 7531: secret text (esc to dismiss, 1 more)            
+ esc close   f2 hide figures   ctrl+c quit                                      

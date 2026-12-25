@@ -1,0 +1,24 @@
+ broker1 │ [1m SANDBOX [m │ nothing open │ feed ok                            day -- 
+[1m KEYBOARD SCALPING OFF[m   Not now: nothing is open, search for a symbol first   [1m [m
+┌─[1m nothing open [m───────────────────────────────────────────────────────────────┐
+│                                                                              │
+│[1m     CRYPTO has no symbol BTCUSDT, and no options on it. Press / to open      [m│
+│[1m                               another symbol.                                [m│
+│                                                                              │
+│                                                                              │
+├─[1m POSITION [m───────── QTY ─── ENTRY ─────── P&L ──── STOP ── TARGET ───────────┤
+│   no open position                                                           │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+├─[1m LAST ORDERS [m─── QTY ──────── FOR ─── STATE ───────── AVERAGE ─ SLIP ── TOOK ┤
+│ no order in this session                                                     │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+├─ MESSAGES ───────────────────────────────────────────────────────────────────┤
+│ 11:02:11  Keyboard scalping is off.                                          │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ [1m[ ][m strike  [1m+ -[m lots  [1mx[m close  [1mh[m half  [1mr[m reverse  [1mF6[m close all  [1mF7[m cancel      
+ [1mTab[m next  [1ms[m stops  [1m/[m symbol  [1me[m expiry  [1mp[m product  [1mc[m chart  [1m?[m help  [1mq[m quit      
