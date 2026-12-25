@@ -10,7 +10,7 @@
 │   ┃                                                                      ┃   │
 │   ┃   Stop   [10         ] points  closes this far against you           ┃   │
 │   ┃   Target [20         ] points  closes this far in your favor         ┃   │
-│   ┃ [1m> [mTrail  [1m[10..5_     ][m points  the stop follows this far behind      ┃   │
+│   ┃ [1m> [mTrail  [[1;7m10..5[m      ] points  the stop follows this far behind      ┃   │
 ├─[1m L[m┃                                                                      ┃[1m[mOK ┤
 │ no┃ [1m"10..5" is not a number                                             [m ┃   │
 │   ┗━[1m Enter save   Tab other position   Esc cancel [m━━━━━━━━━━━━━━━━━━━━━━━┛   │

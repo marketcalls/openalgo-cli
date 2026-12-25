@@ -54,7 +54,6 @@ type charting struct {
 
 func (ch *charting) show(on bool) {
 	ch.on = on
-	ch.core.remember(func(s *store.Settings) { s.ChartHide = !on })
 }
 
 // wants returns the instrument the chart is about.

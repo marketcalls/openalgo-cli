@@ -48,6 +48,8 @@ func TestWindows(t *testing.T) {
 	}{
 		{"stops, saved", optionsScene(), join("s", pause, enter, pause), []string{callProtect + "SL 10 TGT 20 TRAIL 10"}, ""},
 		{"stops, changed", optionsScene(), join("s", pause, times(2, backspace, 50*ms), typed("7.5"), down, 50*ms, times(2, backspace, 50*ms), typed("15%"), enter, pause), []string{callProtect + "SL 7.5 TGT 15% TRAIL 10"}, ""},
+		{"stops, typed over", optionsScene(), join("s", pause, typed("5"), down, 50*ms, typed("30"), up, 50*ms, typed("%"), enter, pause), []string{callProtect + "SL 5% TGT 30 TRAIL 10"}, ""},
+		{"stops, corrected and typed on", optionsScene(), join("s", pause, backspace, 50*ms, typed("2"), enter, pause), []string{callProtect + "SL 12 TGT 20 TRAIL 10"}, ""},
 		{"stops, off", optionsScene(), join("s", pause, times(3, backspace, 50*ms), up, 50*ms, times(3, backspace, 50*ms), enter, pause), []string{callProtect + "SL  TGT 20 TRAIL "}, ""},
 		{"stops, for new entries", optionsScene(), join("s", pause, tab, pause, backspace, 50*ms, enter, pause), []string{"protect  SL 1 TGT 20 TRAIL 10"}, ""},
 		{"stops, not a number", optionsScene(), join("s", pause, typed(".."), enter, pause), nil, "STOP, TARGET AND TRAIL"},

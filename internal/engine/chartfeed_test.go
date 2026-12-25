@@ -119,7 +119,7 @@ func TestChartInterval(t *testing.T) {
 	b.kill()
 	b.boot()
 	b.wait(2)
-	if ch := b.snapshot().Chart; ch.Interval.Code != "1m" {
+	if ch := b.snapshot().Chart; ch == nil || ch.Interval.Code != "1m" {
 		b.fail("the interval did not come back: %v", ch.Interval)
 	}
 }
@@ -201,5 +201,19 @@ func TestChartAsksUpToToday(t *testing.T) {
 		if got := lastDay(exchange, now); got.String() != want {
 			t.Errorf("%s: got %s, want %s", exchange, got, want)
 		}
+	}
+}
+
+// A chart that was hidden at the end, as it is in every small window, must not stay
+// empty in the next session: the screen shows it again and waits for candles.
+func TestAHiddenChartComesBackAfterAStart(t *testing.T) {
+	b := charted(t)
+	b.send(ShowChart{On: false})
+	b.wait(1)
+	b.kill()
+	b.boot()
+	b.wait(2)
+	if ch := b.snapshot().Chart; ch == nil || len(ch.Series.Candles) == 0 {
+		b.fail("no candles came: %+v", ch)
 	}
 }

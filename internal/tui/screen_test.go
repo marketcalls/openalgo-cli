@@ -406,7 +406,7 @@ func TestEveryStateOfAStopIsShown(t *testing.T) {
 	m.snap = &snap
 	p := snap.Positions[0]
 	p.Stop.Protection = protect("10", "", "")
-	p.Stop.State = engine.StopWorking
+	p.Stop.State, p.Stop.StopPrice = engine.StopWorking, dec("90")
 	works, _ := m.positionNote(p)
 	for state := engine.StopNone; state <= engine.StopAsking; state++ {
 		if p.Stop.State = state; m.stopText(p) == "" && state != engine.StopClosing { // there Busy says it
@@ -415,6 +415,35 @@ func TestEveryStateOfAStopIsShown(t *testing.T) {
 		note, _ := m.positionNote(p)
 		if working := state == engine.StopWorking || state == engine.StopProvisional || state == engine.StopWatching; note == works && !working {
 			t.Errorf("state %d looks like a stop that works", state)
+		}
+	}
+}
+
+// TestNoStopIsNeverCalledActive is about positions for which something is set, and
+// still nothing would close them at a loss.
+func TestNoStopIsNeverCalledActive(t *testing.T) {
+	m := newModel(Config{Engine: newFakeEngine(optionsScene()), Timings: &fakeTimings{}, Log: slog.New(slog.DiscardHandler)})
+	snap := optionsScene()
+	m.snap = &snap
+	for name, stop := range map[string]engine.Stop{
+		"a stop the price cannot reach":   {Protection: protect("500", "", ""), Note: "the stop distance is larger than the price, so it can never be reached"},
+		"only a target":                   {Protection: protect("", "20", ""), Target: dec("132")},
+		"a trail that has not begun":      {Protection: protect("", "", "10"), Trail: dec("10"), Note: "the trail begins once the price has moved in your favor"},
+		"a target, and a trail not begun": {Protection: protect("", "20", "10"), Trail: dec("10"), Target: dec("132")},
+	} {
+		for _, stop.State = range []engine.StopState{engine.StopWorking, engine.StopProvisional} {
+			p := snap.Positions[0]
+			p.Stop, p.Busy, p.Confirmed = stop, "", true
+			if note, _ := m.positionNote(p); note != "NO STOP" {
+				t.Errorf("%s: the row says %q", name, note)
+			}
+			text := m.stopText(p)
+			if !strings.HasPrefix(text, "NO STOP WORKS") || strings.Contains(text, "active") || !strings.Contains(text, stop.Note) {
+				t.Errorf("%s: it says %q", name, text)
+			}
+			if target := strings.Contains(text, "only the target does"); target == stop.Target.IsZero() {
+				t.Errorf("%s: it says %q", name, text)
+			}
 		}
 	}
 }

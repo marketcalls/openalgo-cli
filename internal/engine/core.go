@@ -222,7 +222,7 @@ func (c *core) start() {
 		lots = start.Lots
 	}
 	c.setup.lots = min(max(lots, 1), c.maxLots)
-	c.chart.on = !c.cfg.HideChart && !settings.ChartHide
+	c.chart.on = !c.cfg.HideChart
 	c.chart.interval.Code = settings.Interval
 
 	if c.watching() {

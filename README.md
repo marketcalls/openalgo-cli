@@ -597,7 +597,7 @@ echo '{"symbol":"RELIANCE","exchange":"NSE"}' | openalgo api POST /quotes
 openalgo api POST /quotes --body @quote.json --csv
 ```
 
-The body comes from `--body` (JSON, `@file`, or `-` for stdin) or from piped or redirected stdin; piped stdin that stays silent for 2 seconds counts as no body, so an inherited open pipe never hangs the command. With `--csv`, the response's `data` field is rendered as rows. Raw calls skip the checks of the named commands, such as the limit price rule, and print no note when an order is queued.
+The body comes from `--body` (JSON, `@file`, or `-` for stdin) or from piped or redirected stdin; piped stdin that stays silent for 2 seconds counts as no body, so an inherited open pipe never hangs the command. With `--csv`, the response's `data` field is rendered as rows. Raw calls skip the checks of the named commands, such as the limit price rule.
 
 ## Streaming
 
