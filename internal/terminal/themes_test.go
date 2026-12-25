@@ -288,7 +288,7 @@ func TestWhenTheGroundIsSet(t *testing.T) {
 			case test.name == "16 colors":
 				r.has("With 16 colors, most themes look the same.")
 			case test.theme == prefs.ThemeMidnight:
-				r.has("keeps its own ground")
+				r.has("keeps its own background")
 			}
 		})
 	}

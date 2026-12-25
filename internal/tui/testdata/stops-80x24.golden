@@ -8,11 +8,11 @@
 ┃ [1mDo[m[1m[m[1m[m[1m[m┃ For      [1;7m NIFTY29DEC2624500CE NFO [m  +130 @ 108.20                    ┃[1m[m[1m[m[1m[m[1m[m   ┃
 ┣━[1m P[m┃ Now      stop 102.35   target 128.20                                 ┃[1m[m━━━┫
 ┃[1;7m > [m[1m[m┃                                                                      ┃[1;7m[m[1m[m0  ┃
-┃   ┃ [1m> [mStop   [1m[10_        ][m points  closes this far against you           ┃   ┃
+┃   ┃ [1m> [mStop   [[1;7m10[m         ] points  closes this far against you           ┃   ┃
 ┃   ┃   Target [20         ] points  closes this far in your favor         ┃   ┃
 ┃   ┃   Trail  [10         ] points  the stop follows this far behind      ┃   ┃
 ┣━[1m L[m┃                                                                      ┃[1m[mOK ┫
-┃ 11[1m[m[1m[m[1m[m┃ 10 means points, 5% means percent, and empty means off.              ┃[1m[m[1m[mms[1m [m┃
+┃ 11[1m[m[1m[m[1m[m┃ 10 means points, 5% percent, empty off. Typing replaces the value.   ┃[1m[m[1m[mms[1m [m┃
 ┃ 11[1m[m[1m[m[1m[m┃ [1mThe arrow keys do not trade while this is open.                     [m ┃[1m[m[1m[mms[1m [m┃
 ┃   ┗━[1m Enter save   Tab other position   Esc scalping off [m━━━━━━━━━━━━━━━━━┛   ┃
 ┃                                                                              ┃

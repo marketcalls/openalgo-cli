@@ -17,6 +17,9 @@ type protectionForm struct {
 	over   string     // why the window has ended, or ""
 	fields [3]string
 	at     int
+	// typed is false as long as the field with the cursor has the value it came with.
+	// A number then takes its place, so that nobody makes 105 out of 10.
+	typed bool
 	// problem is what is wrong with what was typed, or "".
 	problem string
 }
@@ -86,9 +89,9 @@ func (f *protectionForm) press(m *model, key, text string, repeat bool) (tea.Cmd
 	}
 	switch key {
 	case keyUp:
-		f.at = (f.at + 2) % 3
+		f.at, f.typed = (f.at+2)%3, false
 	case keyDown:
-		f.at = (f.at + 1) % 3
+		f.at, f.typed = (f.at+1)%3, false
 	case keyLeft, keyRight:
 	case keyTab:
 		f.next(m.snap)
@@ -96,6 +99,7 @@ func (f *protectionForm) press(m *model, key, text string, repeat bool) (tea.Cmd
 		if value := f.fields[f.at]; value != "" {
 			f.fields[f.at] = value[:len(value)-1]
 		}
+		f.typed = true
 		f.problem = ""
 	case keyEnter:
 		if !repeat && m.confirmed() {
@@ -113,6 +117,10 @@ func (f *protectionForm) press(m *model, key, text string, repeat bool) (tea.Cmd
 }
 
 func (f *protectionForm) add(text string) {
+	if !f.typed && text != "%" { // which only makes 10 points 10 percent
+		f.fields[f.at] = ""
+	}
+	f.typed = true
 	if len(f.fields[f.at])+len(text) <= 10 {
 		f.fields[f.at] += text
 	}
@@ -128,7 +136,7 @@ func (f *protectionForm) save(m *model) {
 	for i, offset := range []*market.Offset{&protection.Stop, &protection.Target, &protection.Trail} {
 		parsed, err := market.ParseOffset(f.fields[i])
 		if err != nil {
-			f.at, f.problem = i, err.Error()
+			f.at, f.typed, f.problem = i, false, err.Error()
 			return
 		}
 		*offset = parsed
@@ -171,9 +179,12 @@ func (f *protectionForm) view(m *model, width, _ int) []string {
 	lines = append(lines, "")
 	for i, field := range protectionFields {
 		mark, value := "  ", f.fields[i]
+		picked := i == f.at && !f.typed && value != ""
 		if i == f.at {
 			mark = t.key.Render("> ")
-			value += "_"
+			if !picked {
+				value += "_"
+			}
 		}
 		unit := "points"
 		if strings.HasSuffix(f.fields[i], "%") {
@@ -183,7 +194,10 @@ func (f *protectionForm) view(m *model, width, _ int) []string {
 			unit = "off"
 		}
 		box := "[" + left(value, 11) + "]"
-		if i == f.at {
+		switch {
+		case picked:
+			box = "[" + t.pick.Render(value) + left("", 11-len(value)) + "]"
+		case i == f.at:
 			box = t.bold.Render(box)
 		}
 		lines = append(lines, left(mark+left(field[0], 7)+box+" "+left(unit, 8)+t.dim.Render(field[1]), inner))
@@ -194,7 +208,7 @@ func (f *protectionForm) view(m *model, width, _ int) []string {
 			lines = append(lines, t.warn.Render(left(line, inner)))
 		}
 	} else {
-		lines = append(lines, t.dim.Render(left("10 means points, 5% means percent, and empty means off.", inner)))
+		lines = append(lines, t.dim.Render(left("10 means points, 5% percent, empty off. Typing replaces the value.", inner)))
 	}
 	if s.Activation.On {
 		lines = append(lines, t.warn.Render(left("The arrow keys do not trade while this is open.", inner)))

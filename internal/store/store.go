@@ -230,8 +230,7 @@ type Settings struct {
 	// Protection is the standard stop, target and trail for new entries.
 	Protection market.Protection `json:"protection"`
 	// Interval is the code of the chart interval.
-	Interval  string `json:"interval"`
-	ChartHide bool   `json:"chart_hide"`
+	Interval string `json:"interval"`
 }
 
 // Choice is something the trader opened: one contract, or the options of an

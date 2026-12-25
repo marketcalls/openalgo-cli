@@ -110,7 +110,7 @@ func (d *themeDialog) status(f Frame, found int) string {
 	case d.shell.profile == colorprofile.ANSI:
 		return "With 16 colors, most themes look the same."
 	case d.grounds[d.selected()] != "" && f.Theme.Ground == nil:
-		return "This terminal keeps its own ground."
+		return "This terminal keeps its own background."
 	case found == 1:
 		return "1 theme"
 	}

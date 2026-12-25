@@ -82,11 +82,18 @@ func (p *gttsPanel) Actions() []Action {
 			}
 		}},
 		{ID: "gtts.new", Name: "Leave a new standing order", Short: "new", Keys: []string{"n"}, Ready: gttsPossible, Run: func(h Host, f Frame) {
-			ref := p.Selected(f)
-			if ref == (market.Ref{}) {
-				ref = f.Symbol
+			open := func(h Host, ref market.Ref) {
+				h.Ticket(ticket.PlaceGTT{Order: trade.NewGTT{Ref: ref, Side: trade.Buy}})
 			}
-			h.Ticket(ticket.PlaceGTT{Order: trade.NewGTT{Ref: ref, Side: trade.Buy}})
+			switch row := p.Selected(f); {
+			case row == (market.Ref{}):
+				open(h, f.Symbol)
+			case f.Symbol == (market.Ref{}) || f.Symbol == row:
+				open(h, row)
+			default: // the trader may mean what was found last, or the row
+				refs := []market.Ref{f.Symbol, row}
+				h.Choose("A new standing order for", []string{Flat(refs[0].Name()), Flat(refs[1].Name())}, 0, func(h Host, i int) { open(h, refs[i]) })
+			}
 		}},
 		sheetSelect(PanelGTTs, p),
 	}

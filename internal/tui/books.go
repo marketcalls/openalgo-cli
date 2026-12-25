@@ -259,7 +259,7 @@ func (m *model) positionNote(p engine.Position) (string, lipgloss.Style) {
 		return "not read", t.warn
 	case p.Here.IsZero():
 		return "elsewhere", t.dim
-	case p.Stop.State == engine.StopNone:
+	case p.Stop.State == engine.StopNone, stopless(p):
 		return "NO STOP", t.warn
 	case p.Stop.Protection.Trail.IsSet():
 		return "trail " + p.Stop.Protection.Trail.String(), t.plain
@@ -267,11 +267,29 @@ func (m *model) positionNote(p engine.Position) (string, lipgloss.Style) {
 	return "", t.plain
 }
 
+// stopless reports whether nothing would close the position at a loss although
+// something is set: only a target, a trail that has not begun, or a stop so far away
+// that the price can never be there.
+func stopless(p engine.Position) bool {
+	return (p.Stop.State == engine.StopWorking || p.Stop.State == engine.StopProvisional) && p.Stop.StopPrice.IsZero()
+}
+
 func (m *model) detailStyle(p engine.Position) lipgloss.Style {
-	if p.Busy != "" || !p.Confirmed || p.Stop.State != engine.StopWorking || p.Stop.Note != "" {
+	if stopless(p) || p.Busy != "" || !p.Confirmed || p.Stop.State != engine.StopWorking || p.Stop.Note != "" {
 		return m.theme.warn
 	}
 	return m.theme.dim
+}
+
+// activeText says how a stop that works does so.
+func (m *model) activeText(p engine.Position) string {
+	switch {
+	case p.Stop.State == engine.StopProvisional:
+		return "stop active from the last price until the fill price is known"
+	case p.Stop.Trailing:
+		return "stop active, follows " + price(p.Instrument, p.Stop.Trail) + " behind the best price"
+	}
+	return "stop active"
 }
 
 // stopText says in words what protects a position, and what else is going on.
@@ -283,14 +301,15 @@ func (m *model) stopText(p engine.Position) string {
 	switch p.Stop.State {
 	case engine.StopNone:
 		parts = append(parts, "no stop is set, s sets one")
-	case engine.StopProvisional:
-		parts = append(parts, "stop active from the last price until the fill price is known")
-	case engine.StopWorking:
-		if p.Stop.Trailing {
-			parts = append(parts, "stop active, follows "+price(p.Instrument, p.Stop.Trail)+" behind the best price")
-		} else {
-			parts = append(parts, "stop active")
+	case engine.StopProvisional, engine.StopWorking:
+		if stopless(p) {
+			parts = append(parts, "NO STOP WORKS")
+			if !p.Stop.Target.IsZero() {
+				parts = append(parts, "only the target does")
+			}
+			break
 		}
+		parts = append(parts, m.activeText(p))
 	case engine.StopNoPrice:
 		parts = append(parts, "STOP NOT WORKING, no price arrives")
 	case engine.StopAsking:

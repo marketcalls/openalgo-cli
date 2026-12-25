@@ -1,6 +1,8 @@
 package terminal
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -261,6 +263,50 @@ func TestGTTs(t *testing.T) {
 		t.Errorf("n says %q", why)
 	}
 	wants(t, h.view(), "no standing orders")
+}
+
+// A new standing order is never quietly for the row when another symbol was found
+// since, nor the other way round.
+func TestANewStandingOrderAsksForWhichSymbol(t *testing.T) {
+	row := trade.GTT{ID: "a", Ref: sampleStock, Kind: trade.GTTSingle, Active: true, Triggers: []decimal.Decimal{dec("1400")}}
+	place := func(ref market.Ref) string {
+		return fmt.Sprintf("ticket %+v", ticket.PlaceGTT{Order: trade.NewGTT{Ref: ref, Side: trade.Buy}})
+	}
+	run := func(symbol market.Ref, rows ...trade.GTT) *fakeHost {
+		f := sampleFrame(118, 12, false)
+		f.Symbol, f.Desk.GTTs.Rows = symbol, rows
+		numbered(f.Desk)
+		p := &gttsPanel{}
+		p.cursor.key = append(slices.Clone(gttsKeys(f)), "")[0]
+		h := newFakeHost(f)
+		for _, a := range p.Actions() {
+			if a.ID == "gtts.new" {
+				a.Run(h, f)
+			}
+		}
+		return h
+	}
+	for name, test := range map[string]struct {
+		h    *fakeHost
+		want market.Ref
+	}{
+		"no row":          {run(sampleCall), sampleCall},
+		"no symbol found": {run(market.Ref{}, row), sampleStock},
+		"the same":        {run(sampleStock, row), sampleStock},
+	} {
+		if got := test.h.calls; len(got) != 1 || got[0] != place(test.want) {
+			t.Errorf("%s: %q, want %q", name, got, place(test.want))
+		}
+	}
+	for i, want := range []market.Ref{sampleCall, sampleStock} {
+		h := run(sampleCall, row)
+		if len(h.calls) != 1 || !strings.HasPrefix(h.calls[0], "choose ") || !strings.Contains(h.calls[0], sampleCall.Symbol) || !strings.Contains(h.calls[0], sampleStock.Symbol) {
+			t.Fatalf("it does not ask: %q", h.calls)
+		}
+		if h.chosen(h, i); h.calls[len(h.calls)-1] != place(want) {
+			t.Errorf("choice %d: %q, want %q", i, h.calls, place(want))
+		}
+	}
 }
 
 // A single trigger is on the side of the price where it is, also after the price has

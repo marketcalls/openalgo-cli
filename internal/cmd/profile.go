@@ -339,7 +339,7 @@ func init() {
 	profileLoginCmd.Flags().String("host", "", "OpenAlgo server URL (default: "+config.DefaultHost+")")
 	profileLoginCmd.Flags().String("key", "", "API key (prompted without echo when omitted)")
 	profileLoginCmd.Flags().String("name", "", "Profile name (default: "+config.DefaultProfileName+")")
-	profileLoginCmd.Flags().String("ws-url", "", "WebSocket URL for stream commands (default: derived from --host)")
+	profileLoginCmd.Flags().String("ws-url", "", "WebSocket URL for live prices (default: derived from --host)")
 	profileLoginCmd.Flags().Bool("no-validate", false, "Skip the API key check against the server")
 
 	profileCmd.AddCommand(profileLoginCmd)
