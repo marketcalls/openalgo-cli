@@ -187,7 +187,10 @@ func newPlayer(t *testing.T, seed uint64) *player {
 		if p.refs[0] == coin && seed/18%3 == 0 {
 			b.server.lateTrades = p.between(0, 4)
 		}
-		b.server.noFlatRows, b.server.triggers, b.server.asAverage = p.chance(20), true, seed/36%4 == 0
+		b.server.noFlatRows, b.server.triggers = p.chance(20), true
+		// Two coin orders that look the same cannot be told apart then, and no position
+		// book ever settles which one filled.
+		b.server.asAverage = p.refs[0] != coin && seed/36%4 == 0
 		b.server.wallet[coin] = decimal.NewFromInt(int64(p.r.IntN(2)))
 	}))
 	p.b.server.delay = func() time.Duration {
