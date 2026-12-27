@@ -305,6 +305,9 @@ func (c *core) replied(a *contract, o *order, result trade.OrderResult) {
 				outcome = trade.OutcomeWrongMode
 			}
 		}
+	} else {
+		// Another order may have been taken for this one, and its position forgotten.
+		a = c.contract(o.mode, a.in, a.product)
 	}
 	if o.orderID != "" {
 		// The order book was faster. When the id is another one, the row there was

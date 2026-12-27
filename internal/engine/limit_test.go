@@ -482,6 +482,45 @@ func TestRestartWithALimitEntryInAnUnknownInstrument(t *testing.T) {
 	b.wantNoAlarm()
 }
 
+// The request hangs, and the order of another program is taken for the entry. That position
+// is closed and forgotten before the reply brings the id of the own order, which then has to
+// be followed like any other. Seed 810735 of the random sessions found this.
+func TestLateReplyAfterThePositionWasForgotten(t *testing.T) {
+	for name, limit := range map[string]bool{"market": false, "limit": true} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			if limit {
+				b.limits("2%")
+			}
+			b.turnOn()
+			b.send(ChangeLots{By: 1})
+			slow := fate{uplink: 25 * time.Second, noPush: true}
+			if limit {
+				slow.parts = []float64{}
+			}
+			b.next(slow)
+			b.buy()
+			b.wait(0.5)
+			b.server.tradedElsewhere(call, trade.Buy, 130)
+			b.until("the other order is taken for it", func() bool { return b.core.history[0].guessed })
+			b.wait(2)
+			b.close(call)
+			b.until("nothing is held", func() bool { return b.contract(call) == nil })
+			b.until("the reply", func() bool { return !b.core.history[0].open })
+			b.wait(9)
+			if limit {
+				b.wantHeld(call, 0)
+				if n := b.openAtBroker(); n > 0 {
+					b.fail("%d limit orders are still open", n)
+				}
+				return
+			}
+			b.wantHeld(call, 130)
+			b.wantStop(call, StopWorking, "90")
+		})
+	}
+}
+
 func TestLimitEntryWithOddAnswers(t *testing.T) {
 	for name, f := range map[string]fate{
 		"an id that means nothing": {parts: []float64{0.5}, junkID: "x"},
