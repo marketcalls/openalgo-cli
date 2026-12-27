@@ -237,7 +237,6 @@ func TestChainHeld(t *testing.T) {
 	}
 }
 
-// The price of a contract without one is not zero.
 // One quantity that nobody could read makes the sum unknown, and never the sum of the rest.
 func TestChainNets(t *testing.T) {
 	f := sampleFrame(76, 17, false)
@@ -266,6 +265,7 @@ func TestChainNets(t *testing.T) {
 	}
 }
 
+// The price of a contract without one is not zero.
 func TestChainWithoutPrices(t *testing.T) {
 	h, _ := chainHand(t, 76, 17)
 	h.f.Desk.Prices = map[market.Ref]desk.Price{}
