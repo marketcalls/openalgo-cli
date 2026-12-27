@@ -1345,3 +1345,24 @@ func TestRefusedKeysLeaveTheStopAtTheBroker(t *testing.T) {
 		})
 	}
 }
+
+// There is no price yet when the entry is accepted, so its stop has to wait for one. Other
+// distances cannot be worked out either then, and what waits has to stay. Seed 914413 of
+// the random sessions found this.
+func TestNewDistancesWhileTheStopWaitsForAPrice(t *testing.T) {
+	b := newBench(t)
+	b.turnOn()
+	b.next(fate{reply: time.Second, fillsAt: 3 * time.Second, noPush: true})
+	b.buy()
+	b.server.silent[call], b.server.noQuotes = true, true
+	delete(b.core.prices, call)
+	b.until("it is accepted", func() bool { return len(b.core.history) == 1 && b.core.history[0].phase == phaseAccepted })
+	b.wait(0.2)
+	b.send(SetProtection{Key: b.key(call), Protection: protection("5", "", "")})
+	b.wantMessage("there is no price yet to work out a stop from")
+	b.server.silent[call], b.server.noQuotes = false, false
+	b.wait(8)
+	b.wantMine(call, 65)
+	b.wantStop(call, StopWorking, "90")
+	b.wantNoAlarm()
+}

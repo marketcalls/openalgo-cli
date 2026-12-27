@@ -595,9 +595,8 @@ func (c *core) setProtection(cmd SetProtection) {
 // trail starts again from the current price, so that it cannot be reached at
 // once by a price from long ago.
 func (c *core) newStop(a *contract, p market.Protection) {
-	a.want = nil
 	if !p.IsSet() {
-		a.stop, a.verify, a.unclaimed = nil, false, false
+		a.stop, a.want, a.verify, a.unclaimed = nil, nil, false, false
 		c.say("%s has no stop now", c.name(a.ref()))
 		c.save(a.mode)
 		return
@@ -628,7 +627,7 @@ func (c *core) newStop(a *contract, p market.Protection) {
 		}
 		next = moved
 	}
-	a.stop, a.anchor, a.verify = &next, entry, false
+	a.stop, a.anchor, a.want, a.verify = &next, entry, nil, false
 	c.sayShared(a, a.held())
 	c.save(a.mode)
 	c.judge(a)
