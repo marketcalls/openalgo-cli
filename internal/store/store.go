@@ -114,6 +114,62 @@ type State struct {
 	// Positions holds every position opened here and every stop, including one set
 	// on a position opened elsewhere.
 	Positions []Position `json:"positions"`
+	// Day is nil when nothing was traded here today and there is no loss limit.
+	Day *Day `json:"day,omitempty"`
+}
+
+// Day is what was won and lost here on one trading day, and the loss limit on it.
+type Day struct {
+	Date market.Date `json:"date"`
+	// Clock is the exchange whose date it is.
+	Clock string     `json:"clock"`
+	Rows  []DayRow   `json:"rows,omitempty"`
+	Limit *LossLimit `json:"limit,omitempty"`
+}
+
+// DayRow is one contract of a Day. What it has won or lost is Cash and Net at the price
+// now, times Value.
+type DayRow struct {
+	Key market.Key `json:"key"`
+	// Net is the signed quantity that was opened here and is still open. Orders the
+	// position book has not shown yet are in Orders and not in here.
+	Net decimal.Decimal `json:"net"`
+	// Cash is what was paid and received for it, in points times quantity.
+	Cash decimal.Decimal `json:"cash"`
+	// Value is the money of one point on a quantity of one, or zero while not known.
+	Value    decimal.Decimal `json:"value,omitzero"`
+	Currency string          `json:"currency,omitempty"`
+	// Mark is the last price, from which the next day counts.
+	Mark   decimal.Decimal `json:"mark,omitzero"`
+	MarkAt time.Time       `json:"mark_at,omitzero"`
+	// Approximate is true when a price in Cash is a quote and not a fill.
+	Approximate bool `json:"approximate,omitempty"`
+}
+
+// LossLimit is the most the trader wants to lose here in a day.
+type LossLimit struct {
+	Amount   decimal.Decimal `json:"amount"` // above zero
+	Currency string          `json:"currency"`
+	// LockedAt is when it was reached on that day, or zero, and Loss the loss by then.
+	LockedAt time.Time       `json:"locked_at,omitzero"`
+	Loss     decimal.Decimal `json:"loss,omitzero"`
+	// Warned is true when the trader was told on that day that most of it is used.
+	Warned bool `json:"warned,omitempty"`
+	// Ends is true when the limit is over with the day.
+	Ends bool `json:"ends,omitempty"`
+}
+
+// validate reports a limit that would not limit anything.
+func (l *LossLimit) validate() error {
+	switch {
+	case l == nil:
+		return nil
+	case !l.Amount.IsPositive():
+		return fmt.Errorf("the loss limit in it is %s", l.Amount)
+	case l.Currency == "":
+		return errors.New("the loss limit in it has no currency")
+	}
+	return nil
 }
 
 // Purpose is why an order was sent.

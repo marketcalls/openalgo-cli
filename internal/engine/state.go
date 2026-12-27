@@ -33,9 +33,12 @@ func (c *core) save(mode trade.Mode) *save {
 
 // saveSoon writes the state within a second, for changes that come with every
 // price.
-func (c *core) saveSoon(mode trade.Mode) {
-	if _, waiting := c.saveAt[mode]; !waiting {
-		c.saveAt[mode] = c.now.Add(trailSave)
+func (c *core) saveSoon(mode trade.Mode) { c.saveWithin(mode, trailSave) }
+
+// saveWithin writes the state after this time at the latest.
+func (c *core) saveWithin(mode trade.Mode, wait time.Duration) {
+	if at, waiting := c.saveAt[mode]; !waiting || at.After(c.now.Add(wait)) {
+		c.saveAt[mode] = c.now.Add(wait)
 	}
 }
 
@@ -63,7 +66,7 @@ func (c *core) saveDue() {
 
 // state collects what has to survive a restart.
 func (c *core) state(mode trade.Mode) store.State {
-	state := store.State{Version: store.Version, Mode: mode, SavedAt: c.now}
+	state := store.State{Version: store.Version, Mode: mode, SavedAt: c.now, Day: c.savedDay(mode)}
 	for _, a := range c.contracts {
 		if a.mode != mode {
 			continue
@@ -146,6 +149,7 @@ func (c *core) restore(mode trade.Mode) {
 		c.log.Error("saved state not read", "mode", mode, "error", err)
 		return
 	}
+	c.restoreDay(mode, state.Day)
 	for _, saved := range state.Positions {
 		a := c.contract(mode, c.instrument(saved.Ref), saved.Product)
 		a.here, a.ours, a.base, a.unclaimed = saved.Here, saved.Here, saved.Here, saved.Unclaimed

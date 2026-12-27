@@ -203,6 +203,31 @@ type (
 	// Offset. It is one choice for every symbol. The engine refuses while scalping is on.
 	SetEntryCap struct{ Cap market.Offset }
 
+	// SetLimit sets the loss limit of the day in one mode, or lowers it. It works with
+	// scalping on too. Currency is the one the trader saw beside the amount. LockNow says
+	// that the trader knows that this much is lost already, which ends the entries of the
+	// day at once; without it such an amount is refused. So is one above the limit there is.
+	SetLimit struct {
+		Mode     trade.Mode
+		Amount   decimal.Decimal
+		Currency string
+		LockNow  bool
+	}
+
+	// RaiseLimit raises the loss limit, which only works while scalping is off. With Wait 0
+	// it begins a wait, see Limit.Raising. After that the same amount is sent again with
+	// the number of the wait. DropRaise ends the wait.
+	RaiseLimit struct {
+		Mode   trade.Mode
+		Amount decimal.Decimal
+		Wait   uint64
+	}
+	DropRaise struct{}
+
+	// RemoveLimit ends the loss limit: at once when nothing was traded here today, and
+	// else when the next day begins.
+	RemoveLimit struct{ Mode trade.Mode }
+
 	// Choose opens another symbol. An exact symbol of the exchange opens as a
 	// single instrument. Otherwise Symbol is taken as the name of an underlying,
 	// and its options open when the server returns expiries for it. Expiry may be
@@ -261,6 +286,10 @@ func (ChooseRight) command()     {}
 func (ChangeLots) command()      {}
 func (SetProtection) command()   {}
 func (SetEntryCap) command()     {}
+func (SetLimit) command()        {}
+func (RaiseLimit) command()      {}
+func (DropRaise) command()       {}
+func (RemoveLimit) command()     {}
 func (Choose) command()          {}
 func (Search) command()          {}
 func (NextExpiry) command()      {}
@@ -330,6 +359,8 @@ type Snapshot struct {
 	// that are not known are left out, and DayPartial is then true.
 	Day        []Money
 	DayPartial bool
+	// Limit is the loss limit of the day in the mode the server is in.
+	Limit Limit
 
 	// Orders lists the orders of this session, the newest last. Those of the other
 	// mode are left out once they have ended, unless they landed there by mistake.
@@ -354,6 +385,56 @@ func (s *Snapshot) Position(key market.Key) (position Position, ok bool) {
 		}
 	}
 	return Position{}, false
+}
+
+// LimitState is how far the loss limit of the day is used.
+type LimitState uint8
+
+// The states.
+const (
+	LimitOff        LimitState = iota // none is set, or it is not known
+	LimitCounting                     // it works, and is far away
+	LimitNear                         // 80% is used
+	LimitChecking                     // it looks reached: no entry is sent until that is certain
+	LimitLocked                       // reached: no entry is sent before Until
+	LimitNotWorking                   // the loss is not known at the moment, see NoPrice
+)
+
+// Limit is the loss limit of the day. It is about what was bought and sold in this program,
+// and not about the account.
+type Limit struct {
+	State LimitState
+	// Unset is why no limit can be set or changed now, or "" when one can.
+	Unset  string
+	Amount decimal.Decimal
+	// Currency is that of the amount, or of the contract on screen while there is none.
+	Currency string
+	// Loss is what was lost today in this currency, below zero for a profit. It is not
+	// Valid when it is not known. Approximate means that a price in it is no fill price or
+	// not current.
+	Loss        decimal.NullDecimal
+	Approximate bool
+	// NoPrice names an open position without a current price, or is "".
+	NoPrice string
+	// NotCounted lists what is on screen or was traded today and is in another currency, or
+	// has a loss that cannot be told in money.
+	NotCounted []market.Ref
+	// Clock is the exchange whose day it is, and Until when that day ends. See DayEnd.
+	Clock string
+	Until time.Time
+	// Traded is true when something was traded here today, and Ends when the limit is
+	// removed as soon as the next day begins.
+	Traded bool
+	Ends   bool
+	// Raising is the wait before the limit can be raised, or nil.
+	Raising *Raising
+}
+
+// Raising is the wait that RaiseLimit has begun.
+type Raising struct {
+	Number  uint64
+	To      decimal.Decimal
+	ReadyAt time.Time
 }
 
 // Switch is about changing the mode of the server with SwitchMode.
@@ -426,6 +507,7 @@ const (
 	OffLotChanged    OffReason = "lot_changed"    // the server has a new lot size for a contract on screen
 	OffQuitting      OffReason = "quitting"
 	OffFault         OffReason = "fault" // part of the program failed
+	OffLossLimit     OffReason = "loss_limit"
 )
 
 // Feed is the state of the live connection.
@@ -725,6 +807,7 @@ const (
 	AlarmStateNotSaved AlarmKind = "state_not_saved" // the disk refuses, or the saved state is damaged
 	AlarmFault         AlarmKind = "fault"           // part of the program failed
 	AlarmNobodyTrades  AlarmKind = "nobody_trades"   // the terminal that this one watches has ended
+	AlarmLossLimit     AlarmKind = "loss_limit"      // it is reached, and something is still open
 )
 
 // Alarm is something wrong that the trader must know about. It stays until the

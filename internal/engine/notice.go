@@ -64,6 +64,7 @@ func (c *core) logError(what string, err error) {
 var alarmOrder = []AlarmKind{
 	AlarmNobodyTrades, AlarmExitFailed, AlarmExitUnknown, AlarmExitQueued, AlarmNotCancelled, AlarmNoPrice, AlarmPastStop, AlarmNoStop,
 	AlarmWrongMode, AlarmModeChanged, AlarmPositionLate, AlarmNotReported, AlarmFault, AlarmStateNotSaved,
+	AlarmLossLimit,
 }
 
 type alarmID struct {
@@ -138,6 +139,7 @@ func (c *core) alarms() []Alarm {
 		raise(AlarmFault, "", keyOfNothing, "PART OF THIS PROGRAM FAILED",
 			"%s. Check your positions at your broker, and restart this program.", c.fault)
 	}
+	c.limitAlarm(raise)
 	c.alarmSince = since
 	slices.SortStableFunc(out, func(a, b Alarm) int {
 		return slices.Index(alarmOrder, a.Kind) - slices.Index(alarmOrder, b.Kind)

@@ -345,6 +345,9 @@ func (c *core) enter(a *contract, p *press, purpose store.Purpose) (result verdi
 	if why := c.unsafe(a); why != "" {
 		return pressRefused, why
 	}
+	if why := c.limitWhy(); why != "" {
+		return pressRefused, why
+	}
 	if p.noLimit != "" {
 		return pressRefused, p.noLimit
 	}
@@ -450,6 +453,9 @@ func (c *core) reverse(a *contract, p *press) (result verdict, why string) {
 	if why := a.cannot(p.kind); why != "" {
 		return pressRefused, why
 	}
+	if c.closesOnly(a, p.at, p.shown) {
+		return pressDone, ""
+	}
 	if err := a.in.CheckEntry(market.Entry{
 		Quantity: side.Signed(held.Abs()), MaxLots: c.maxLots, Sandbox: a.mode == trade.ModeSandbox,
 	}); err != nil {
@@ -472,6 +478,18 @@ func (c *core) reverse(a *contract, p *press) (result verdict, why string) {
 	return pressDone, ""
 }
 
+// closesOnly closes a position that was to be reversed, when the loss limit allows no entry.
+// The trader wants to be out of it, and refusing that would cost most just then.
+func (c *core) closesOnly(a *contract, pressedAt time.Time, shown decimal.Decimal) bool {
+	why := c.limitWhy()
+	if why == "" {
+		return false
+	}
+	c.warn("%s will be closed but not reversed: %s", c.name(a.ref()), why)
+	c.startExit(a, store.PurposeClose, pressedAt, shown)
+	return true
+}
+
 // unexplained returns an order nobody knows the outcome of, or nil.
 func (a *contract) unexplained() *order {
 	for _, o := range a.flying() {
@@ -492,6 +510,9 @@ func (c *core) halvePosition(cmd HalvePosition) {
 // reversePosition takes in the r key.
 func (c *core) reversePosition(cmd ReversePosition) {
 	if a := c.selectedContract(cmd.Key, "reverse"); a != nil {
+		if (c.on || c.locked()) && a.cannot(pressReverse) == "" && c.closesOnly(a, c.pressedAt(cmd.PressedAt), cmd.ShownPrice) {
+			return
+		}
 		c.queue(a, &press{kind: pressReverse, shown: cmd.ShownPrice, at: c.pressedAt(cmd.PressedAt)})
 	}
 }

@@ -763,6 +763,12 @@ func (c *core) appeared(a *contract, change decimal.Decimal) bool {
 		part := within(d.here, change)
 		change, d.here = change.Sub(part), d.here.Sub(part)
 		a.here = a.here.Add(part)
+		if d.entry != nil {
+			if d.entry.quote.IsZero() {
+				d.entry.quote = c.reference(a, part.IsNegative())
+			}
+			c.bookFill(a, d.entry, part)
+		}
 		if d.entry == nil || d.here.IsZero() {
 			a.dropped = slices.DeleteFunc(a.dropped, func(other *dropped) bool { return other == d })
 		}

@@ -94,7 +94,8 @@ type bench struct {
 
 	cfg       Config
 	presses   []*pressed
-	broken    []string // rules that were broken
+	broken    []string                   // rules that were broken
+	counted   map[string]decimal.Decimal // what the count of the day has of every order
 	log       []string
 	calls     map[string]int // how often each kind of request was made
 	ticking   bool
@@ -130,7 +131,7 @@ func with(change func(*bench)) benchOption { return change }
 // newBench returns a program that has started, with the call and the put of
 // NIFTY 24500 on screen, a live price for both, and scalping off.
 func newBench(t testing.TB, options ...benchOption) *bench {
-	b := &bench{t: t, now: time.Date(2026, 12, 24, 10, 0, 0, 0, ist), ticking: true, saveTakes: 5 * time.Millisecond, written: map[*save]time.Time{}, calls: map[string]int{}, gaveUp: map[*order]bool{}}
+	b := &bench{t: t, now: time.Date(2026, 12, 24, 10, 0, 0, 0, ist), ticking: true, saveTakes: 5 * time.Millisecond, written: map[*save]time.Time{}, calls: map[string]int{}, gaveUp: map[*order]bool{}, counted: map[string]decimal.Decimal{}}
 	b.disk = newSimDisk()
 	b.server = newSimServer(b)
 	standard := protection("10", "20", "")
@@ -260,6 +261,7 @@ func (b *bench) step(run func()) {
 		return
 	}
 	b.core.step(b.now, "a test", run)
+	b.checkCount()
 	b.act()
 	for _, o := range b.core.ghosts {
 		if o.limited() {
@@ -283,6 +285,9 @@ func (b *bench) act() {
 		})
 	}
 	for _, j := range out.jobs {
+		if why := b.core.limitWhy(); j.unsaved != nil && why != "" {
+			b.breaks("an entry is sent although %s", why)
+		}
 		b.launch(j)
 	}
 	if out.subscribe {
@@ -765,6 +770,7 @@ type simServer struct {
 	silent     map[market.Ref]bool       // no ticks for these
 	quotes     map[market.Ref][]simQuote // the prices of the last seconds
 	lateWallet time.Duration             // how much later the wallet shows what was bought or sold
+	pointValue decimal.Decimal           // what the position book says a point of the perpetual is worth
 	fee        decimal.Decimal           // the share of every coin bought that the broker keeps
 	lateTrades time.Duration             // how much later the trade book lists a trade
 	slowTrades time.Duration             // more for the answer with the trade book
@@ -1014,6 +1020,9 @@ func (s *simServer) Positions(context.Context) trade.PositionBook {
 		}
 		if !quantity.IsZero() {
 			row.AveragePrice = s.average(key).Round(2)
+		}
+		if key.Ref() == perp {
+			row.Multiplier = s.pointValue
 		}
 		book.Rows = append(book.Rows, row)
 	}

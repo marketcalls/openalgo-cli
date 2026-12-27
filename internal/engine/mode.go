@@ -57,6 +57,7 @@ func (c *core) turnedOn(err error) {
 		c.warn("scalping stays off: the screen had just changed, look and try again")
 	default:
 		c.on, c.off, c.offText, c.changedAt = true, "", "", c.now
+		c.dropRaise()
 		c.say("scalping is on")
 	}
 }
@@ -103,6 +104,9 @@ func (c *core) blocked() string {
 		return "there is no live price feed"
 	case c.damaged[c.mode] != nil:
 		return "the saved state cannot be read or written: " + c.damaged[c.mode].Error()
+	}
+	if why := c.limitBlocks(); why != "" {
+		return why
 	}
 	return c.setupBlocked()
 }
@@ -240,6 +244,7 @@ func (c *core) switchMode(mode trade.Mode) {
 	c.ordersReplyAt = time.Time{}
 	c.day, c.dayPartial = nil, false
 	c.selected = keyOfNothing
+	c.dropRaise()
 	c.withdrawQuestions()
 	c.quitDecided = map[market.Key]bool{} // and so was what was decided for the same contract there
 	if was != trade.ModeUnknown {
@@ -326,6 +331,7 @@ func (c *core) watchClock() {
 func (c *core) woke(gap time.Duration) {
 	c.warn("this computer was asleep for %s: prices and positions are being read again", gap.Round(time.Second))
 	c.turnOff(OffFeedLost, "the computer was asleep")
+	c.dropRaise()
 	for _, p := range c.prices {
 		p.restart(c.now)
 	}

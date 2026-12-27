@@ -239,7 +239,7 @@ func (c *core) heldBySwitch(command Command) bool {
 		if cmd.Key.IsZero() {
 			return false // it is for new entries
 		}
-	case PressEntry, ClosePosition, HalvePosition, ReversePosition, CloseAll, CancelAll:
+	case PressEntry, ClosePosition, HalvePosition, ReversePosition, CloseAll, CancelAll, SetLimit, RaiseLimit, RemoveLimit:
 	default:
 		return false
 	}
@@ -257,6 +257,12 @@ func (c *core) forTheOtherMode(command Command) bool {
 	case CloseAll:
 		mode, all = cmd.Mode, true
 	case CancelAll:
+		mode, all = cmd.Mode, true
+	case SetLimit:
+		mode, all = cmd.Mode, true
+	case RaiseLimit:
+		mode, all = cmd.Mode, true
+	case RemoveLimit:
 		mode, all = cmd.Mode, true
 	case ClosePosition:
 		key, mode = cmd.Key, cmd.Mode

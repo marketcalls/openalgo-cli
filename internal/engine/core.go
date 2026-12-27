@@ -97,6 +97,10 @@ type core struct {
 	day              []Money
 	dayPartial       bool
 
+	days       map[trade.Mode]*tally
+	raising    *raising // nil when the trader does not wait to raise the limit
+	raiseCount uint64
+
 	damaged map[trade.Mode]error
 	saveAt  map[trade.Mode]time.Time
 
@@ -117,8 +121,10 @@ type core struct {
 	readingTimings bool
 	timingsAt      time.Time
 	timingsFor     market.Date
-	emptyTimings   int      // how often in a row that day had no hours at all
-	timingsOf      []string // the exchanges the newest reading looked for
+	emptyTimings   int         // how often in a row that day had no hours at all
+	timingsOf      []string    // the exchanges the newest reading looked for
+	hoursFor       market.Date // the day of the newest reading that worked
+	hoursOf        []string    // and the exchanges it looked for
 
 	setup       setup
 	standard    market.Protection
@@ -211,6 +217,7 @@ func newCore(cfg Config, now time.Time) *core {
 		ordersKnown: map[trade.Mode]bool{}, orderSeenAt: map[trade.Mode]time.Time{},
 		damaged: map[trade.Mode]error{},
 		saveAt:  map[trade.Mode]time.Time{},
+		days:    map[trade.Mode]*tally{trade.ModeLive: {}, trade.ModeSandbox: {}},
 		prices:  map[market.Ref]*prices{},
 		chains:  map[string]*chain{},
 		lookups: map[market.Ref]*lookup{},
@@ -307,6 +314,9 @@ func (c *core) work() {
 		{"the position book", c.readPositions},
 		{"the order book", c.readOrders},
 		{"the trade book", c.readTrades},
+		{"the trading day", c.turnDays},
+		{"the loss of the day", c.level},
+		{"the loss limit", c.watchLimit},
 		{"the strike", c.followMoney},
 		{"the setup", c.renumber},
 		{"instruments", c.readInstruments},
@@ -435,6 +445,14 @@ func (c *core) handle(command Command) {
 		c.setProtection(cmd)
 	case SetEntryCap:
 		c.setEntryCap(cmd.Cap)
+	case SetLimit:
+		c.setLimit(cmd)
+	case RaiseLimit:
+		c.raiseLimit(cmd)
+	case DropRaise:
+		c.dropRaise()
+	case RemoveLimit:
+		c.removeLimit()
 	case Choose:
 		c.choose(cmd.Symbol, cmd.Exchange, cmd.Expiry, "")
 	case Search:

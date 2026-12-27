@@ -369,6 +369,11 @@ func (c *core) exchangesInUse() []string {
 	if c.setup.kind == SetupOptions {
 		add(c.setup.chain.reference.Exchange)
 	}
+	for _, mode := range []trade.Mode{trade.ModeLive, trade.ModeSandbox} {
+		if c.limited(mode) {
+			add(c.days[mode].clock) // its hours say when the limit counts from zero
+		}
+	}
 	return names
 }
 
@@ -397,6 +402,9 @@ func (c *core) gotTimings(date market.Date, sessions []market.Session, closed, n
 		c.timingsAt = c.now.Add(timingsAgain)
 	default:
 		c.timingsAt = c.now.Add(timingsEvery)
+	}
+	if err == nil {
+		c.hoursFor, c.hoursOf = date, c.timingsOf
 	}
 	c.sessions = sessions
 }

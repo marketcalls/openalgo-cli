@@ -187,6 +187,11 @@ func readState(path string, mode trade.Mode) (State, error) {
 	case state.Mode != mode:
 		return State{}, fmt.Errorf("it is for the mode %q", state.Mode)
 	}
+	if state.Day != nil {
+		if err := state.Day.Limit.validate(); err != nil {
+			return State{}, err
+		}
+	}
 	return state, nil
 }
 

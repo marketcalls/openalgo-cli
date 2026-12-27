@@ -444,6 +444,8 @@ func (c *core) update(u stream.OrderUpdate) {
 	if o := c.byID[orderKey{u.Mode, u.ID}]; o != nil {
 		if a := c.find(o.mode, o.key); a != nil {
 			c.learn(a, o, u.Order, true)
+		} else if u.Order.AveragePrice.IsPositive() {
+			o.average = u.Order.AveragePrice // its contract is forgotten, but its price still counts
 		}
 		return
 	}
@@ -639,7 +641,10 @@ func (c *core) count(a *contract, o *order) {
 			a.unseen = append(a.unseen, fill.Abs())
 		}
 		c.explainBy(a, o)
-		a.here = within(a.here.Add(fill), a.point())
+		before := a.here
+		a.here = within(before.Add(fill), a.point())
+		o.quote = c.reference(a, fill.IsNegative())
+		c.bookFill(a, o, a.here.Sub(before)) // the rest was opened elsewhere
 		if a.stop == nil && o.side.Signed(a.here).IsPositive() {
 			a.unclaimed = true // it closed nothing and has opened this, which no stop belongs to
 		}
@@ -651,6 +656,7 @@ func (c *core) count(a *contract, o *order) {
 			a.exit.sold, a.exit.bought = false, c.now // there is something new to sell
 		}
 		o.quote = c.reference(a, fill.IsNegative()) // a buy fills at the ask
+		c.bookFill(a, o, fill)
 		a.legs = append(a.legs, leg{order: o, quantity: o.filled.Decimal})
 		c.exists(a)
 		c.reprice(a, o)
@@ -751,7 +757,7 @@ func (c *core) gotTrades(book trade.TradeBook) {
 		if o.mode != c.mode {
 			continue
 		}
-		if a == nil {
+		if a == nil && (!o.filled.Valid || !c.limited(o.mode)) {
 			c.donePricing(o)
 			continue
 		}
@@ -780,7 +786,9 @@ func (c *core) gotTrades(book trade.TradeBook) {
 			if quantity.GreaterThanOrEqual(o.filled.Decimal) {
 				o.average = price
 				c.donePricing(o)
-				c.reprice(a, o)
+				if a != nil {
+					c.reprice(a, o)
+				}
 			}
 		case !o.filled.Valid && good && o.priceTries >= 3:
 			// Three good reads without a single trade. The position book decides, or for
@@ -801,9 +809,11 @@ func (c *core) gotTrades(book trade.TradeBook) {
 			o.filled = decimal.NewNullDecimal(change)
 			c.donePricing(o)
 			c.count(a, o)
-		case o.filled.Valid && (o.priceTries >= priceTries || o.orderID == "" && a.settled()):
+		case o.filled.Valid && (o.priceTries >= priceTries || o.orderID == "" && (a == nil || a.settled())):
 			c.donePricing(o)
-			c.guessPrice(a, o)
+			if a != nil {
+				c.guessPrice(a, o)
+			}
 		}
 	}
 }

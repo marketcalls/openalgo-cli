@@ -24,7 +24,7 @@ func (c *core) snapshot() *Snapshot {
 		Ladder:     c.ladder(),
 		Standard:   c.standard,
 		EntryCap:   c.entryCap, EntryCapUnread: c.capUnread,
-		Day: slices.Clone(c.day), DayPartial: c.dayPartial,
+		Day: slices.Clone(c.day), DayPartial: c.dayPartial, Limit: c.limitSnapshot(),
 		Alarms:    c.alarms(),
 		Questions: slices.Clone(c.questions),
 		Messages:  slices.Clone(c.messages),
