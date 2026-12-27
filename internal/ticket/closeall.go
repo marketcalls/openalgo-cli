@@ -503,6 +503,7 @@ func (e *engine) closingNow(mode trade.Mode, key market.Key) bool {
 func (s *sweep) closeLines(all CloseAll, base baseline) {
 	for _, p := range all.Positions {
 		if !p.Sent() {
+			s.stays = s.stays || openPosition(p.Position)
 			continue
 		}
 		c := &closeLine{position: p.Position, size: base.sizes[keyOf(p.Position)]}
@@ -724,8 +725,8 @@ const (
 )
 
 // next looks at the orders of a line. Each one is cancelled when the one before is known to
-// have ended. The first one that cannot be cancelled ends it, and the others stay then. at is when a position book has to be asked for that can show what they
-// did.
+// have ended. The first one that cannot be cancelled ends it, and the others stay then. at is
+// when a position book has to be asked for that can show what they did.
 func (c *closeLine) next(now time.Time) (what verdict, l *sweepLine, at time.Time) {
 	leave := func(end SweepEnd, why string, private bool) (verdict, *sweepLine, time.Time) {
 		c.leave(end, why, private)
@@ -955,6 +956,8 @@ func (c *closeLine) sawPosition(b trade.PositionBook, mode trade.Mode, over bool
 // news: anything else can be a new one.
 func (c *closeLine) sawRest(size decimal.Decimal, listed bool, at time.Time, over bool) {
 	late, even := c.late()
+	// Any size on the way to zero can be from before the close.
+	old := func(size decimal.Decimal) bool { return between(decimal.Zero, size, c.position.Quantity.Decimal) }
 	switch {
 	case !size.IsZero():
 		c.zeroAt = time.Time{}
@@ -963,10 +966,13 @@ func (c *closeLine) sawRest(size decimal.Decimal, listed bool, at time.Time, ove
 	case listed && (c.request.State == NothingToClose || c.evens()):
 		c.flat = true
 		return
-	case !listed && !c.closed(): // nobody knows whether an empty book could be read
+	case !listed && (!c.closed() || c.rest.Valid && !old(c.rest.Decimal)): // nobody knows whether an empty book could be read
 		return
 	case c.zeroAt.IsZero():
 		c.zeroAt = at
+		return
+	case !listed && c.rest.Valid: // that was an old size, or this is no answer
+		c.flat = at.Sub(c.zeroAt) >= bookTime
 		return
 	default: // the same twice, although something else traded too
 		c.flat = at.Sub(c.zeroAt) >= settleTime
@@ -976,8 +982,8 @@ func (c *closeLine) sawRest(size decimal.Decimal, listed bool, at time.Time, ove
 	case over:
 	case !c.rest.Valid || !c.rest.Decimal.Equal(size):
 		c.rest, c.restAt, c.other = decimal.NewNullDecimal(size), at, false
-	case at.Sub(c.restAt) >= settleTime: // any size on the way to zero can be an old one
-		c.other = !between(decimal.Zero, size, c.position.Quantity.Decimal)
+	case at.Sub(c.restAt) >= settleTime:
+		c.other = !old(size)
 	}
 }
 
@@ -1083,10 +1089,10 @@ func (c *closeLine) evens() bool {
 // The report
 // ---------------------------------------------------------------------------
 
-// risky reports whether the position may have lost its stop: one was cancelled or may have
-// been, and none is known to work.
+// risky reports whether the position may have lost a stop: one was cancelled or may have been.
 func (c *closeLine) risky(now time.Time) bool {
-	return !c.stopWorks(now) && slices.ContainsFunc(c.orders, func(l *sweepLine) bool {
+	works, _ := c.stopWorks(now)
+	return !works && slices.ContainsFunc(c.orders, func(l *sweepLine) bool {
 		return isStop(l.row) && (!l.row.Status.Ended() || l.row.Status == trade.OrderCancelled)
 	})
 }
@@ -1110,10 +1116,22 @@ func (c *closeLine) bare(now time.Time) (bare, stop, unseen bool) {
 	return gone && !left || stop, stop, unseen
 }
 
-// stopWorks reports whether a stop of the position still works, as far as the order book said
-// after the last thing that was done to it.
-func (c *closeLine) stopWorks(now time.Time) bool {
-	return slices.ContainsFunc(c.orders, func(l *sweepLine) bool { return isStop(l.row) && l.works(now) })
+// stopWorks reports whether the position still has every stop that it had, as far as the order
+// book said after the last thing that was done to them. part is true when only some are left.
+func (c *closeLine) stopWorks(now time.Time) (all, part bool) {
+	works, gone, unseen := false, false, false
+	for _, l := range c.orders {
+		switch {
+		case !isStop(l.row):
+		case l.works(now):
+			works = true
+		case l.row.Status == trade.OrderCancelled:
+			gone = true
+		case !l.row.Status.Ended():
+			unseen = true
+		}
+	}
+	return works && !gone && !unseen, works && gone
 }
 
 // closed reports whether the close of the line has filled. Whether nothing is left is another
@@ -1137,8 +1155,12 @@ func (c *closeLine) end(now time.Time, last bool, whole Report) SweepLine {
 	}
 	// open is for a position that was not closed.
 	open := func(end SweepEnd, reason string, private bool) SweepLine {
+		works, part := c.stopWorks(now)
+		if part {
+			reason = "only a part of its stops is left" + because(reason)
+		}
 		line := is(end, reason, private)
-		switch line.Stop = c.stopWorks(now); {
+		switch line.Stop = works; {
 		case bare:
 			line.End, line.Stop = SweepBare, stopGone
 		case line.Stop || !unseen:

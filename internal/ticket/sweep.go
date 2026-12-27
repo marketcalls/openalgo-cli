@@ -300,6 +300,7 @@ type sweep struct {
 	life   context.Context //nolint:containedctx // of Run
 	news   chan struct{}   // has room for one: an answer, Halt or the end of the program
 
+	stays    bool // the list has a position that is open and is not closed
 	halted   bool
 	over     bool      // it sends nothing more, and reads nothing of its own
 	leftAt   time.Time // when the last request left
@@ -628,8 +629,18 @@ func (s *sweep) leaves(request Request, now time.Time) {
 
 func (s *sweep) sawPositions(b trade.PositionBook) {
 	for _, c := range s.closes {
-		c.sawPosition(b, s.parent.Mode, s.over)
+		if len(b.Rows) > 0 || !s.holds(c) {
+			c.sawPosition(b, s.parent.Mode, s.over)
+		}
 	}
+}
+
+// holds reports whether another position of the list is still open as far as anyone knows. An
+// empty position book is not the truth then.
+func (s *sweep) holds(but *closeLine) bool {
+	return s.stays || slices.ContainsFunc(s.closes, func(c *closeLine) bool {
+		return c != but && c.request == nil && !c.flat && openPosition(c.position) && c.sinceMade() == nothingFilled
+	})
 }
 
 // know takes the orders that the desk already shows as ended: an update can be faster than

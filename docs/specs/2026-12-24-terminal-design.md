@@ -657,7 +657,9 @@ and one notice, nothing after a restart. What is different:
 - **An order that cannot be cancelled keeps its position open**, and the orders after it are not
   touched. The close would leave a stop that opens a new position. The line says so. It says that
   the stop is still there only when nothing was done to it, or when an order book from the last
-  5 seconds shows it. Such a line is looked at once more when the run is over.
+  5 seconds shows it. Such a line is looked at once more when the run is over. With two stops it
+  has kept its stop only when both are there. When one is gone, the line says that only a part of
+  its stops is left.
 - **When every cancel was accepted and no order book has shown the order for some seconds, the
   close leaves all the same**, 10 seconds after the cancel. The stop is most probably gone then,
   and a position without one is the greater risk. The server works out the size from its own
@@ -688,9 +690,11 @@ and one notice, nothing after a restart. What is different:
   since the server works it out from a book that can be old. So the position book is read 1.1
   seconds or more after the close has filled, and until then the line is being checked. It is
   closed when that book shows nothing. An empty book, or one that shows nothing although the fills
-  do not add up to that, has to say it twice. A size that cannot be from before the close and is
-  there twice is told as open, with the size. Any other size after 10 seconds, or no book at all,
-  is UNKNOWN. The next position does not wait for this. When the run is over the line can still
+  do not add up to that, has to say it twice. An empty book does not count at all while another
+  position of the list is open, or after a size that is no part of what was held. After any other
+  size it counts when nothing else was seen for 5 seconds. A size that cannot be from before the
+  close and is there twice is told as open, with the size. Any other size after 10 seconds, or no
+  book at all, is UNKNOWN. The next position does not wait for this. When the run is over the line can still
   turn to closed, and to nothing else.
 
 **Standing orders with two triggers** need an extra key in live mode. Depending on the
