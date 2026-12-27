@@ -1134,6 +1134,11 @@ func (s *simServer) PlaceMarket(_ context.Context, order trade.MarketOrder) trad
 		func(*simAccount) (trade.Side, decimal.Decimal) { return order.Side, order.Quantity })
 }
 
+func (s *simServer) PlaceLimit(_ context.Context, order trade.LimitOrder) trade.OrderResult {
+	return s.take(fmt.Sprintf("%s %s limit %s", order.Side, order.Quantity, order.Limit), order.Ref, order.Product, order.Side, order.Mode,
+		func(*simAccount) (trade.Side, decimal.Decimal) { return order.Side, order.Quantity })
+}
+
 // checkEntry uses up the key press that asked for this entry.
 func (s *simServer) checkEntry(order trade.MarketOrder) {
 	if isExit(s.request) {

@@ -35,6 +35,23 @@ func (c *Client) PlaceMarket(ctx context.Context, order MarketOrder) OrderResult
 	return result
 }
 
+// PlaceLimit implements Gateway.
+func (c *Client) PlaceLimit(ctx context.Context, order LimitOrder) OrderResult {
+	if err := checkOrder(order.Ref, order.Product, order.Side, order.Mode); err != nil {
+		return notSent(err)
+	}
+	switch {
+	case !order.Quantity.IsPositive():
+		return notSent(errNoQuantity)
+	case !order.Limit.IsPositive():
+		return notSent(errors.New("the limit order has no limit price"))
+	}
+	body := orderBody(order.Ref, order.Product, order.Side, order.Quantity, PriceLimit)
+	body["price"] = number(order.Limit)
+	result, _ := c.submit(ctx, "/placeorder", body, order.Mode)
+	return result
+}
+
 // CloseFull implements Gateway.
 func (c *Client) CloseFull(ctx context.Context, order FullClose) OrderResult {
 	if err := checkOrder(order.Ref, order.Product, order.Side, order.Mode); err != nil {

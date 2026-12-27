@@ -84,6 +84,7 @@ var (
 	nifty      = market.Ref{Exchange: "NFO", Symbol: "NIFTY29DEC2624500CE"}
 	perpetual  = market.Ref{Exchange: "CRYPTO", Symbol: "BTCUSDFUT"}
 	entryOrder = MarketOrder{Ref: nifty, Product: market.ProductNRML, Side: Buy, Quantity: dec("65"), Mode: ModeLive}
+	limitEntry = LimitOrder{Ref: nifty, Product: market.ProductNRML, Side: Buy, Quantity: dec("130"), Limit: dec("114.60"), Mode: ModeLive}
 	fullClose  = FullClose{Ref: nifty, Product: market.ProductNRML, Side: Sell, Mode: ModeLive}
 	stopOrder  = StopOrder{Ref: nifty, Product: market.ProductNRML, Side: Sell, Quantity: dec("65"), Trigger: dec("90.5"), Mode: ModeLive}
 	cancel     = CancelOrder{OrderID: "26122400001234", Mode: ModeLive}
@@ -390,6 +391,11 @@ func TestOutcomes(t *testing.T) {
 				order.Mode = tt.asked
 				return c.PlaceMarket(ctx, order)
 			}},
+			{"limit entry", "/placeorder", tt.want, func(ctx context.Context, c *Client) OrderResult {
+				order := limitEntry
+				order.Mode = tt.asked
+				return c.PlaceLimit(ctx, order)
+			}},
 			{"stop order", "/placeorder", tt.want, func(ctx context.Context, c *Client) OrderResult {
 				order := stopOrder
 				order.Mode = tt.asked
@@ -524,6 +530,7 @@ func TestCloseFullTimesOnlyTheOrder(t *testing.T) {
 func TestOrderBodies(t *testing.T) {
 	stopLimit := stopOrder
 	stopLimit.Limit = dec("85.95")
+	smallLimit := LimitOrder{Ref: perpetual, Product: market.ProductNRML, Side: Sell, Quantity: dec("0.00000001"), Limit: dec("0.0000000121"), Mode: ModeLive}
 	fraction := MarketOrder{Ref: perpetual, Product: market.ProductNRML, Side: Sell, Quantity: dec("0.00000001"), Mode: ModeLive}
 	tests := []struct {
 		name string
@@ -538,6 +545,14 @@ func TestOrderBodies(t *testing.T) {
 		{
 			"fraction of a coin", func(c *Client) OrderResult { return c.PlaceMarket(t.Context(), fraction) }, "/placeorder",
 			`{"action":"SELL","exchange":"CRYPTO","pricetype":"MARKET","product":"NRML","quantity":0.00000001,"symbol":"BTCUSDFUT"}`,
+		},
+		{
+			"limit entry", func(c *Client) OrderResult { return c.PlaceLimit(t.Context(), limitEntry) }, "/placeorder",
+			`{"action":"BUY","exchange":"NFO","price":114.6,"pricetype":"LIMIT","product":"NRML","quantity":130,"symbol":"NIFTY29DEC2624500CE"}`,
+		},
+		{
+			"limit entry with many decimals", func(c *Client) OrderResult { return c.PlaceLimit(t.Context(), smallLimit) }, "/placeorder",
+			`{"action":"SELL","exchange":"CRYPTO","price":0.0000000121,"pricetype":"LIMIT","product":"NRML","quantity":0.00000001,"symbol":"BTCUSDFUT"}`,
 		},
 		{
 			"full close", func(c *Client) OrderResult { return c.CloseFull(t.Context(), fullClose) }, "/placesmartorder",
@@ -605,6 +620,26 @@ func TestIncompleteOrdersAreNotSent(t *testing.T) {
 		"close without a mode": func(c *Client) OrderResult {
 			return c.CloseFull(t.Context(), FullClose{Ref: nifty, Product: market.ProductNRML, Side: Sell})
 		},
+		"limit entry without a limit": func(c *Client) OrderResult {
+			order := limitEntry
+			order.Limit = dec("0")
+			return c.PlaceLimit(t.Context(), order)
+		},
+		"limit entry below zero": func(c *Client) OrderResult {
+			order := limitEntry
+			order.Limit = dec("-114.60")
+			return c.PlaceLimit(t.Context(), order)
+		},
+		"limit entry without a quantity": func(c *Client) OrderResult {
+			order := limitEntry
+			order.Quantity = dec("0")
+			return c.PlaceLimit(t.Context(), order)
+		},
+		"limit entry without a mode": func(c *Client) OrderResult {
+			order := limitEntry
+			order.Mode = ModeUnknown
+			return c.PlaceLimit(t.Context(), order)
+		},
 		"stop without a trigger": func(c *Client) OrderResult {
 			order := stopOrder
 			order.Trigger = dec("0")
@@ -639,6 +674,7 @@ func TestIncompleteOrdersAreNotSent(t *testing.T) {
 func TestOrdersWithoutAReply(t *testing.T) {
 	sends := map[string]func(ctx context.Context, c *Client) OrderResult{
 		"entry":  func(ctx context.Context, c *Client) OrderResult { return c.PlaceMarket(ctx, entryOrder) },
+		"limit":  func(ctx context.Context, c *Client) OrderResult { return c.PlaceLimit(ctx, limitEntry) },
 		"close":  func(ctx context.Context, c *Client) OrderResult { return c.CloseFull(ctx, fullClose) },
 		"stop":   func(ctx context.Context, c *Client) OrderResult { return c.PlaceStop(ctx, stopOrder) },
 		"cancel": func(ctx context.Context, c *Client) OrderResult { return c.Cancel(ctx, cancel) },

@@ -80,6 +80,12 @@ func (s *fakeServer) PlaceMarket(ctx context.Context, order trade.MarketOrder) t
 	return s.fill(order.Ref, order.Side, order.Quantity, sent)
 }
 
+func (s *fakeServer) PlaceLimit(ctx context.Context, order trade.LimitOrder) trade.OrderResult {
+	sent := time.Now()
+	time.Sleep(s.call(ctx, "PlaceLimit"))
+	return s.fill(order.Ref, order.Side, order.Quantity, sent)
+}
+
 func (s *fakeServer) CloseFull(ctx context.Context, order trade.FullClose) trade.OrderResult {
 	sent := time.Now()
 	time.Sleep(s.call(ctx, "CloseFull"))

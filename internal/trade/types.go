@@ -70,6 +70,9 @@ type Gateway interface {
 	// position that is too large, the entry of a reverse, or the sale of a coin.
 	// It can open a position. Never use it for a full close.
 	PlaceMarket(ctx context.Context, order MarketOrder) OrderResult
+	// PlaceLimit sends one limit order. It is for entries only: an order that has to
+	// get out of a position must not wait for a price.
+	PlaceLimit(ctx context.Context, order LimitOrder) OrderResult
 	// CloseFull closes a whole position. The server reads the position and sends
 	// exactly the opposite, so this call cannot open a new one. It is sent as a
 	// smart order with target size 0 and quantity 0, which is why it takes no
@@ -272,6 +275,18 @@ type MarketOrder struct {
 	// Mode is the mode the order is meant for. The server cannot be told, so it
 	// is only compared with the reply.
 	Mode Mode
+}
+
+// LimitOrder is an entry that fills at its limit or better, and rests otherwise. The
+// server knows no order that ends by itself, so whoever sends one has to cancel it.
+type LimitOrder struct {
+	market.Ref
+	Product  market.Product
+	Side     Side
+	Quantity decimal.Decimal
+	// Limit is the worst price: the highest of a buy, the lowest of a sell.
+	Limit decimal.Decimal
+	Mode  Mode
 }
 
 // FullClose closes a whole position. It has no quantity on purpose: with one,
