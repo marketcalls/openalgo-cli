@@ -413,6 +413,40 @@ func TestCloseAllStopsAtTheFirstRefusedCancel(t *testing.T) {
 	})
 }
 
+// A part of the stop fills between the list and Enter. The list shows it, and the run still
+// counts from the first books: OpenAlgo can have an older position than the list.
+func TestCloseAllWhenAStopFillsDuringTheReview(t *testing.T) {
+	for _, late := range []time.Duration{0, 4 * time.Second} {
+		t.Run(fmt.Sprintf("a book that is %s old", late), func(t *testing.T) {
+			onBench(t, options{}, func(b *bench) {
+				b.hold(longCall)
+				stop := b.leave(callStop)[0]
+				b.server.Behave(func(h *fakeoa.Behavior) { h.BookDelay = late })
+				b.wait(late + time.Second)
+				id := b.readyToClose()
+				b.server.FillPart(trade.ModeLive, stop, "65")
+				b.wait(2500 * time.Millisecond)
+				held := "65"
+				if late > 0 {
+					held = "130"
+				}
+				if row := b.row(contract); !row.Quantity.Decimal.Equal(d(held)) || !row.Orders[0].Filled.Decimal.Equal(d("65")) {
+					t.Fatalf("the list shows %s, and %s filled", row.Quantity.Decimal, row.Orders[0].Filled.Decimal)
+				}
+				b.confirm(id)
+				r := b.over(id, time.Minute)
+				if l := b.line(r, contract); l.End != SweepClosed {
+					t.Error(told(l))
+				}
+				b.holds(contract, market.ProductNRML, "0")
+				if sent := b.server.Requests("/placesmartorder"); len(sent) != 1 || sent[0].At.Sub(b.server.Requests("/cancelorder")[0].At) > 5*time.Second {
+					t.Errorf("%d closes, or a late one", len(sent))
+				}
+			})
+		})
+	}
+}
+
 // The stop is only touched when the order before it is known to have ended.
 func TestCloseAllCancelsTheStopLast(t *testing.T) {
 	const arrive = "and it may still arrive. Look at the order"
@@ -454,24 +488,29 @@ func TestCloseAllCancelsTheStopLast(t *testing.T) {
 			})
 		})
 	}
-	// Each one after the end of the one before.
-	onBench(t, options{}, func(b *bench) {
-		b.hold(longCall)
-		ids := b.leave(callStop, callGoal)
-		id := b.readyToClose()
-		b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 3 * time.Second })
-		b.confirm(id)
-		r := b.over(id, time.Minute)
-		if l := b.line(r, contract); l.End != SweepClosed {
-			t.Error(told(l))
-		}
-		if got, want := b.cancels(), []string{ids[1], ids[0]}; !slices.Equal(got, want) {
-			t.Errorf("cancelled were %v, want %v", got, want)
-		}
-		if sent := b.server.Requests("/cancelorder"); sent[1].At.Sub(sent[0].At) < 3*time.Second {
-			t.Error("the stop was cancelled before the target was gone")
-		}
-	})
+	// Each one after the end of the one before, whichever was placed first.
+	for _, orders := range [][]trade.NewOrder{{callStop, callGoal}, {callGoal, callStop}} {
+		onBench(t, options{}, func(b *bench) {
+			b.hold(longCall)
+			ids := b.leave(orders...)
+			if orders[0].PriceType == trade.PriceStopMarket {
+				slices.Reverse(ids) // the target first
+			}
+			id := b.readyToClose()
+			b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 3 * time.Second })
+			b.confirm(id)
+			r := b.over(id, time.Minute)
+			if l := b.line(r, contract); l.End != SweepClosed {
+				t.Error(told(l))
+			}
+			if got := b.cancels(); !slices.Equal(got, ids) {
+				t.Errorf("cancelled were %v, want %v", got, ids)
+			}
+			if sent := b.server.Requests("/cancelorder"); sent[1].At.Sub(sent[0].At) < 3*time.Second {
+				t.Error("the stop was cancelled before the target was gone")
+			}
+		})
+	}
 	// With two stops, one that is most probably gone is no reason to leave the position with
 	// half of its stops.
 	onBench(t, options{}, func(b *bench) {
@@ -1233,6 +1272,21 @@ func TestCloseAllWithoutAnswers(t *testing.T) {
 				t.Errorf("request %d left while %d others had no answer", i+1, maxUnanswered)
 			}
 		}
+	})
+	// A position with a stop needs room for two.
+	onTwoExchanges(t, options{}, func(b *bench) {
+		b.hold(longShare, longTwin, longCall)
+		b.leave(callStop)
+		id := b.readyToClose()
+		for range maxUnanswered - 1 {
+			b.server.Inject("/placesmartorder", fakeoa.Fault{Hold: 20 * time.Second, Ignore: true, Drop: true})
+		}
+		b.confirm(id)
+		b.wait(15 * time.Second)
+		b.requests("/placesmartorder", maxUnanswered-1)
+		b.requests("/cancelorder", 0)
+		b.over(id, 3*time.Minute)
+		b.holds(contract, market.ProductNRML, "0")
 	})
 }
 
