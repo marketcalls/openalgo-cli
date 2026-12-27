@@ -2,11 +2,13 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/marketcalls/openalgo-cli/internal/market"
 	"github.com/marketcalls/openalgo-cli/internal/trade"
+	"github.com/shopspring/decimal"
 )
 
 // limitCoins opens a coin with a cap of 2% and ten lots, of which the trader has had 0.5
@@ -542,4 +544,38 @@ func TestAlarmForCoinsThatCouldNotBeLookedFor(t *testing.T) {
 			b.wantNoAlarm()
 		})
 	}
+}
+
+// The fee was taken in coins, so a sale leaves less than one step. A limit entry that was given
+// up turns up meanwhile, and the broker does not cancel it. It is not forgotten with the rest
+// of the position: the trader is told, and what it still buys is sold. Found by the random test, seed 1808004
+// with coins and a loss limit.
+func TestTooLittleToSellWhileALimitEntryIsOpen(t *testing.T) {
+	standard := protection("10%", "", "")
+	b := newBench(t, withStart(Start{Symbol: coin.Symbol, Exchange: coin.Exchange, Product: market.ProductNRML, Protection: &standard, Lots: 10}))
+	b.server.wallet[coin], b.server.fee = decimal.Zero, dec("0.001")
+	b.limits("2%")
+	b.turnOn()
+	b.press(coin, trade.Buy)
+	b.wait(8)
+	b.next(fate{unknown: true, placeAfter: 2 * time.Second, parts: []float64{}, stuck: true})
+	b.press(coin, trade.Buy)
+	b.giveUp()
+	b.price(coin, "5200000") // above its limit, so that the sale does not meet it
+	b.close(coin)
+	b.wait(18)
+	orders := b.server.account().orders
+	entry := orders[slices.IndexFunc(orders, func(o *simOrder) bool { return o.fate.stuck })]
+	if left := b.server.account().held(coin); entry.Status.Ended() || !left.LessThan(dec("0.0002")) {
+		b.fail("the entry is %v, and %s are held", entry.Status, left)
+	}
+	if !b.hasAlarm(AlarmNotCancelled) {
+		b.fail("the limit order is open and no alarm says so, only %+v", b.snapshot().Alarms)
+	}
+	b.server.trade(entry, dec("0.001"), dec("5000001"))
+	b.wait(15)
+	if held := b.server.account().held(coin); !held.LessThan(dec("0.0002")) && b.stop(coin).State != StopWorking {
+		b.fail("%s are held without a stop", held)
+	}
+	b.wantNothingBroken()
 }

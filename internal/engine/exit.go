@@ -253,6 +253,8 @@ func (c *core) sendClose(a *contract, x *exit, held decimal.Decimal, flying []*o
 		case ok:
 		case (x.sold || !x.bought.IsZero()) && c.now.Sub(a.touched) < bookLate:
 			return // the wallet may be behind
+		case len(flying) > 0:
+			return // what is open can still buy, so the position is not closed before it has ended
 		case x.sold && a.missing.IsZero():
 			c.say("%s: what is left is too little to sell", c.name(a.ref()))
 			c.settle(a, decimal.Zero, c.now)
