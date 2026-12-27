@@ -16,7 +16,8 @@ type Place struct{ Order trade.NewOrder }
 // Modify changes a resting order. Only price, trigger, quantity and price type may
 // differ from Was. The quantity must stay while part of the order is filled, or
 // while Was.Filled is not known and the order is not new: brokers disagree on
-// whether it then means the whole or the rest.
+// whether it then means the whole or the rest. It is refused once the order at the
+// server is not like Was any more.
 type Modify struct {
 	Was   trade.OrderRow
 	Order trade.NewOrder
@@ -46,7 +47,7 @@ type PlaceSplit struct {
 type PlaceGTT struct{ Order trade.NewGTT }
 
 // ModifyGTT replaces prices and quantity of a standing order. Contract, side,
-// product and kind must be those of Was.
+// product and kind must be those of Was. It is refused like Modify.
 type ModifyGTT struct {
 	Was   trade.GTT
 	Order trade.NewGTT
@@ -167,9 +168,10 @@ const (
 // quantity; a basket that is empty, too long, or names a symbol twice, even on two
 // exchanges; more pieces than allowed; a standing order with MIS, or with triggers on the wrong
 // side of the last price or of each other; a change that changes nothing, or
-// something that cannot be changed, which in sandbox mode includes the price type; an
-// order that has ended; a row that is from the other mode; a strategy that runs
-// already, that starts by a signal, or that has no permission for live runs.
+// something that cannot be changed, which in sandbox mode includes the price type; a
+// change of something that is not as in Was any more; an order that has ended; a row
+// that is from the other mode; a strategy that runs already, that starts by a signal,
+// or that has no permission for live runs.
 //
 // A detail that is not known yet, such as the lot size, is no problem while the
 // form is open. Review blocks when it is still missing after DetailsTime.

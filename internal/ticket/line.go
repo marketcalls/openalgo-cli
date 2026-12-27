@@ -52,16 +52,38 @@ func inWords(s *desk.Snapshot, ref market.Ref, price decimal.Decimal) string {
 }
 
 func orderLine(o trade.NewOrder, s *desk.Snapshot) string {
-	at := "market"
-	switch o.PriceType {
+	return fmt.Sprintf("%s %s %s at %s", o.Side, o.Quantity, o.Name(), pricedAt(s, o.Ref, o.PriceType, o.Price, o.Trigger))
+}
+
+// pricedAt says at what price an order trades.
+func pricedAt(s *desk.Snapshot, ref market.Ref, kind trade.PriceType, price, trigger decimal.Decimal) string {
+	switch kind {
 	case trade.PriceLimit:
-		at = inWords(s, o.Ref, o.Price)
+		return inWords(s, ref, price)
 	case trade.PriceStopLimit:
-		at = "trigger " + inWords(s, o.Ref, o.Trigger) + ", limit " + inWords(s, o.Ref, o.Price)
+		return "trigger " + inWords(s, ref, trigger) + ", limit " + inWords(s, ref, price)
 	case trade.PriceStopMarket:
-		at = "trigger " + inWords(s, o.Ref, o.Trigger) + ", then market"
+		return "trigger " + inWords(s, ref, trigger) + ", then market"
 	}
-	return fmt.Sprintf("%s %s %s at %s", o.Side, o.Quantity, o.Name(), at)
+	return "market"
+}
+
+// orderAt writes the quantity and the price of an order in the order book.
+func orderAt(o trade.OrderRow, s *desk.Snapshot) string {
+	return fmt.Sprintf("%s at %s", o.Quantity, pricedAt(s, o.Ref, o.PriceType, o.Price, o.Trigger))
+}
+
+// standingAt is like orderAt, for each side of a standing order.
+func standingAt(g trade.GTT, s *desk.Snapshot) string {
+	sides := make([]string, len(g.Triggers))
+	for i, trigger := range g.Triggers {
+		sides[i] = fmt.Sprintf("trigger %s", inWords(s, g.Ref, trigger))
+		if i < len(g.Legs) {
+			leg := g.Legs[i]
+			sides[i] = fmt.Sprintf("%s at %s with %s", leg.Quantity, pricedAt(s, g.Ref, leg.PriceType, leg.Price, decimal.Zero), sides[i])
+		}
+	}
+	return strings.Join(sides, ", ")
 }
 
 func standingLine(o trade.NewGTT, s *desk.Snapshot) string {

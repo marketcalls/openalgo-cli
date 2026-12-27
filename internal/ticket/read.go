@@ -136,10 +136,9 @@ func (e *engine) readSince(name bookName, mode trade.Mode, moment time.Time) boo
 func (e *engine) startReads(view *desk.Snapshot, now time.Time) {
 	if r := e.review; r != nil && r.State != Blocked {
 		for _, name := range e.needed(r, view) {
-			// The run, the size of a position and what is filled of an order can change
+			// The run, the size of a position and the order to change can be another one
 			// while the review is open.
-			_, modifies := r.Request.(Modify)
-			if name == strategyBook || name == positionBook || modifies || !e.readSince(name, r.Mode, r.began) {
+			if name == strategyBook || name == positionBook || modifies(r.Request) || !e.readSince(name, r.Mode, r.began) {
 				e.want(name, r.began, now)
 			}
 		}
@@ -214,7 +213,11 @@ func (e *engine) needed(r *openReview, view *desk.Snapshot) []bookName {
 		if !view.GTTs.Unsupported {
 			return []bookName{gttBook}
 		}
-	case ModifyGTT, CancelGTT:
+	case ModifyGTT:
+		if !view.GTTs.Unsupported {
+			return []bookName{gttBook}
+		}
+	case CancelGTT:
 		if noGTTs && !view.GTTs.Unsupported {
 			return []bookName{gttBook}
 		}
@@ -243,6 +246,13 @@ func (e *engine) waitsFor(r *openReview, view *desk.Snapshot, now time.Time) (mi
 		}
 		// Once a part is filled the quantity must not be changed any more.
 		return nil, now.Sub(e.booksOf.orders.At) > bookTime
+	case ModifyGTT:
+		// It sends the triggers, the limits and the quantity again, so it has to know that
+		// nobody has changed them since.
+		if !since(gttBook) || now.Sub(e.booksOf.gtts.At) > DetailsTime {
+			return []string{standingOrders}, false
+		}
+		return nil, now.Sub(e.booksOf.gtts.At) > bookTime
 	case PlaceGTT:
 		return nil, !since(gttBook) && now.Sub(r.began) < CostTime
 	case StartStrategy, StopStrategy:
@@ -253,6 +263,15 @@ func (e *engine) waitsFor(r *openReview, view *desk.Snapshot, now time.Time) (mi
 		return nil, now.Sub(e.booksOf.listed.At) > listTime
 	}
 	return nil, false
+}
+
+// modifies reports whether a request changes something that is already at the server.
+func modifies(request Request) bool {
+	switch request.(type) {
+	case Modify, ModifyGTT:
+		return true
+	}
+	return false
 }
 
 // changesQuantity reports whether a change sends another quantity than the order had
@@ -271,7 +290,8 @@ func orderNow(view *desk.Snapshot, id string) (row trade.OrderRow, there bool) {
 	return view.Orders.Rows[i], true
 }
 
-// bookTime is how old the order book may be when the quantity of an order is changed.
+// bookTime is how old the order book may be when the quantity of an order is changed, and
+// the list of standing orders when one of them is.
 const bookTime = 5 * time.Second
 
 // listTime is how old the list of strategies may be when a run is stopped.

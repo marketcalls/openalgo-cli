@@ -24,6 +24,13 @@ func change(row trade.OrderRow, changes ...func(*trade.NewOrder)) Modify {
 	return Modify{Was: row, Order: order}
 }
 
+// marketRow is an order at the market that still waits.
+func marketRow() trade.OrderRow {
+	row := resting()
+	row.PriceType = trade.PriceMarket
+	return row
+}
+
 func TestCheck(t *testing.T) {
 	limit := func(price string) func(*trade.NewOrder) { return func(o *trade.NewOrder) { o.Price = d(price) } }
 	quantity := func(q string) func(*trade.NewOrder) { return func(o *trade.NewOrder) { o.Quantity = d(q) } }
@@ -119,6 +126,12 @@ func TestCheck(t *testing.T) {
 		"a change of an ended order":     {request: change(ended(), limit("91")), want: "has ended"},
 		"a change of a gone order":       {request: change(resting(), limit("91")), desk: func(s *desk.Snapshot) { s.Orders.Rows = s.Orders.Rows[1:] }, want: "not in the order book"},
 		"a change of a nameless order":   {request: change(trade.OrderRow{Order: trade.Order{Ref: contract, Product: market.ProductNRML, Side: trade.Buy, PriceType: trade.PriceLimit, Quantity: d("65")}}, limit("91")), want: "no number"},
+		"another quantity since":         {request: change(resting(), limit("91")), desk: func(s *desk.Snapshot) { s.Orders.Rows[0].Quantity = d("65") }, want: "it was 130 at 90.00 and is 65 at 90.00 now"},
+		"another price since":            {request: change(resting(), limit("91")), desk: func(s *desk.Snapshot) { s.Orders.Rows[0].Price = d("90.05") }, want: "it was 130 at 90.00 and is 130 at 90.05 now"},
+		"already as it should be":        {request: change(resting(), limit("91")), desk: func(s *desk.Snapshot) { s.Orders.Rows[0].Price = d("91") }, want: "is 130 at 91.00 now"},
+		"another trigger since":          {request: change(partly(), limit("70.5")), desk: func(s *desk.Snapshot) { s.Orders.Rows[1].Trigger = d("72") }, want: "is 130 at trigger 72.00, limit 70.00 now"},
+		"another type since":             {request: change(resting(), limit("91")), desk: func(s *desk.Snapshot) { s.Orders.Rows[0].PriceType = trade.PriceMarket }, want: "is 130 at market now"},
+		"a price of no use since":        {request: change(marketRow(), priced(trade.PriceLimit, "91", "0")), desk: func(s *desk.Snapshot) { s.Orders.Rows[0] = marketRow(); s.Orders.Rows[0].Price = d("101") }},
 		"a cancel":                       {request: Cancel{resting()}},
 		"a cancel of a gone order":       {request: Cancel{resting()}, desk: func(s *desk.Snapshot) { s.Orders.Rows = nil }, want: "not in the order book"},
 		"a cancel of an ended order":     {request: Cancel{resting()}, desk: func(s *desk.Snapshot) { s.Orders.Rows[0].Status = trade.OrderCancelled }, want: "has ended"},
@@ -148,24 +161,28 @@ func TestCheck(t *testing.T) {
 		"above the price, but below": {request: PlaceGTT{standing(func(o *trade.NewGTT) {
 			o.Above, o.Below = trade.GTTTrigger{Trigger: d("99"), Limit: d("99")}, trade.GTTTrigger{}
 		})}, field: FieldAbove, want: "above the last price"},
-		"triggers without a price":    {request: PlaceGTT{standing(both, func(o *trade.NewGTT) { o.Below.Trigger = d("125") })}, desk: func(s *desk.Snapshot) { s.Prices = nil }, field: FieldBelow, want: "below the other"},
-		"a trigger limit missing":     {request: PlaceGTT{standing(func(o *trade.NewGTT) { o.Below.Limit = decimal.Zero })}, field: FieldBelow, want: "enter a price"},
-		"a trigger limit off a tick":  {request: PlaceGTT{standing(func(o *trade.NewGTT) { o.Below.Limit = d("89.51") })}, field: FieldBelow, want: "steps of 0.05"},
-		"a standing trigger off tick": {request: PlaceGTT{standing(func(o *trade.NewGTT) { o.Below.Trigger = d("90.01") })}, field: FieldBelow, want: "steps of 0.05"},
-		"a limit without its trigger": {request: PlaceGTT{standing(func(o *trade.NewGTT) { o.Above.Limit = d("120") })}, field: FieldAbove, want: "without a trigger"},
-		"a limit at the market":       {request: PlaceGTT{standing(func(o *trade.NewGTT) { o.PriceType = trade.PriceMarket })}, field: FieldBelow, want: "MARKET order has no price"},
-		"standing part lots":          {request: PlaceGTT{standing(func(o *trade.NewGTT) { o.Quantity = d("7") })}, field: FieldQuantity, want: "lots of 65"},
-		"no standing orders here":     {request: PlaceGTT{standing()}, desk: func(s *desk.Snapshot) { s.GTTs = desk.GTTs{Read: desk.Read{Unsupported: true}} }, want: "no standing orders"},
-		"a good standing change":      {request: changeGTT(func(o *trade.NewGTT) { o.Below.Trigger = d("91") })},
-		"a standing change of none":   {request: changeGTT(func(o *trade.NewGTT) { o.Below.Limit = d("89") }), want: "nothing is changed"},
-		"another standing contract":   {request: changeGTT(func(o *trade.NewGTT) { o.Ref, o.Below = put, trade.GTTTrigger{Trigger: d("70"), Limit: d("70")} }), field: FieldContract, want: "cannot be changed"},
-		"another standing side":       {request: changeGTT(func(o *trade.NewGTT) { o.Side = trade.Buy }), field: FieldSide, want: "cannot be changed"},
-		"another standing product":    {request: changeGTT(func(o *trade.NewGTT) { o.Product = market.ProductCNC }), desk: func(s *desk.Snapshot) {}, field: FieldProduct, want: "cannot be changed"},
-		"another standing kind":       {request: changeGTT(both), want: "one trigger cannot get a second"},
-		"a standing order gone":       {request: changeGTT(), desk: func(s *desk.Snapshot) { s.GTTs.Rows = nil }, want: "not in the list"},
-		"a standing order done":       {request: CancelGTT{single()}, desk: func(s *desk.Snapshot) { s.GTTs.Rows[0].Active = false }, want: "has ended"},
-		"a standing cancel":           {request: CancelGTT{single()}},
-		"a nameless standing order":   {request: CancelGTT{trade.GTT{Ref: contract}}, want: "no number"},
+		"triggers without a price":        {request: PlaceGTT{standing(both, func(o *trade.NewGTT) { o.Below.Trigger = d("125") })}, desk: func(s *desk.Snapshot) { s.Prices = nil }, field: FieldBelow, want: "below the other"},
+		"a trigger limit missing":         {request: PlaceGTT{standing(func(o *trade.NewGTT) { o.Below.Limit = decimal.Zero })}, field: FieldBelow, want: "enter a price"},
+		"a trigger limit off a tick":      {request: PlaceGTT{standing(func(o *trade.NewGTT) { o.Below.Limit = d("89.51") })}, field: FieldBelow, want: "steps of 0.05"},
+		"a standing trigger off tick":     {request: PlaceGTT{standing(func(o *trade.NewGTT) { o.Below.Trigger = d("90.01") })}, field: FieldBelow, want: "steps of 0.05"},
+		"a limit without its trigger":     {request: PlaceGTT{standing(func(o *trade.NewGTT) { o.Above.Limit = d("120") })}, field: FieldAbove, want: "without a trigger"},
+		"a limit at the market":           {request: PlaceGTT{standing(func(o *trade.NewGTT) { o.PriceType = trade.PriceMarket })}, field: FieldBelow, want: "MARKET order has no price"},
+		"standing part lots":              {request: PlaceGTT{standing(func(o *trade.NewGTT) { o.Quantity = d("7") })}, field: FieldQuantity, want: "lots of 65"},
+		"no standing orders here":         {request: PlaceGTT{standing()}, desk: func(s *desk.Snapshot) { s.GTTs = desk.GTTs{Read: desk.Read{Unsupported: true}} }, want: "no standing orders"},
+		"a good standing change":          {request: changeGTT(func(o *trade.NewGTT) { o.Below.Trigger = d("91") })},
+		"a standing change of none":       {request: changeGTT(func(o *trade.NewGTT) { o.Below.Limit = d("89") }), want: "nothing is changed"},
+		"another standing contract":       {request: changeGTT(func(o *trade.NewGTT) { o.Ref, o.Below = put, trade.GTTTrigger{Trigger: d("70"), Limit: d("70")} }), field: FieldContract, want: "cannot be changed"},
+		"another standing side":           {request: changeGTT(func(o *trade.NewGTT) { o.Side = trade.Buy }), field: FieldSide, want: "cannot be changed"},
+		"another standing product":        {request: changeGTT(func(o *trade.NewGTT) { o.Product = market.ProductCNC }), desk: func(s *desk.Snapshot) {}, field: FieldProduct, want: "cannot be changed"},
+		"another standing kind":           {request: changeGTT(both), want: "one trigger cannot get a second"},
+		"another standing quantity since": {request: changeGTT(func(o *trade.NewGTT) { o.Below.Trigger = d("91") }), desk: func(s *desk.Snapshot) { s.GTTs.Rows[0].Legs[0].Quantity = d("195") }, want: "it was 65 at 89.00 with trigger 90.00 and is 195 at 89.00 with trigger 90.00 now"},
+		"another standing trigger since":  {request: changeGTT(func(o *trade.NewGTT) { o.Below.Trigger = d("91") }), desk: func(s *desk.Snapshot) { s.GTTs.Rows[0].Triggers[0] = d("85") }, want: "with trigger 85.00 now"},
+		"another standing limit since":    {request: changeGTT(func(o *trade.NewGTT) { o.Below.Trigger = d("91") }), desk: func(s *desk.Snapshot) { s.GTTs.Rows[0].Legs[0].Price = d("88") }, want: "is 65 at 88.00 with"},
+		"another standing type since":     {request: changeGTT(func(o *trade.NewGTT) { o.Below.Trigger = d("91") }), desk: func(s *desk.Snapshot) { s.GTTs.Rows[0].Legs[0].PriceType = trade.PriceMarket }, want: "is 65 at market with"},
+		"a standing order gone":           {request: changeGTT(), desk: func(s *desk.Snapshot) { s.GTTs.Rows = nil }, want: "not in the list"},
+		"a standing order done":           {request: CancelGTT{single()}, desk: func(s *desk.Snapshot) { s.GTTs.Rows[0].Active = false }, want: "has ended"},
+		"a standing cancel":               {request: CancelGTT{single()}},
+		"a nameless standing order":       {request: CancelGTT{trade.GTT{Ref: contract}}, want: "no number"},
 
 		"a live run":             {request: StartStrategy{strategies[0], trade.RunLive}},
 		"a run without a mode":   {request: StartStrategy{strategies[0], ""}, field: FieldRunMode, want: "live or in sandbox"},
@@ -282,5 +299,13 @@ func TestPrivateProblemsHaveASecondText(t *testing.T) {
 	problems, _ := check(Place{buying(on(ghost, market.ProductNRML, "65"))}, book())
 	if len(problems) != 1 || !problems[0].Private || problems[0].Hidden == "" || strings.Contains(problems[0].Hidden, "Symbol not found") {
 		t.Errorf("got %+v", problems)
+	}
+	s := book()
+	s.Orders.Rows[0].Quantity, s.GTTs.Rows[0].Legs[0].Quantity = d("195"), d("195")
+	for _, request := range []Request{change(resting(), atMarket), ModifyGTT{single(), standing()}} {
+		problems, _ = check(request, s)
+		if len(problems) != 1 || !problems[0].Private || problems[0].Hidden == "" || strings.ContainsAny(problems[0].Hidden, "0123456789") {
+			t.Errorf("got %+v", problems)
+		}
 	}
 }

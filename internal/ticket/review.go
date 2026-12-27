@@ -143,8 +143,8 @@ const (
 	// WarnPartFilled (note, private, for a change): how much of the order is filled
 	// already. The change is about the rest, and the cost about all of it.
 	WarnPartFilled WarningKind = "part_filled"
-	// WarnOldBook (warning, for a change): the order book could not be read since the
-	// review began. A change of the quantity is then blocked.
+	// WarnOldBook (warning, for a change of an order): the order book could not be read
+	// since the review began, or for a while. A change of the quantity is then blocked.
 	WarnOldBook WarningKind = "old_book"
 	// WarnDisclosed (note, for a change): the order book does not say whether part
 	// of the quantity was hidden. The change shows all of it.

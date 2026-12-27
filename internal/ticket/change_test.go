@@ -113,6 +113,20 @@ func TestAChangeNeedsTheNewestOrderBook(t *testing.T) {
 			}
 		})
 	})
+	t.Run("the order book does not come any more, another price", func(t *testing.T) {
+		onBench(t, options{}, func(b *bench) {
+			row := b.rests()
+			id := b.ready(change(row, limitOf("91")))
+			b.server.Refuse("/orderbook", 500, "no")
+			b.wait(DetailsTime + LookEvery)
+			if kinds := b.kinds(); !slices.Contains(kinds, WarnOldBook) {
+				t.Errorf("nobody said that the order book is old: %v", kinds)
+			}
+			if err := b.tickets.Confirm(id); err != nil {
+				t.Errorf("Confirm: %v", err)
+			}
+		})
+	})
 	t.Run("nothing is in the way", func(t *testing.T) {
 		onBench(t, options{}, func(b *bench) {
 			row := b.rests()
@@ -121,6 +135,102 @@ func TestAChangeNeedsTheNewestOrderBook(t *testing.T) {
 			if body := b.server.Requests("/modifyorder")[0].Body; body["quantity"] != jsonNumber("195") {
 				t.Errorf("sent %v", body)
 			}
+		})
+	})
+}
+
+// A change sends every value again. Made from what is no longer true, it would undo what
+// another program did in the meantime, such as twice the quantity.
+func TestAChangeOfWhatOthersHaveChanged(t *testing.T) {
+	blocked := func(b *bench, id uint64, want string) {
+		b.Helper()
+		b.wait(CostTime)
+		r := b.review()
+		if r == nil || r.State != Blocked || len(r.Problems) != 1 || !strings.Contains(r.Problems[0].Text, want) || !strings.Contains(r.Problems[0].Text, "open it again") {
+			b.Errorf("got %+v, want %q", r, want)
+		}
+		if err := b.tickets.Confirm(id); !errors.Is(err, ErrBlocked) {
+			b.Errorf("Confirm: %v", err)
+		}
+	}
+	order := func(b *bench, row trade.OrderRow, quantity, price string) {
+		b.Helper()
+		other := change(row, lots(quantity), limitOf(price)).Order
+		other.Mode = trade.ModeLive
+		if got := b.elsewhere().Modify(b.Context(), trade.ModifyOrder{ID: row.ID, NewOrder: other}); got.Outcome != trade.OutcomeAccepted {
+			b.Fatalf("the other program: %+v", got)
+		}
+	}
+	const now = "it was 130 at 99.50 and is 65 at 95.00 now"
+	t.Run("an order, before the review", func(t *testing.T) {
+		onBench(t, options{}, func(b *bench) {
+			row := b.rests()
+			order(b, row, "65", "95")
+			blocked(b, b.tickets.Review(change(row, limitOf("99.45"))), now)
+			b.requests("/modifyorder", 1)
+			b.desk.mu.Lock()
+			defer b.desk.mu.Unlock()
+			if len(b.desk.topics) == 0 || !b.desk.topics[len(b.desk.topics)-1].Has(desk.TopicOrders) {
+				t.Errorf("the desk was not asked for the newest orders: %b", b.desk.topics)
+			}
+		})
+	})
+	t.Run("an order, during the review", func(t *testing.T) {
+		onBench(t, options{}, func(b *bench) {
+			row := b.rests()
+			id := b.ready(change(row, limitOf("99.45")))
+			order(b, row, "65", "95")
+			blocked(b, id, now)
+			b.requests("/modifyorder", 1)
+		})
+	})
+
+	waiting := func(b *bench) trade.GTT {
+		b.Helper()
+		b.send(PlaceGTT{standing()})
+		b.wait(time.Second)
+		b.desk.mu.Lock()
+		b.desk.blind = true
+		b.desk.mu.Unlock()
+		b.wait(time.Second + 50*time.Millisecond)
+		return b.desk.Snapshot().GTTs.Rows[0]
+	}
+	replace := func(b *bench, row trade.GTT) {
+		b.Helper()
+		other := standing(func(o *trade.NewGTT) { o.Quantity, o.Mode = d("195"), trade.ModeLive })
+		if got := b.elsewhere().ModifyGTT(b.Context(), row.ID, other); got.Outcome != trade.OutcomeAccepted {
+			b.Fatalf("the other program: %+v", got)
+		}
+	}
+	trigger := standing(func(o *trade.NewGTT) { o.Below.Trigger = d("91") })
+	const standingNow = "it was 65 at 89.50 with trigger 90.00 and is 195 at 89.50 with trigger 90.00 now"
+	t.Run("a standing order, before the review", func(t *testing.T) {
+		onBench(t, options{}, func(b *bench) {
+			row := waiting(b)
+			replace(b, row)
+			blocked(b, b.tickets.Review(ModifyGTT{row, trigger}), standingNow)
+			b.requests("/modifygttorder", 1)
+		})
+	})
+	t.Run("a standing order, during the review", func(t *testing.T) {
+		onBench(t, options{}, func(b *bench) {
+			row := waiting(b)
+			id := b.ready(ModifyGTT{row, trigger})
+			replace(b, row)
+			blocked(b, id, standingNow)
+			b.requests("/modifygttorder", 1)
+		})
+	})
+	t.Run("a standing order, when nobody knows", func(t *testing.T) {
+		onBench(t, options{}, func(b *bench) {
+			row := waiting(b)
+			b.server.Refuse("/gttorderbook", 500, "no")
+			b.tickets.Review(ModifyGTT{row, trigger})
+			b.wait(DetailsTime + time.Second)
+			if r := b.review(); r.State != Blocked || !strings.Contains(r.Problems[0].Text, standingOrders) {
+				t.Errorf("got %+v", r)
+			}
+			b.requests("/modifygttorder", 0)
 		})
 	})
 }

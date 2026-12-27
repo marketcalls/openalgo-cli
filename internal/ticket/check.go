@@ -271,6 +271,8 @@ func (c *checks) modify(r Modify) {
 		c.add(FieldSide, "the side of an order cannot be changed")
 	case now.Product != "" && o.Product != now.Product:
 		c.add(FieldProduct, "the product of an order cannot be changed")
+	case !sameOrder(r.Was, now):
+		c.changedSince("order", orderAt(r.Was, c.desk), orderAt(now, c.desk))
 	case o.PriceType != now.PriceType && c.sandbox():
 		// The sandbox answers with a success and keeps the old type.
 		c.add(FieldPriceType, "the price type cannot be changed in sandbox mode: cancel the order and place another")
@@ -283,6 +285,24 @@ func (c *checks) modify(r Modify) {
 	default:
 		c.order(o, true)
 	}
+}
+
+// sameOrder reports whether an order still has the type, the quantity and the prices that
+// the trader saw. A price that the type has no use for does not count, since brokers put
+// different things there.
+func sameOrder(was, now trade.OrderRow) bool {
+	limit := now.PriceType == trade.PriceLimit || now.PriceType == trade.PriceStopLimit
+	stop := now.PriceType == trade.PriceStopLimit || now.PriceType == trade.PriceStopMarket
+	return was.PriceType == now.PriceType && was.Quantity.Equal(now.Quantity) &&
+		(!limit || shows(was.Price, now.Price)) && (!stop || shows(was.Trigger, now.Trigger))
+}
+
+// changedSince refuses a change of something that another program has changed since the
+// trader opened it. A change sends every value again, so it would undo the other one.
+func (c *checks) changedSince(what, was, now string) {
+	text := "the " + what + " has changed since you opened it"
+	const again = ". Go back and open it again"
+	c.problems = append(c.problems, Problem{Leg: c.leg, Text: text + ": it was " + was + " and is " + now + " now" + again, Private: true, Hidden: text + again})
 }
 
 // closing checks a full close. It never waits for the details of the contract:
@@ -383,6 +403,8 @@ func (c *checks) modifyStanding(r ModifyGTT) {
 		}
 	}
 	switch {
+	case !unchangedStanding(r.Was, now):
+		c.changedSince("standing order", standingAt(r.Was, c.desk), standingAt(now, c.desk))
 	case o.Kind != now.Kind && now.Kind == trade.GTTSingle:
 		c.add(FieldNone, "a standing order with one trigger cannot get a second: cancel it and place another")
 	case o.Kind != now.Kind:
@@ -392,6 +414,13 @@ func (c *checks) modifyStanding(r ModifyGTT) {
 	default:
 		c.standing(o)
 	}
+}
+
+// unchangedStanding is like sameOrder.
+func unchangedStanding(was, now trade.GTT) bool {
+	return slices.EqualFunc(was.Triggers, now.Triggers, decimal.Decimal.Equal) && slices.EqualFunc(was.Legs, now.Legs, func(was, now trade.GTTLeg) bool {
+		return was.PriceType == now.PriceType && was.Quantity.Equal(now.Quantity) && was.Price.Equal(now.Price)
+	})
 }
 
 // triggers lists the triggers that are set, the lower one first.

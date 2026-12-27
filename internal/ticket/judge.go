@@ -173,12 +173,15 @@ func (e *engine) judge(r *openReview, view *desk.Snapshot, now time.Time) {
 	if state == Blocked {
 		r.stop()
 		r.Cost.Busy = false
+		if modifies(r.Request) {
+			e.cfg.Desk.Refresh(topics(r.Request)) // so that the trader goes back to what is there now
+		}
 	}
 
-	_, modifies := r.Request.(Modify)
+	_, order := r.Request.(Modify)
 	list := warnings(r.Request, situation{
 		desk: view, now: now, cost: r.Cost, waiting: waiting, earlier: e.orders(), unsureRun: e.unsureRun(r.Request), approval: e.approval, lagging: lagging,
-		oldBook: modifies && !soon && !e.readSince(orderBook, r.Mode, r.began),
+		oldBook: order && !soon && (!e.readSince(orderBook, r.Mode, r.began) || now.Sub(view.Orders.At) > DetailsTime),
 	})
 	changed := turned || state != r.State
 	for i := range list {
