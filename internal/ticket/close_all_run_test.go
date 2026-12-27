@@ -994,7 +994,7 @@ func TestCloseAllDoesNotSayFromAnOldBookThatACloseIsOpen(t *testing.T) {
 				end, reason := SweepBare, "its close was accepted, and has not filled yet. Look at the order"
 				if silent != nil {
 					silent(b)
-					end, reason = SweepUnknown, "its close was accepted, and no order book has shown it for the last seconds. Look at the order"
+					end, reason = SweepUnknown, "its close was accepted, and the last order books do not show whether it has filled. Look at the order"
 				}
 				r := b.over(id, time.Minute)
 				if l := b.line(r, contract); l.End != end || !l.Stop || l.Reason != reason {
