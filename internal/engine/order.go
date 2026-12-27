@@ -921,11 +921,12 @@ func (c *core) othersOf(o *order) (others []*order) {
 // walletGain returns by how much the wallet has changed since before an order, without what
 // the others have filled since then, and when the last of these ended. An order that was at
 // work a moment before may or may not have been in the wallet by then, so it counts from
-// the wallet before that one. Of an order of the last session that wallet is not known.
+// the wallet before that one. Of an order of the last session that wallet is not known, and of
+// one from before the wallet was first listed it is a guess.
 func (c *core) walletGain(a *contract, o *order, others []*order) (change decimal.Decimal, ended time.Time) {
 	since := func(first *order) func(*order) bool {
 		return func(other *order) bool {
-			if other.wallet.Valid {
+			if other.wallet.Valid && !other.walletAt.After(other.sentAt) {
 				return other.endedAt.Add(bookLate).After(first.walletAt)
 			}
 			// It can have filled long before anybody said so. When that wallet may have shown

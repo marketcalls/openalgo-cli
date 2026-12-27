@@ -413,3 +413,31 @@ func TestNoAlarmWithoutCoinsThatNobodyExplains(t *testing.T) {
 	}
 	b.wantNothingBroken()
 }
+
+// Coins are bought and sold while the server does not list the wallet, and then it does. That
+// first reading has the sale in it already, so the sale does not explain it a second time: the
+// coins from before would be sold for those of a limit entry that bought none.
+func TestSaleBeforeTheWalletIsListed(t *testing.T) {
+	for wait := 0.0; wait < 2; wait += 0.1 {
+		b := limitCoins(t)
+		b.server.emptyBook = true
+		b.kill()
+		b.boot()
+		b.wait(4)
+		b.turnOn()
+		b.press(coin, trade.Buy)
+		b.wait(8)
+		b.close(coin)
+		b.until("the coins are sold", func() bool { return b.server.account().held(coin).IsZero() })
+		b.wait(0.1)
+		b.server.emptyBook = false
+		b.until("the wallet is read", func() bool { return b.core.wallet(b.contract(coin)).Decimal.IsPositive() })
+		b.wait(wait)
+		b.next(fate{parts: []float64{}, noPush: true, zeroFilled: true, noFilled: true})
+		b.press(coin, trade.Buy)
+		b.wait(3)
+		b.close(coin)
+		b.wait(20)
+		b.wantOwnCoins()
+	}
+}
