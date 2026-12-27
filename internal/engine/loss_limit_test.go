@@ -116,6 +116,22 @@ func TestLossLimitReachedByAnOpenPosition(t *testing.T) {
 	}
 }
 
+// An order book that stands still is confirmed by a read each time it gets too old. The
+// moment before that read is no reason to begin the ten seconds again.
+func TestLossLimitWithABookThatStandsStill(t *testing.T) {
+	standard := protection("40%", "", "")
+	b := newBench(t, withStart(Start{Symbol: coin.Symbol, Exchange: coin.Exchange, Product: market.ProductNRML, Protection: &standard, Lots: 10}))
+	b.turnOn()
+	b.press(coin, trade.Buy)
+	b.wait(8)
+	b.limited("100")
+	b.price(coin, "4850000") // 0.001 of it have lost 150
+	b.wait(9)
+	b.wantLimit(LimitChecking)
+	b.wait(2)
+	b.wantLimit(LimitLocked)
+}
+
 // What happens to a loss that is not certain: no lock, and no entry either.
 func TestLossLimitThatIsNotCertain(t *testing.T) {
 	for name, run := range map[string]func(b *bench){

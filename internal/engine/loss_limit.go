@@ -224,9 +224,11 @@ func (c *core) watchLimit() {
 		sum := c.reckon(t, l.currency)
 		stays := func(since *time.Time, amount decimal.Decimal, wait time.Duration) bool {
 			switch {
-			case len(sum.blind) > 0 || sum.loss.LessThan(amount):
+			case sum.loss.LessThan(amount), len(sum.blind) > 0 && c.now.Sub(sum.since) > 2*staleAfter:
 				*since = time.Time{}
 				return false
+			case len(sum.blind) > 0:
+				return false // a book that stands still is read again when it is this old
 			case since.IsZero():
 				*since = c.now
 			}

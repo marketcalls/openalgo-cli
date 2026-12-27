@@ -70,7 +70,7 @@ Checked in every step for the mode of the server, also while scalping is off, an
 | locked | the amount or more, for certain | scalping turns off, and no entry is sent until the next day |
 | not working | an open position has no current price | after 30 seconds no entry is sent in any contract |
 
-**Certain** means that the loss stayed at or above the amount for 10 seconds with prices that are current, at most 5 seconds old or from a market that is closed. One wrong price never locks. A loss of closed trades alone locks at once, as soon as their prices are known, for which the trade book has 5 seconds.
+**Certain** means that the loss stayed at or above the amount for 10 seconds with prices that are current, at most 5 seconds old or from a market that is closed. Nothing locks while a price is older than that; the ten seconds begin again only when it is older than 10 seconds, because an order book that stands still is confirmed by a read just after 5. One wrong price never locks. A loss of closed trades alone locks at once, as soon as their prices are known, for which the trade book has 5 seconds.
 
 **Locked stays locked** when the price recovers or a late fill price makes the loss smaller. While a position opened here is open, a full-screen alarm says that the limit closes nothing.
 
@@ -135,7 +135,7 @@ One optional field `day` in the state file of each mode, written together with t
 
 ## Tests
 
-`tally_test.go` (the count), `loss_limit_test.go` (reaching, changing and keeping it), `internal/market/session_test.go` (the day) and the random sessions, a third of which set, lower, raise and remove a limit. Those check after every step that no entry left when the limit was or might be reached, and at the end that every result the program calls exact is that of the simulated broker's trades. `ENGINE_LOSS=1` gives every session a limit.
+`tally_test.go` (the count), `loss_limit_test.go` (reaching, changing and keeping it), `internal/engine/e2e/loss_limit_test.go` (the same against the server in memory, for each kind of contract), `internal/market/session_test.go` (the day) and the random sessions, a third of which set, lower, raise and remove a limit. Those check after every step that no entry left when the limit was or might be reached, and at the end that every result the program calls exact is that of the simulated broker's trades. `ENGINE_LOSS=1` gives every session a limit.
 
 ## Left out
 
