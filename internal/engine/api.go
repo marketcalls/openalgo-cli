@@ -411,6 +411,7 @@ const (
 	OffQueued        OffReason = "queued_for_approval"
 	OffWrongMode     OffReason = "wrong_mode"
 	OffSymbolChanged OffReason = "symbol_changed" // not a strike, an expiry, or call and put
+	OffLotChanged    OffReason = "lot_changed"    // the server has a new lot size for a contract on screen
 	OffQuitting      OffReason = "quitting"
 	OffFault         OffReason = "fault" // part of the program failed
 )

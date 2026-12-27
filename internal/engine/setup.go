@@ -27,6 +27,7 @@ const (
 	maxLookups       = 3 // instrument reads at the same time
 	setupLimit       = 45 * time.Second
 	lookUpLimit      = 10 * time.Second
+	detailsEvery     = 10 * time.Minute
 )
 
 // setup is what is open on screen.
@@ -454,6 +455,7 @@ type lookup struct {
 	known   bool // the details have been read
 	failed  bool // they could not be read, so what is not known stays unknown
 	reading bool
+	readAt  time.Time // when the server last said something about it
 	next    time.Time
 	wanted  bool
 }
@@ -486,12 +488,13 @@ func (c *core) readInstruments() {
 			}
 		}
 	}
+	c.readAgain()
 	reading := 0
 	var wanted []market.Ref
 	for ref, l := range c.lookups {
 		if l.reading {
 			reading++
-		} else if l.wanted && !c.now.Before(l.next) {
+		} else if l.wanted && !c.now.Before(l.next) && !(l.known && c.inFlight(ref)) {
 			wanted = append(wanted, ref)
 		}
 	}
@@ -514,6 +517,48 @@ func (c *core) readInstruments() {
 	}
 }
 
+// readAgain asks once more for the details of what is on screen or held. The server
+// loads a new list of contracts on every trading day, does not say when, and this
+// program can have been running since the day before.
+func (c *core) readAgain() {
+	refs := c.setup.panels()
+	for _, a := range c.contracts {
+		refs = append(refs, a.ref())
+	}
+	for _, ref := range refs {
+		// The wall clock goes on during a sleep, and can be set back.
+		if l := c.lookups[ref]; l != nil && l.known && c.now.Round(0).Sub(l.readAt.Round(0)).Abs() >= detailsEvery {
+			l.wanted = true
+		}
+	}
+}
+
+// inFlight reports whether an order in an instrument is on its way or about to be. Its
+// details stay as they are until then.
+func (c *core) inFlight(ref market.Ref) bool {
+	return slices.ContainsFunc(c.contracts, func(a *contract) bool {
+		return a.ref() == ref && (len(a.orders) > 0 || len(a.waiting) > 0 || a.exit != nil || a.atBroker != nil)
+	})
+}
+
+// renewed returns the details to use after they were read again. While the server loads
+// its list a part of them can be missing, and those known before are better.
+func (c *core) renewed(was, is market.Instrument) market.Instrument {
+	missing := func(was, is decimal.Decimal) bool { return was.IsPositive() && !is.IsPositive() }
+	if missing(was.LotSize, is.LotSize) || missing(was.TickSize, is.TickSize) || missing(was.FreezeQty, is.FreezeQty) {
+		return was
+	}
+	if !is.LotSize.Equal(was.LotSize) {
+		text := fmt.Sprintf("a lot of %s is now %s, it was %s", c.name(is.Ref), is.LotSize, was.LotSize)
+		if c.setup.onScreen(is.Ref) && (c.on || c.turning != nil) {
+			c.turnOff(OffLotChanged, text) // the trader agreed to another quantity
+		} else {
+			c.warn("%s", text)
+		}
+	}
+	return is
+}
+
 func (c *core) lookedUp(ref market.Ref, in market.Instrument, err error) {
 	l := c.lookups[ref]
 	if l == nil {
@@ -522,10 +567,15 @@ func (c *core) lookedUp(ref market.Ref, in market.Instrument, err error) {
 	}
 	l.reading = false
 	switch {
+	case err == nil && l.known && c.inFlight(ref):
+		l.next = c.now.Add(againSlowly) // it was sent meanwhile
 	case err == nil:
-		l.in, l.known, l.failed, l.wanted = in, true, false, false
+		if l.known {
+			in = c.renewed(l.in, in)
+		}
+		l.in, l.known, l.failed, l.wanted, l.readAt = in, true, false, false, c.now
 	case trade.FailureOf(err) == trade.FailureNotFound:
-		l.failed, l.wanted = true, false
+		l.failed, l.wanted, l.readAt = true, false, c.now
 	default:
 		l.failed, l.next = true, c.now.Add(againSlowly)
 	}
