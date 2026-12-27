@@ -17,6 +17,8 @@ type Contract struct {
 	market.Row
 	// Start is its price when the server starts, or zero for none.
 	Start decimal.Decimal
+	// OpenInterest is what its quotes report.
+	OpenInterest decimal.Decimal
 	// Multiplier is reported in position rows, in the field called lot_size.
 	Multiplier decimal.Decimal
 	// ReportedProduct is the product of its position rows when the broker keeps
@@ -168,7 +170,7 @@ func Ladder(underlying, exchange string, expiry market.Date, first, step string,
 					Symbol: underlying + expiry.Compact() + strike.String() + string(right), Exchange: exchange, Type: string(right),
 					Expiry: expiry.Dashed(), Strike: strike, LotSize: d("65"), TickSize: d("0.05"), FreezeQty: d("1800"),
 				},
-				Start: decimal.NewFromInt(int64(100 + i)),
+				Start: decimal.NewFromInt(int64(100 + i)), OpenInterest: decimal.NewFromInt(int64(1000 + i)),
 			})
 		}
 	}

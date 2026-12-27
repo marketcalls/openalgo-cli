@@ -102,7 +102,10 @@ type Chain struct {
 	// the nearest one as well once this one has passed.
 	Expiry  market.Date `json:"expiry"`
 	Strikes int         `json:"strikes"` // on each side, from 1 to 50
-	Greeks  bool        `json:"greeks"`  // show them instead of bid and ask
+	// All shows every strike that the expiry has. Strikes stays beside it, so that a
+	// version of this program that does not know All shows those.
+	All    bool `json:"all"`
+	Greeks bool `json:"greeks"` // show them instead of bid and ask
 }
 
 // Show makes another underlying the one on screen, at its nearest expiry.

@@ -145,6 +145,7 @@ type Price struct {
 	Close decimal.Decimal
 	// OpenInterest is as old as the last quote or chain.
 	OpenInterest decimal.NullDecimal
+	InterestAt   time.Time // when that was asked for
 	Source       Source
 	// At is when Last arrived here. For one that only came with an option chain it is
 	// when that read started, since it can take half a minute.
@@ -210,6 +211,12 @@ type Chain struct {
 	// Width is how many strikes on each side of the money the newest read asked for, or 0
 	// before the first one. It is less than what is wanted until the wide read is there.
 	Width int
+	// Names is how the list of all strikes was read, when all are wanted. Listed is how many
+	// strikes it has, or 0 without one, and Incomplete says that the server has more, or may
+	// have more.
+	Names      Read
+	Listed     int
+	Incomplete bool
 	// Rows is sorted by strike, lowest first. Prices are in Snapshot.Prices.
 	Rows []ChainRow
 }
@@ -226,6 +233,9 @@ type ChainRow struct {
 type ChainLeg struct {
 	Instrument market.Instrument
 	Greeks     trade.Greeks
+	// Far is true for one that the last read of the chain does not have. It has no Greeks,
+	// and its open interest is the one in Snapshot.Prices.
+	Far bool
 }
 
 // Search is the answer to the newest text.

@@ -2,9 +2,11 @@ package desk
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -335,12 +337,15 @@ func TestChainNearFirst(t *testing.T) {
 
 // The whole chain can take minutes at the broker, in a queue that a close waits in too.
 func TestNoWholeChain(t *testing.T) {
-	for _, need := range []ChainNeed{{Strikes: 50}, {Strikes: 0}, {Strikes: -3}, {Strikes: 500}} {
+	for _, need := range []ChainNeed{{Strikes: 50}, {Strikes: 0}, {Strikes: -3}, {Strikes: 500}, {Strikes: 50, All: true}, {All: true}} {
 		onDeskOf(t, ladder(214, expiry29), nil, func(b *bench) {
 			need.Underlying = nifty
 			b.Watch(Needs{Chain: &need})
 			b.after(10 * time.Minute)
 			reads := numbers(b.chainReads())
+			if need.All && (len(reads) < 2 || reads[1] != "50") {
+				t.Errorf("%+v: asked for %v", need, reads)
+			}
 			if len(reads) < 30 {
 				t.Errorf("%+v: only %d reads", need, len(reads))
 			}
@@ -368,28 +373,51 @@ func foreign(chain *Chain, expiry market.Date) (refs []market.Ref) {
 
 // An answer that comes after the trader has gone on is not shown under the new expiry.
 func TestExpiryChangesDuringTheRest(t *testing.T) {
-	onDeskOf(t, ladder(214, expiry29, expiry05), func(s *fakeoa.Server, _ *Config) {
-		s.Inject("/optionchain", fakeoa.Slow(time.Second), fakeoa.Slow(20*time.Second), fakeoa.Slow(2*time.Second), fakeoa.Slow(20*time.Second))
-	}, func(b *bench) {
-		b.Watch(Needs{Chain: &ChainNeed{Underlying: nifty, Expiry: expiry29, Strikes: 50}})
-		if s := b.after(5 * time.Second); len(s.Chain.Rows) != 21 {
-			t.Errorf("%d rows while the wide read is on its way", len(s.Chain.Rows))
+	for _, all := range []bool{false, true} {
+		rows := map[bool]int{false: 101, true: 214}[all]
+		need := func(expiry market.Date) Needs {
+			return Needs{Chain: &ChainNeed{Underlying: nifty, Expiry: expiry, Strikes: 50, All: all}}
 		}
-		b.Watch(Needs{Chain: &ChainNeed{Underlying: nifty, Expiry: expiry05, Strikes: 50}})
-		for i := range 400 {
-			s := b.after(100 * time.Millisecond)
-			if wrong := foreign(s.Chain, expiry05); len(wrong) > 0 {
-				t.Errorf("after %d ms %v is shown", 100*i, wrong[0])
+		onDeskOf(t, ladder(214, expiry29, expiry05), func(s *fakeoa.Server, _ *Config) {
+			s.Inject("/optionchain", fakeoa.Slow(time.Second), fakeoa.Slow(20*time.Second), fakeoa.Slow(2*time.Second), fakeoa.Slow(20*time.Second))
+			s.Inject("/search", fakeoa.Slow(20*time.Second))
+		}, func(b *bench) {
+			b.Watch(need(expiry29))
+			if s := b.after(5 * time.Second); len(s.Chain.Rows) != 21 {
+				t.Errorf("%d rows while the wide read is on its way", len(s.Chain.Rows))
+			}
+			b.Watch(need(expiry05))
+			for i := range 400 {
+				s := b.after(100 * time.Millisecond)
+				if wrong := foreign(s.Chain, expiry05); len(wrong) > 0 {
+					t.Errorf("after %d ms %v is shown", 100*i, wrong[0])
+					return
+				}
+			}
+			if s := b.Snapshot(); len(s.Chain.Rows) != rows || s.Chain.Width != 50 {
+				t.Errorf("in the end there are %d rows", len(s.Chain.Rows))
+			}
+			if got := numbers(b.chainReads()); len(got) < 4 || !slices.Equal(got[:4], []string{"10", "50", "10", "50"}) {
+				t.Errorf("asked for %v", got)
+			}
+			if !all {
 				return
 			}
-		}
-		if s := b.Snapshot(); len(s.Chain.Rows) != 101 || s.Chain.Width != 50 {
-			t.Errorf("in the end there are %d rows", len(s.Chain.Rows))
-		}
-		if got := numbers(b.chainReads()); len(got) < 4 || !slices.Equal(got[:4], []string{"10", "50", "10", "50"}) {
-			t.Errorf("asked for %v", got)
-		}
-	})
+			// The first list was not waited for. Now both are there, and are known for an hour.
+			b.Watch(need(expiry29))
+			b.after(5 * time.Second)
+			before := b.asked("/search")
+			for _, expiry := range []market.Date{expiry05, expiry29, expiry05} {
+				b.Watch(need(expiry))
+				if s := b.after(2 * time.Second); len(s.Chain.Rows) != 214 || len(foreign(s.Chain, expiry)) != 0 || s.Chain.Names.At.IsZero() {
+					t.Errorf("back at %v there are %d rows", expiry, len(s.Chain.Rows))
+				}
+			}
+			if before != 3 || b.asked("/search") != before {
+				t.Errorf("%d searches, and then %d more", before, b.asked("/search")-before)
+			}
+		})
+	}
 }
 
 // Who goes through the expiries costs the broker little.
@@ -540,6 +568,394 @@ func TestTicketBeforeTheRest(t *testing.T) {
 		b.Watch(Needs{Chain: need, Closely: true})
 		if s := b.after(3 * time.Minute); len(s.Chain.Rows) != 101 || s.At.Sub(s.Chain.At) < 2*time.Minute {
 			t.Errorf("%d rows, read %v ago", len(s.Chain.Rows), s.At.Sub(s.Chain.At))
+		}
+	})
+}
+
+// ---------------------------------------------------------------------------
+// All strikes
+// ---------------------------------------------------------------------------
+
+var every = &ChainNeed{Underlying: nifty, Strikes: 50, All: true}
+
+// far counts the contracts that no chain read has.
+func far(chain *Chain) (n int) {
+	for _, row := range chain.Rows {
+		for _, leg := range []*ChainLeg{row.Call, row.Put} {
+			if leg != nil && leg.Far {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// inOrder reports whether each strike is there once, the lowest first.
+func inOrder(chain *Chain) bool {
+	return slices.IsSortedFunc(chain.Rows, func(a, b ChainRow) int { return a.Strike.Cmp(b.Strike) }) &&
+		len(slices.CompactFunc(slices.Clone(chain.Rows), func(a, b ChainRow) bool { return a.Strike.Equal(b.Strike) })) == len(chain.Rows)
+}
+
+func TestAllStrikes(t *testing.T) {
+	onDeskOf(t, ladder(214, expiry29), func(s *fakeoa.Server, _ *Config) {
+		s.Inject("/optionchain", fakeoa.Slow(2*time.Second), fakeoa.Slow(20*time.Second))
+	}, func(b *bench) {
+		b.Watch(Needs{Chain: every})
+		if s := b.after(1500 * time.Millisecond); len(s.Chain.Rows) != 0 || b.asked("/search") != 0 {
+			t.Errorf("before the first read is there: %d rows and %d searches", len(s.Chain.Rows), b.asked("/search"))
+		}
+		s := b.after(2 * time.Second)
+		if c := s.Chain; len(c.Rows) != 214 || c.Listed != 214 || c.Incomplete || c.Width != 10 || far(c) != 2*(214-21) || !inOrder(c) || c.Names.At.IsZero() || c.Names.Problem != "" {
+			t.Errorf("with the wide read on its way: %d rows, %d listed, %d on each side, %d far, list %+v", len(c.Rows), c.Listed, c.Width, far(c), c.Names)
+		}
+		s = b.after(22 * time.Second)
+		if c := s.Chain; len(c.Rows) != 214 || c.Width != 50 || far(c) != 2*(214-101) || !inOrder(c) || !c.AtTheMoney.Equal(dec("24500")) {
+			t.Errorf("then: %d rows, %d on each side, %d far, %s at the money", len(c.Rows), c.Width, far(c), c.AtTheMoney)
+		}
+		for i, row := range s.Chain.Rows {
+			for right, leg := range map[market.Right]*ChainLeg{market.Call: row.Call, market.Put: row.Put} {
+				if in := leg.Instrument; in.Ref != step(expiry29, i, right) || !in.LotSize.Equal(dec("65")) || !in.TickSize.Equal(dec("0.05")) || leg.Far != (i < 60 || i > 160) {
+					t.Errorf("strike %d has %+v", i, leg)
+				}
+			}
+		}
+		search := b.server.Requests("/search")[0]
+		if body := search.Body; body["query"] != "NIFTY29DEC26" || body["exchange"] != "NFO" {
+			t.Errorf("asked for %v", body)
+		}
+		if wide := b.chainReads()[1]; !search.At.Before(wide.at) {
+			t.Error("the wide read did not wait for the search, which costs the broker nothing")
+		}
+		// Prices come for the rows on screen only, and the open interest with them.
+		b.Watch(Needs{Chain: every, Prices: page(expiry29, 200, 214)})
+		s = b.after(2 * time.Second)
+		p := s.Prices[step(expiry29, 213, market.Put)]
+		if !p.Last.Equal(dec("313")) || !p.OpenInterest.Valid || s.At.Sub(p.InterestAt) > 2*time.Second {
+			t.Errorf("a price far from the money: %+v", p)
+		}
+		if _, there := s.Prices[step(expiry29, 5, market.Call)]; there {
+			t.Error("a price was read for a row that was never on screen")
+		}
+		// They stay when the row leaves the screen.
+		b.Watch(Needs{Chain: every})
+		if got := b.after(time.Minute).Prices[step(expiry29, 213, market.Put)]; !got.Last.Equal(dec("313")) {
+			t.Errorf("a minute later the price is %+v", got)
+		}
+		if b.asked("/search") != 1 {
+			t.Errorf("%d searches in the first two minutes", b.asked("/search"))
+		}
+		// The server can have a new list two minutes after the login, and then in an hour.
+		b.after(20 * time.Minute)
+		if b.asked("/search") != 2 || b.asked("/symbol") != 0 {
+			t.Errorf("%d searches and %d reads of one contract", b.asked("/search"), b.asked("/symbol"))
+		}
+		b.after(45 * time.Minute)
+		if b.asked("/search") != 3 {
+			t.Errorf("%d searches after more than an hour", b.asked("/search"))
+		}
+	})
+}
+
+// The search finds more than was looked for. A name that only looks like it is not a
+// contract of this chain, and an order for it would be one for something else.
+func TestStrikesOfAnotherName(t *testing.T) {
+	contracts := slices.Concat(ladder(60, expiry29, expiry05), fakeoa.ContractsFrom(expiry29)[6:7], // the future
+		fakeoa.Ladder("BANKNIFTY", "NFO", expiry29, "19000", "100", 80), fakeoa.Ladder("NIFTY", "BFO", expiry29, "10000", "50", 40))
+	onDeskOf(t, contracts, nil, func(b *bench) {
+		b.Watch(Needs{Chain: &ChainNeed{Underlying: nifty, Expiry: expiry29, Strikes: 50, All: true}})
+		s := b.after(5 * time.Second)
+		if wrong := foreign(s.Chain, expiry29); len(s.Chain.Rows) != 60 || len(wrong) != 0 || s.Chain.Incomplete {
+			t.Errorf("%d rows, not of this chain: %v", len(s.Chain.Rows), wrong)
+		}
+	})
+}
+
+// Nor does it matter what a server sends that does not keep to what it was asked for.
+func TestListOfAnotherChain(t *testing.T) {
+	row := func(symbol, exchange, typ, strike string) string {
+		return fmt.Sprintf(`{"symbol":%q,"exchange":%q,"instrumenttype":%q,"strike":%s,"expiry":"29-DEC-26","lotsize":65,"tick_size":0.05}`, symbol, exchange, typ, strike)
+	}
+	rows := []string{
+		row("NIFTY29DEC2618000CE", "NFO", "CE", "18000"), row("NIFTY29DEC2618050CE", "BFO", "CE", "18050"), row("NIFTY05JAN2718100CE", "NFO", "CE", "18100"),
+		row("BANKNIFTY29DEC2618150CE", "NFO", "CE", "18150"), row("NIFTY29DEC26FUT", "NFO", "FUT", "18200"), row("NIFTY", "NSE_INDEX", "INDEX", "18250"),
+	}
+	onDeskOf(t, ladder(60, expiry29), func(s *fakeoa.Server, _ *Config) {
+		s.Inject("/search", fakeoa.Fault{Status: http.StatusOK, Ignore: true, Body: `{"status":"success","data":[` + strings.Join(rows, ",") + `]}`})
+	}, func(b *bench) {
+		b.Watch(Needs{Chain: every})
+		if c := b.after(5 * time.Second).Chain; c.Listed != 1 || !c.Incomplete || len(c.Rows) != 52 || !c.Rows[0].Strike.Equal(dec("18000")) || len(foreign(c, expiry29)) != 0 {
+			t.Errorf("%d listed, not of this chain: %v", c.Listed, foreign(c, expiry29))
+		}
+	})
+}
+
+// The server sends at most 500. What is there is shown, and never as if it were all.
+func TestLongListOfStrikes(t *testing.T) {
+	onDeskOf(t, ladder(300, expiry29), nil, func(b *bench) {
+		b.Watch(Needs{Chain: every})
+		s := b.after(5 * time.Second)
+		if c := s.Chain; !c.Incomplete || len(c.Rows) != 250 || !inOrder(c) || c.Width != 50 {
+			t.Errorf("%d rows of 300, not all: %t", len(c.Rows), c.Incomplete)
+		}
+		if n := b.during(10*time.Minute, "/search"); n != 1 { // two minutes after the login
+			t.Errorf("%d searches more", n)
+		}
+	})
+	// A server with a lower limit does not say so. The contracts of the chain that are
+	// missing in the list do.
+	onDeskOf(t, ladder(214, expiry29), func(s *fakeoa.Server, _ *Config) {
+		s.Behave(func(b *fakeoa.Behavior) { b.SearchMost = 40 })
+	}, func(b *bench) {
+		b.Watch(Needs{Chain: every})
+		if c := b.after(5 * time.Second).Chain; !c.Incomplete || len(c.Rows) != 20+101 || c.Listed != 20 || !inOrder(c) {
+			t.Errorf("%d rows, %d listed, not all: %t", len(c.Rows), c.Listed, c.Incomplete)
+		}
+	})
+}
+
+// Whether the list was cut can be told from its order.
+func TestListWithForeignRowsIsWhole(t *testing.T) {
+	named := func(prefix string, count int) (found []market.Instrument) {
+		for range count {
+			found = append(found, market.Instrument{Ref: market.Ref{Exchange: "NFO", Symbol: prefix + "29DEC2624500CE"}})
+		}
+		return found
+	}
+	for name, test := range map[string]struct {
+		found []market.Instrument
+		cut   bool
+	}{
+		"few":                            {named("NIFTY", 499), false},
+		"none":                           {nil, false},
+		"as many as the server sends":    {named("NIFTY", 500), true},
+		"others after them":              {slices.Concat(named("NIFTY", 480), named("BANKNIFTY", 20)), false},
+		"others before them":             {slices.Concat(named("BANKNIFTY", 20), named("NIFTY", 480)), true},
+		"others between them":            {slices.Concat(named("NIFTY", 200), named("BANKNIFTY", 20), named("NIFTY", 280)), true},
+		"no order, and others at an end": {slices.Concat(named("NIFTY", 200), named("BANKNIFTY", 20), named("NIFTY", 270), named("BANKNIFTY", 10)), true},
+		"only others":                    {named("BANKNIFTY", 500), true},
+	} {
+		if got := maybeCut(test.found, "NIFTY29DEC26"); got != test.cut {
+			t.Errorf("%s: cut is %t", name, got)
+		}
+	}
+	contracts := slices.Concat(ladder(214, expiry29), fakeoa.Ladder("BANKNIFTY", "NFO", expiry29, "19000", "100", 80))
+	onDeskOf(t, contracts, nil, func(b *bench) {
+		b.Watch(Needs{Chain: every})
+		if c := b.after(5 * time.Second).Chain; c.Incomplete || len(c.Rows) != 214 {
+			t.Errorf("%d rows, not all: %t", len(c.Rows), c.Incomplete)
+		}
+	})
+}
+
+// The exchange has added strikes since the list was read.
+func TestListWithoutAContract(t *testing.T) {
+	onDeskOf(t, ladder(214, expiry29), func(s *fakeoa.Server, _ *Config) {
+		s.Behave(func(b *fakeoa.Behavior) { b.SearchMost = 2 * 111 }) // up to the money
+	}, func(b *bench) {
+		b.Watch(Needs{Chain: every})
+		c := b.after(5 * time.Second).Chain
+		if !c.Incomplete || len(c.Rows) != 161 || !inOrder(c) || c.Rows[160].Call == nil || c.Rows[160].Call.Far {
+			t.Errorf("%d rows, not all: %t", len(c.Rows), c.Incomplete)
+		}
+		if n := b.during(50*time.Second, "/search"); n != 0 {
+			t.Errorf("asked again %d times in the first minute", n)
+		}
+		if n := b.during(5*time.Minute, "/search"); n != 5 {
+			t.Errorf("asked again %d times in 5 minutes", n)
+		}
+		b.server.Behave(func(b *fakeoa.Behavior) { b.SearchMost = 0 })
+		if c := b.after(70 * time.Second).Chain; c.Incomplete || len(c.Rows) != 214 {
+			t.Errorf("in the end %d rows, not all: %t", len(c.Rows), c.Incomplete)
+		}
+		if n := b.during(10*time.Minute, "/search"); n != 0 {
+			t.Errorf("then it asked %d times more", n)
+		}
+	})
+}
+
+func TestListFails(t *testing.T) {
+	apart := func(b *bench) (waits []time.Duration) {
+		requests := b.server.Requests("/search")
+		for i := range requests[1:] {
+			waits = append(waits, requests[i+1].At.Sub(requests[i].At).Round(time.Second))
+		}
+		return waits
+	}
+	onDeskOf(t, ladder(214, expiry29), func(s *fakeoa.Server, _ *Config) {
+		s.Refuse("/search", http.StatusInternalServerError, "The list is not there")
+	}, func(b *bench) {
+		b.Watch(Needs{Chain: every})
+		if c := b.after(35 * time.Second).Chain; len(c.Rows) != 101 || c.Listed != 0 || c.Problem != "" || c.Names.Problem != "The list is not there" || !c.Names.At.IsZero() {
+			t.Errorf("%d rows, %d listed, %+v", len(c.Rows), c.Listed, c.Names)
+		}
+		if waits := apart(b); !slices.Equal(waits, []time.Duration{10 * time.Second, 10 * time.Second, 10 * time.Second}) {
+			t.Errorf("tried again after %v", waits)
+		}
+		b.server.Refuse("/search", 0, "")
+		if c := b.after(11 * time.Second).Chain; len(c.Rows) != 214 || c.Names.Problem != "" {
+			t.Errorf("%d rows, %+v", len(c.Rows), c.Names)
+		}
+		// One that is there stays when reading it again fails.
+		b.server.Refuse("/search", http.StatusInternalServerError, "The list is not there")
+		if c := b.after(62 * time.Minute).Chain; len(c.Rows) != 214 || c.Listed != 214 || c.Names.Problem == "" {
+			t.Errorf("after an hour: %d rows, %d listed, %+v", len(c.Rows), c.Listed, c.Names)
+		}
+	})
+	onDeskOf(t, ladder(214, expiry29), func(s *fakeoa.Server, _ *Config) {
+		s.Refuse("/search", http.StatusTooManyRequests, "Rate limit exceeded")
+	}, func(b *bench) {
+		b.Watch(Needs{Chain: every})
+		b.after(150 * time.Second)
+		if waits := apart(b); len(waits) < 5 || !slices.Equal(waits[:5], []time.Duration{10 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, time.Minute}) {
+			t.Errorf("after refusals it tried again after %v", waits)
+		}
+	})
+	onDeskOf(t, ladder(214, expiry29), func(s *fakeoa.Server, _ *Config) {
+		s.Inject("/search", slices.Repeat([]fakeoa.Fault{{Status: http.StatusOK, Ignore: true, Body: `{"status":"success","message":"No matching symbols found","data":[]}`}}, 3)...)
+	}, func(b *bench) {
+		b.Watch(Needs{Chain: every})
+		if c := b.after(130 * time.Second).Chain; len(c.Rows) != 101 || c.Listed != 0 || c.Names.At.IsZero() || c.Names.Problem != "" {
+			t.Errorf("without names: %d rows, %d listed, %+v", len(c.Rows), c.Listed, c.Names)
+		}
+		if waits := apart(b); !slices.Equal(waits, []time.Duration{time.Minute, time.Minute}) {
+			t.Errorf("an empty list was read again after %v", waits)
+		}
+		if c := b.after(70 * time.Second).Chain; len(c.Rows) != 214 {
+			t.Errorf("in the end %d rows", len(c.Rows))
+		}
+	})
+}
+
+// The strikes and their prices are of use without the chain.
+func TestListWithoutAChain(t *testing.T) {
+	onDeskOf(t, ladder(214, expiry29, expiry05), func(s *fakeoa.Server, _ *Config) {
+		s.Refuse("/optionchain", http.StatusInternalServerError, "The broker did not answer")
+	}, func(b *bench) {
+		b.Watch(Needs{Chain: every})
+		if c := b.after(4 * time.Second).Chain; len(c.Rows) != 214 || c.Width != 0 || far(c) != 428 || !c.AtTheMoney.IsZero() || c.Problem != "The broker did not answer" {
+			t.Errorf("%d rows, %d on each side, %s at the money, problem %q", len(c.Rows), c.Width, c.AtTheMoney, c.Problem)
+		}
+		b.Watch(Needs{Chain: every, Prices: page(expiry29, 100, 120)})
+		if s := b.after(2 * time.Second); !s.Prices[step(expiry29, 110, market.Call)].Last.Equal(dec("210")) {
+			t.Errorf("no price: %+v", s.Prices)
+		}
+		b.server.Refuse("/optionchain", 0, "")
+		if c := b.after(20 * time.Second).Chain; len(c.Rows) != 214 || c.Width != 50 || far(c) != 2*(214-101) || !c.AtTheMoney.Equal(dec("24500")) {
+			t.Errorf("then %d rows, %d on each side, %d far", len(c.Rows), c.Width, far(c))
+		}
+		// The same with a list that is known already.
+		b.server.Refuse("/optionchain", http.StatusInternalServerError, "The broker did not answer")
+		b.Watch(Needs{Chain: &ChainNeed{Underlying: nifty, Expiry: expiry05, Strikes: 50, All: true}})
+		b.after(2 * time.Second)
+		b.Watch(Needs{Chain: every})
+		if c := b.after(2 * time.Second).Chain; len(c.Rows) != 214 || c.Width != 0 {
+			t.Errorf("back again there are %d rows, %d on each side", len(c.Rows), c.Width)
+		}
+	})
+}
+
+// A wide read that fails leaves the strikes and their prices, and the figures near the
+// money go on.
+func TestWideReadFailsWithAllStrikes(t *testing.T) {
+	onDeskOf(t, ladder(214, expiry29), nil, func(b *bench) {
+		b.Watch(Needs{Chain: every})
+		b.after(5 * time.Second)
+		b.server.Inject("/optionchain", fakeoa.Fault{Status: http.StatusInternalServerError, Body: `{"status":"error","message":"no"}`, Ignore: true})
+		s := b.after(time.Minute)
+		if c := s.Chain; len(c.Rows) != 214 || c.Width != 10 || far(c) != 2*(214-21) || c.Problem != "" || s.At.Sub(c.At) > 11*time.Second {
+			t.Errorf("%d rows, %d on each side, %d far, read %v ago, problem %q", len(c.Rows), c.Width, far(c), s.At.Sub(c.At), c.Problem)
+		}
+		// 50 on each side again is a wish of the trader, and is tried.
+		b.Watch(Needs{Chain: &ChainNeed{Underlying: nifty, Strikes: 50}})
+		if c := b.after(2 * time.Second).Chain; len(c.Rows) != 101 || c.Width != 50 {
+			t.Errorf("without all: %d rows, %d on each side", len(c.Rows), c.Width)
+		}
+	})
+	// Without a list the 101 rows of the last read are all there is.
+	onDeskOf(t, ladder(214, expiry29), func(s *fakeoa.Server, _ *Config) {
+		s.Refuse("/search", http.StatusInternalServerError, "no list")
+	}, func(b *bench) {
+		b.Watch(Needs{Chain: every})
+		b.after(5 * time.Second)
+		b.server.Inject("/optionchain", fakeoa.Fault{Status: http.StatusInternalServerError, Body: `{"status":"error","message":"no"}`, Ignore: true})
+		b.after(30 * time.Second)
+		if c := b.Snapshot().Chain; len(c.Rows) != 101 || c.Width != 50 || slices.Contains(numbers(b.chainReads())[1:], "10") {
+			t.Errorf("without a list: %d rows, asked for %v", len(c.Rows), numbers(b.chainReads()))
+		}
+	})
+}
+
+// Between 50 and all the server is asked for nothing it has not said already.
+func TestAllAndBack(t *testing.T) {
+	onDeskOf(t, ladder(214, expiry29), nil, func(b *bench) {
+		fifty := &ChainNeed{Underlying: nifty, Strikes: 50}
+		b.Watch(Needs{Chain: fifty})
+		b.after(3 * time.Second)
+		before := len(b.chainReads())
+		b.Watch(Needs{Chain: every})
+		if c := b.after(700 * time.Millisecond).Chain; len(c.Rows) != 214 {
+			t.Errorf("all: %d rows", len(c.Rows))
+		}
+		b.Watch(Needs{Chain: fifty})
+		s := b.after(200 * time.Millisecond)
+		if c := s.Chain; len(c.Rows) != 101 || c.Listed != 0 || c.Incomplete || far(c) != 0 {
+			t.Errorf("50 again: %d rows, %d listed", len(c.Rows), c.Listed)
+		}
+		b.Watch(Needs{Chain: every})
+		if c := b.after(200 * time.Millisecond).Chain; len(c.Rows) != 214 || c.Names.At.IsZero() {
+			t.Errorf("all again: %d rows", len(c.Rows))
+		}
+		if len(b.chainReads()) != before || b.asked("/search") != 1 {
+			t.Errorf("%d chains and %d searches", len(b.chainReads())-before, b.asked("/search"))
+		}
+	})
+	// A known list does not come before the money, or the rows would jump.
+	onDeskOf(t, ladder(214, expiry29, expiry05), nil, func(b *bench) {
+		need := func(expiry market.Date, all bool) Needs {
+			return Needs{Chain: &ChainNeed{Underlying: nifty, Expiry: expiry, Strikes: 50, All: all}}
+		}
+		b.Watch(need(expiry29, true))
+		b.after(3 * time.Second)
+		b.Watch(need(expiry05, true))
+		b.after(3 * time.Second)
+		slowChains(b.server, 3*time.Second)
+		b.Watch(need(expiry29, true))
+		b.after(time.Second)
+		b.Watch(need(expiry29, false))
+		b.after(time.Second)
+		b.Watch(need(expiry29, true))
+		if c := b.after(500 * time.Millisecond).Chain; len(c.Rows) != 0 || !c.Busy {
+			t.Errorf("%d rows before the first read is there", len(c.Rows))
+		}
+		if c := b.after(1500 * time.Millisecond).Chain; len(c.Rows) != 214 || b.asked("/search") != 2 {
+			t.Errorf("then %d rows after %d searches", len(c.Rows), b.asked("/search"))
+		}
+	})
+}
+
+// A coin has fractional strikes, lots and prices, at an exchange that never closes.
+func TestCryptoStrikes(t *testing.T) {
+	coin := market.Ref{Exchange: "CRYPTO", Symbol: "XRP"}
+	contracts := append(fakeoa.ContractsFrom(), fakeoa.Ladder("XRP", "CRYPTO", expiry29, "0.5", "0.025", 140)...)
+	for i := range contracts {
+		if contracts[i].Exchange == "CRYPTO" && contracts[i].Strike.IsPositive() {
+			contracts[i].LotSize, contracts[i].TickSize, contracts[i].Start = dec("0.1"), dec("0.0001"), dec("0.0375")
+		}
+	}
+	onDeskOf(t, contracts, nil, func(b *bench) {
+		need := &ChainNeed{Underlying: coin, Strikes: 50, All: true}
+		last := market.Ref{Exchange: "CRYPTO", Symbol: "XRP29DEC263.975PE"}
+		b.Watch(Needs{Chain: need, Prices: []market.Ref{last}})
+		s := b.after(5 * time.Second)
+		c := s.Chain
+		if len(c.Rows) != 140 || c.Incomplete || !inOrder(c) || !c.Rows[139].Strike.Equal(dec("3.975")) {
+			t.Fatalf("%d rows, not all: %t", len(c.Rows), c.Incomplete)
+		}
+		if in := c.Rows[139].Put.Instrument; in.Ref != last || !in.LotSize.Equal(dec("0.1")) || !in.TickSize.Equal(dec("0.0001")) || !c.Rows[139].Put.Far {
+			t.Errorf("the last strike has %+v", in)
+		}
+		if p := s.Prices[last]; !p.Last.Equal(dec("0.0375")) || p.Volume.Valid && p.Volume.Decimal.IsNegative() {
+			t.Errorf("its price is %+v", p)
 		}
 	})
 }

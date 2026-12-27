@@ -68,7 +68,7 @@ func (s *Snapshot) Redacted() *Snapshot {
 	out.Search.Problem = hidden(s.Search.Problem)
 	if s.Chain != nil {
 		chain := *s.Chain
-		chain.Read = chain.redacted()
+		chain.Read, chain.Names = chain.redacted(), chain.Names.redacted()
 		out.Chain = &chain
 	}
 	return &out

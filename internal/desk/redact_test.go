@@ -110,7 +110,7 @@ func when(yes bool, path string) []string {
 // the test, so that whoever adds one decides.
 var private = []string{
 	"Server.Message", "Server.Broker", "Feed.Message",
-	"Prices.Problem", "Depth.Read.Problem", "Charts.Read.Problem", "Chain.Read.Problem",
+	"Prices.Problem", "Depth.Read.Problem", "Charts.Read.Problem", "Chain.Read.Problem", "Chain.Names.Problem",
 	"Unknown", "Intervals.Read.Problem", "Search.Problem",
 	"Positions.Read.Problem", "Positions.Rows.Position.Quantity", "Positions.Rows.Position.AveragePrice",
 	"Positions.Rows.Position.PnL", "Positions.Rows.Position.Multiplier", "Positions.Rows.Profit", "Positions.Rows.Problem",

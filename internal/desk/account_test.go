@@ -341,7 +341,7 @@ func TestAnotherBroker(t *testing.T) {
 		cfg.Gateway = client
 		s.SetGTTSupport(false)
 	}, func(b *bench) {
-		b.Watch(Needs{Topics: TopicGTTs, Details: []market.Ref{fakeoa.Call}})
+		b.Watch(Needs{Topics: TopicGTTs, Details: []market.Ref{fakeoa.Call}, Chain: every})
 		b.Search("abc")
 		s := b.after(5 * time.Second)
 		if s.Server.Broker != "one" || !s.GTTs.Unsupported || s.Instruments[fakeoa.Call].Symbol == "" || len(s.Search.Results) != 1 {
@@ -354,8 +354,8 @@ func TestAnotherBroker(t *testing.T) {
 		if s.Server.Broker != "two" || s.GTTs.Unsupported || s.GTTs.At.IsZero() {
 			t.Errorf("got %+v and standing orders %+v", s.Server, s.GTTs)
 		}
-		if b.asked("/symbol") != details+1 || b.asked("/search") != searches+1 || s.Instruments[fakeoa.Call].Symbol == "" || len(s.Search.Results) != 1 {
-			t.Errorf("the rest is not read again: %v and %+v", s.Instruments, s.Search)
+		if b.asked("/symbol") != details+1 || b.asked("/search") != searches+2 || s.Chain.Listed != 21 || s.Instruments[fakeoa.Call].Symbol == "" || len(s.Search.Results) != 1 {
+			t.Errorf("the rest is not read again: %v, %+v and %d strikes", s.Instruments, s.Search, s.Chain.Listed)
 		}
 	})
 }

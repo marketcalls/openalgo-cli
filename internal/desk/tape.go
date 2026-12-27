@@ -108,7 +108,7 @@ func (c *core) settled() []stream.Subscription {
 	}
 	var now, waiting []stream.Subscription
 	for _, sub := range c.needs.Subscriptions() {
-		if _, leg := c.chain.legs[sub.Ref]; leg && !c.refs[sub.Ref] && !hurried(sub.Ref) {
+		if c.chain.leg(sub.Ref) && !c.refs[sub.Ref] && !hurried(sub.Ref) {
 			waiting = append(waiting, sub)
 		} else {
 			now = append(now, sub)
@@ -451,8 +451,8 @@ func (c *core) gotQuote(ref market.Ref, found map[market.Ref]trade.FullQuote, se
 	}
 	p.misses, p.dayAt = 0, sent
 	p.Open, p.High, p.Low, p.Close = q.Open, q.High, q.Low, q.Close
-	if q.OpenInterest.Valid {
-		p.OpenInterest = q.OpenInterest
+	if q.OpenInterest.Valid && p.InterestAt.Before(sent) {
+		p.OpenInterest, p.InterestAt = q.OpenInterest, sent
 	}
 	if (q.Bid.IsPositive() || q.Ask.IsPositive()) && p.bookAt.Before(sent) {
 		p.Bid, p.Ask, p.bookAt = q.Bid, q.Ask, c.now

@@ -63,6 +63,9 @@ type ChainNeed struct {
 	Expiry market.Date
 	// Strikes is how many to read on each side of the money, from 1 to 50.
 	Strikes int
+	// All wants every strike that the expiry has. Those far from the money have no Greeks.
+	// Strikes is then not used.
+	All bool
 }
 
 // Merge makes one list from those of all panels on screen: without doubles, in a

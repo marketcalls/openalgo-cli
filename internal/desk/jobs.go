@@ -85,6 +85,7 @@ type jobs struct {
 	details, heldDetails, listDetails             *job
 	hours, pastHours, intervals                   *job
 	quotes, depth, expiries, chain, history, find *job
+	strikes                                       *job
 }
 
 func newJobs(c *core) jobs {
@@ -115,6 +116,7 @@ func newJobs(c *core) jobs {
 		depth:    &job{name: "depth", lane: LaneScreen},
 		expiries: &job{name: "expiries", lane: LaneScreen, every: retryAfter},
 		chain:    &job{name: "option chain", lane: LaneSlow, every: ChainEvery, heavy: true, read: &c.chain.Read},
+		strikes:  &job{name: "strikes", lane: LaneSlow, every: retryAfter, read: &c.chain.Names},
 		history:  &job{name: "history", lane: LaneSlow},
 		find:     &job{name: "search", lane: LaneScreen},
 	}
@@ -123,7 +125,7 @@ func newJobs(c *core) jobs {
 func (j *jobs) all() []*job {
 	return []*job{
 		j.positions, j.probe, j.broker, j.orders, j.trades, j.holdings, j.funds, j.gtts, j.strategies, j.runs, j.events, j.lastModes,
-		j.details, j.heldDetails, j.listDetails, j.hours, j.pastHours, j.intervals, j.quotes, j.depth, j.expiries, j.chain, j.history, j.find,
+		j.details, j.heldDetails, j.listDetails, j.hours, j.pastHours, j.intervals, j.quotes, j.depth, j.expiries, j.chain, j.strikes, j.history, j.find,
 	}
 }
 
@@ -460,12 +462,13 @@ func (c *core) changeBroker() {
 	searched := c.library.search.Text
 	c.library = newLibrary()
 	c.library.search = newSearch(searched, c.now)
-	c.chain.expiries = map[market.Ref]*expiryList{}
+	c.chain.expiries, c.chain.names = map[market.Ref]*expiryList{}, map[chainKey]*strikeList{}
 	for _, j := range []*job{
-		c.jobs.gtts, c.jobs.details, c.jobs.heldDetails, c.jobs.listDetails, c.jobs.hours, c.jobs.pastHours, c.jobs.intervals, c.jobs.expiries, c.jobs.find,
+		c.jobs.gtts, c.jobs.details, c.jobs.heldDetails, c.jobs.listDetails, c.jobs.hours, c.jobs.pastHours, c.jobs.intervals, c.jobs.expiries, c.jobs.strikes, c.jobs.find,
 	} {
 		c.drop(j) // what is on its way is from the last one
 	}
+	c.layRows()
 }
 
 // refresh makes books due now.
