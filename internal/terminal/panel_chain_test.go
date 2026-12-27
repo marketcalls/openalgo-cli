@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/marketcalls/openalgo-cli/internal/alert"
 	"github.com/marketcalls/openalgo-cli/internal/desk"
+	"github.com/marketcalls/openalgo-cli/internal/fakeoa"
 	"github.com/marketcalls/openalgo-cli/internal/market"
 	"github.com/marketcalls/openalgo-cli/internal/prefs"
 	"github.com/marketcalls/openalgo-cli/internal/ticket"
@@ -970,4 +971,53 @@ func TestChainNote(t *testing.T) {
 	h.f.Desk = h.f.Desk.Redacted()
 	lacks(t, h.view(), reason)
 	wants(t, h.view(), "no list of strikes: "+desk.Hidden)
+}
+
+// The whole program with more strikes than the server sends for one search, in small
+// windows: from the first 10 to all of them, on to one far from the money, and an order for
+// exactly that one.
+func TestAllStrikesInTheProgram(t *testing.T) {
+	expiry := market.Date{Year: 2026, Month: time.December, Day: 29}
+	contracts := append(fakeoa.ContractsFrom(), fakeoa.Ladder("NIFTY", "NFO", expiry, "19000", "50", 300)...)
+	for _, size := range [][2]int{{80, 24}, {110, 40}} {
+		onServerOf(t, contracts, size[0], size[1], func(l *live) {
+			l.chain()
+			l.has("10 each side")
+			l.server.Behave(func(b *fakeoa.Behavior) { b.Queue = 20 * time.Millisecond })
+			for range 9 {
+				l.tap("]")
+			}
+			l.wait(500 * time.Millisecond)
+			l.has("maybe not all") // the names are there before the figures
+			l.wait(10 * time.Second)
+			l.has("maybe not all")
+			l.hasNot("Greeks for")
+			l.tap("g")
+			l.has("maybe not all", "Greeks for 50 each side", "24,500*|")
+
+			l.tap("end")
+			l.wait(3 * time.Second)
+			far := option(31450, market.Call) // the last of 250 strikes
+			l.has("31,450 |", far.Symbol+"  bid ", "no Greeks", "maybe not all")
+			l.tap("b")
+			l.wait(time.Second)
+			l.has("New BUY order", far.Symbol)
+			l.tap("enter")
+			l.confirm(far.Symbol)
+			l.sent("/placeorder")
+			if orders := l.server.Orders(trade.ModeLive); orders[len(orders)-1].Ref != far {
+				t.Errorf("the order is for %v", orders[len(orders)-1].Ref)
+			}
+
+			l.tap("m", "[")
+			l.wait(5 * time.Second)
+			l.has("50 each side", "24,500*|")
+			l.hasNot("maybe not all")
+			for _, r := range l.server.Requests("/optionchain") {
+				if _, there := r.Body["strike_count"]; !there {
+					t.Error("the whole chain was asked for")
+				}
+			}
+		})
+	}
 }
