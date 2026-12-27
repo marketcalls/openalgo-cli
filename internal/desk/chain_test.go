@@ -226,6 +226,46 @@ func TestOldBidAndAskAreNotLive(t *testing.T) {
 	})
 }
 
+// At a slow broker a quote can be asked for before a row leaves the screen, and be answered
+// after it has come back. It then says what the price was, and not what it is.
+func TestLateQuoteIsNotOfNow(t *testing.T) {
+	for _, bookOnly := range []bool{false, true} {
+		row := step(expiry29, 200, market.Call)
+		before, now := fakeoa.Price{Last: dec("212"), Bid: dec("211"), Ask: dec("213")}, fakeoa.Price{Last: dec("222"), Bid: dec("221"), Ask: dec("223")}
+		if bookOnly {
+			before.Last, now.Last = decimal.Zero, decimal.Zero
+		}
+		onDeskOf(t, ladder(214, expiry29), func(s *fakeoa.Server, _ *Config) {
+			quietStart(s, nil)
+			s.SetPrice(row, before)
+		}, func(b *bench) {
+			b.Watch(Needs{Chain: every})
+			b.pass(3)
+			b.server.Inject("/multiquotes", fakeoa.Slow(20*time.Second), fakeoa.Slow(3*time.Second))
+			b.Watch(Needs{Chain: every, Prices: []market.Ref{row}})
+			b.pass(1) // it is asked for
+			b.Watch(Needs{Chain: every})
+			b.pass(9)
+			b.server.SetPrice(row, now) // nobody sees that
+			b.Watch(Needs{Chain: every, Prices: []market.Ref{row}})
+			if got := b.pass(9).Prices[row]; got.Ask.IsPositive() {
+				t.Fatalf("the answer is there already: %+v", got)
+			}
+			s := b.pass(2) // the answer to the first request
+			if got := s.Prices[row]; !got.Ask.Equal(before.Ask) || !got.Stale || s.At.Sub(got.At) < 19*time.Second {
+				t.Errorf("only bid and ask %t: a price of 20 seconds ago is %+v at %v", bookOnly, got, s.At)
+			}
+			s = b.pass(4) // and to the next one, which does not wait
+			if got := s.Prices[row]; !got.Ask.Equal(now.Ask) || got.Stale || s.At.Sub(got.At) > 3*time.Second {
+				t.Errorf("only bid and ask %t: then it is %+v at %v", bookOnly, got, s.At)
+			}
+			if got := b.pass(20).Prices[row]; got.Stale {
+				t.Errorf("only bid and ask %t: later it is %+v", bookOnly, got)
+			}
+		})
+	}
+}
+
 // While the trader scrolls, most rows are gone again before their price could be here.
 func TestScrollAsksForWhatIsLeft(t *testing.T) {
 	need := &ChainNeed{Underlying: nifty, Strikes: 50}

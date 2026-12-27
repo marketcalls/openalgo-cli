@@ -460,23 +460,27 @@ func (c *core) gotQuote(ref market.Ref, found map[market.Ref]trade.FullQuote, se
 		p.misses++
 		return
 	}
+	at := c.now
+	if sent.Before(p.since) {
+		at = sent // it says nothing about the time since the row came back on screen
+	}
 	p.misses, p.dayAt = 0, sent
 	p.Open, p.High, p.Low, p.Close = q.Open, q.High, q.Low, q.Close
 	if q.OpenInterest.Valid && p.InterestAt.Before(sent) {
 		p.OpenInterest, p.InterestAt = q.OpenInterest, sent
 	}
 	if (q.Bid.IsPositive() || q.Ask.IsPositive()) && p.bookAt.Before(sent) {
-		p.Bid, p.Ask, p.bookAt = q.Bid, q.Ask, c.now
+		p.Bid, p.Ask, p.bookAt = q.Bid, q.Ask, at
 	}
 	if !q.Last.IsPositive() || p.Source == SourceLive && p.At.After(sent) {
 		c.widen(ref, p)
 		return // the live price is newer
 	}
-	p.Last, p.Source, p.At = q.Last, SourceQuote, c.now
+	p.Last, p.Source, p.At = q.Last, SourceQuote, at
 	if q.Volume.Valid {
 		p.Volume = q.Volume
 	}
-	c.tellPrice(ref, q.Last, c.now)
+	c.tellPrice(ref, q.Last, at)
 }
 
 // readDepth reads the order books that the price connection does not carry, and
