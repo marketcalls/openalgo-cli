@@ -58,7 +58,25 @@ func (p *reportsPanel) Actions() []Action {
 			}
 		},
 	}
-	return append([]Action{dismiss}, sheetActions(PanelReports, p.move)...)
+	halt := Action{
+		ID: "reports.halt", Name: "Send nothing more of a cancel all", Keys: []string{"x"},
+		Ready: func(f Frame) (bool, string) {
+			r, ok := p.picked(f)
+			switch {
+			case !ok:
+				return false, "choose a report first"
+			case !r.Waits():
+				return false, "nothing of it is still to be sent"
+			}
+			return true, ""
+		},
+		Run: func(h Host, f Frame) {
+			if r, ok := p.picked(f); ok {
+				h.Tickets().Halt(r.ID)
+			}
+		},
+	}
+	return append([]Action{dismiss, halt}, sheetActions(PanelReports, p.move)...)
 }
 
 func (p *reportsPanel) move(f Frame, by int) { p.cursor.move(reportsKeys(f), by) }
@@ -130,13 +148,15 @@ func (p *reportsPanel) lines(f Frame) []reportsLine {
 	return lines
 }
 
-// reportsStates has a word for each state, how much it matters, and what it means
-// for when the report has no sentence of its own.
-var reportsStates = map[ticket.ReportState]struct {
+// reportState is the word for a state, how much it matters, and what it means for when the
+// report has no sentence of its own.
+type reportState struct {
 	word  string
 	level ticket.Level
 	means string
-}{
+}
+
+var reportsStates = map[ticket.ReportState]reportState{
 	ticket.Sending:        {"SENDING", ticket.LevelNote, "There is no answer yet."},
 	ticket.Accepted:       {"ACCEPTED", ticket.LevelNote, "The order book says what follows."},
 	ticket.Queued:         {"NOT PLACED", ticket.LevelWarning, "It waits for approval in OpenAlgo and will run in the mode OpenAlgo is in when it is approved, LIVE included."},
@@ -151,9 +171,16 @@ var reportsStates = map[ticket.ReportState]struct {
 	ticket.Partly:         {"PARTLY PLACED", ticket.LevelMustAccept, "Some of its orders were not placed. The lines below say which."},
 }
 
+func stateOf(r ticket.Report) reportState {
+	if r.Lines != nil {
+		return runStates[r.State]
+	}
+	return reportsStates[r.State]
+}
+
 // reportsOutcome says what became of one request.
 func reportsOutcome(f Frame, r ticket.Report) []string {
-	state := reportsStates[r.State]
+	state := stateOf(r)
 	style := map[ticket.Level]lipgloss.Style{ticket.LevelNote: f.Theme.Plain, ticket.LevelWarning: f.Theme.Warn, ticket.LevelMustAccept: f.Theme.Alarm}[state.level]
 	text := Flat(r.Text)
 	if text == "" || text == desk.Hidden {
@@ -171,10 +198,16 @@ func reportsOutcome(f Frame, r ticket.Report) []string {
 	if _, rest, ok := strings.Cut(text, ". "); ok && strings.EqualFold(text[:len(text)-len(rest)], state.word+". ") {
 		text = rest // the word is there already
 	}
+	if r.Waits() {
+		text += " Press x to send nothing more of it."
+	}
 	const indent = "    "
 	var lines []string
 	for _, line := range sheetWrap(state.word+"  "+text, f.Width-len(indent)) {
 		lines = append(lines, indent+style.Render(line))
+	}
+	for _, line := range reportsRun(f, r.Lines, f.Width-len(indent)) {
+		lines = append(lines, indent+line)
 	}
 	for i, leg := range r.Legs {
 		words := []string{strconv.Itoa(i + 1), Flat(leg.Symbol)}

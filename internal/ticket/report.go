@@ -34,12 +34,62 @@ type Report struct {
 	// after this request has closed the position in it. They can open a new one. It is
 	// 0 while the position is not closed or the books were not read since.
 	Left int
+	// Lines has one entry for each order of a CancelAll, in the order of its review, and is
+	// nil for every other request. Its State says for the whole: Sending while one is still
+	// to be sent or has no answer, Looking while the order book is read after that,
+	// Accepted when every order has ended without a fill, Partly when some have, and NotSent
+	// when none has. The orders that it cancels have no reports of their own.
+	Lines []SweepLine
 	// Astray warns that what became of this is not known and that the other account may
 	// have it. Text begins with it. It is "" where that cannot be.
 	Astray string
 	// Text is the outcome in a sentence for the trader.
 	Text string
 }
+
+// SweepLine is what became of one order of a CancelAll.
+type SweepLine struct {
+	// Order is its newest row in the order book.
+	Order trade.OrderRow
+	End   SweepEnd
+	// Reason says more about End, without a full stop. Private is true when it is a text
+	// of the server.
+	Reason  string
+	Private bool
+}
+
+// SweepEnd is how far one line is. The order book decides about it and not the answer
+// to the cancel.
+type SweepEnd uint8
+
+const (
+	// SweepWaiting: its turn has not come.
+	SweepWaiting SweepEnd = iota
+	// SweepSending: there is no answer yet.
+	SweepSending
+	// SweepChecking: there is an answer, and the order book is being read.
+	SweepChecking
+	// SweepCancelled: the order book shows it as cancelled.
+	SweepCancelled
+	// SweepBefore: it had ended before without being filled in full.
+	SweepBefore
+	// SweepFilled: it was filled in full before it could be cancelled.
+	SweepFilled
+	// SweepNotSent: no cancel was sent for it, or OpenAlgo refused it.
+	SweepNotSent
+	// SweepStillOpen: the order book still shows it as open after the answer.
+	SweepStillOpen
+	// SweepUnknown: nothing is certain. Show it like Unknown.
+	SweepUnknown
+	// SweepWrongMode: the cancel was taken in the other mode. Show it like WrongMode.
+	SweepWrongMode
+)
+
+// Good reports whether the order has ended without a fill at the end.
+func (e SweepEnd) Good() bool { return e == SweepCancelled || e == SweepBefore }
+
+// Over reports whether nothing more is found out about the line.
+func (e SweepEnd) Over() bool { return e > SweepChecking }
 
 // Followed is one order that was sent and what the order book says about it.
 type Followed struct {
@@ -116,6 +166,9 @@ type Entry struct {
 	// Astray is true when the server was in the other mode before the outcome was known,
 	// so that the orders may be in that account.
 	Astray bool `json:"astray,omitempty"`
+	// Sweep is true for the entry of a whole CancelAll, which is there until it is over. Line
+	// then says how far it is.
+	Sweep bool `json:"sweep,omitempty"`
 }
 
 // Sought is how an order is recognized in the order book. An order with another

@@ -20,6 +20,8 @@ func line(request Request, s *desk.Snapshot) string {
 		return fmt.Sprintf("change order %s to %s", r.Was.ID, orderLine(r.Order, s))
 	case Cancel:
 		return fmt.Sprintf("cancel order %s, %s %s %s", r.Order.ID, r.Order.Side, r.Order.Quantity, r.Order.Name())
+	case CancelAll:
+		return cancelAllLine(r)
 	case Close:
 		return strings.TrimSpace(fmt.Sprintf("close %s %s", r.Position.Name(), r.Position.Product))
 	case PlaceBasket:
@@ -42,6 +44,13 @@ func line(request Request, s *desk.Snapshot) string {
 		return fmt.Sprintf("stop strategy %s, run %d", r.Strategy.Name, r.Run.ID)
 	}
 	return ""
+}
+
+func cancelAllLine(r CancelAll) string {
+	if len(r.Orders) == 1 {
+		return "cancel the one open order"
+	}
+	return fmt.Sprintf("cancel all %d open orders", len(r.Orders))
 }
 
 // inWords formats a price of one contract, also before its details are known.

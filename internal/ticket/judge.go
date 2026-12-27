@@ -20,6 +20,7 @@ type openReview struct {
 	changes uint64 // desk.Server.ModeChanges when it began
 	// closing is true for a split that closes a whole position.
 	closing bool
+	list    sweepList // for a CancelAll
 
 	ctx            context.Context //nolint:containedctx // the reads for the cost end with the review
 	stop           context.CancelFunc
@@ -52,6 +53,7 @@ func (e *engine) Review(request Request) uint64 {
 		all := view.Instruments[split.Order.Ref].WholeLots(size.Abs())
 		r.closing = all.IsPositive() && split.Order.Side == trade.ClosingSide(size) && split.Order.Quantity.Equal(all)
 	}
+	r.list.had = view.Orders.Mode == r.Mode && len(openRows(view.Orders.Rows)) > 0
 	e.review = r
 	e.judge(r, view, now)
 	e.publish()
@@ -69,6 +71,8 @@ func inMode(request Request, mode trade.Mode) Request {
 	case Modify:
 		r.Order.Mode = mode
 		return r
+	case CancelAll:
+		return CancelAll{}
 	case PlaceBasket:
 		r.Legs = slices.Clone(r.Legs)
 		for i := range r.Legs {
@@ -138,10 +142,14 @@ func (e *engine) judge(r *openReview, view *desk.Snapshot, now time.Time) {
 		}
 	}
 	problems, missing := e.refusals(r, view), []string(nil)
+	soon, lagging, late := false, "", map[string]Problem{}
+	if _, all := r.Request.(CancelAll); all && len(problems) == 0 {
+		turned = e.listOrders(r, view, now)
+		problems, late[theOrderBook] = r.list.problems(r.Request.(CancelAll)), r.list.tooLate()
+	}
 	if len(problems) == 0 {
 		problems, missing = check(r.Request, view)
 	}
-	soon, lagging, late := false, "", map[string]Problem{}
 	if len(problems) == 0 {
 		var more []string
 		more, soon = e.waitsFor(r, view, now)
@@ -178,9 +186,14 @@ func (e *engine) judge(r *openReview, view *desk.Snapshot, now time.Time) {
 		}
 	}
 
+	var unread []bookName
+	if _, all := r.Request.(CancelAll); all && !soon {
+		unread = e.unreadBooks(r, view)
+	}
 	_, order := r.Request.(Modify)
 	list := warnings(r.Request, situation{
 		desk: view, now: now, cost: r.Cost, waiting: waiting, earlier: e.orders(), unsureRun: e.unsureRun(r.Request), approval: e.approval, lagging: lagging,
+		sweep: r.list, unread: unread,
 		oldBook: order && !soon && (!e.readSince(orderBook, r.Mode, r.began) || now.Sub(view.Orders.At) > DetailsTime),
 	})
 	changed := turned || state != r.State
@@ -208,6 +221,9 @@ func (e *engine) refusals(r *openReview, view *desk.Snapshot) []Problem {
 		return []Problem{{Text: ErrHeld.Error()}}
 	case mode != nil:
 		return []Problem{{Text: mode.Error()}}
+	}
+	if _, all := r.Request.(CancelAll); all && e.sweeping() {
+		return []Problem{{Text: ErrSweeping.Error()}}
 	}
 	return nil
 }

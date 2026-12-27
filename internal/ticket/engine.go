@@ -55,6 +55,7 @@ type engine struct {
 
 	written        []Entry // what the journal was last asked to keep
 	unwritten      bool    // it could not
+	slowDisk       bool    // the last write took longer than saveTime, or still does
 	journalProblem string
 }
 
@@ -151,6 +152,11 @@ func (e *engine) step() {
 	}
 	e.giveUpOld(now)
 	for _, r := range e.sent {
+		if s := r.sweep; s != nil {
+			s.know(view)
+			s.sum(false)
+			continue
+		}
 		r.overall()
 		r.countLeft(view)
 		r.tell(view)
@@ -277,6 +283,9 @@ func (e *engine) publish() {
 		next.Switch = &change
 	}
 	for _, r := range e.sent {
+		if r.parent != nil {
+			continue // it is a line of its parent
+		}
 		report := r.Report
 		report.Legs, report.Found = slices.Clone(r.Legs), slices.Clone(r.Found)
 		for _, o := range r.orders {
@@ -333,12 +342,16 @@ func (e *engine) Confirm(id uint64) error {
 		return ErrBlocked
 	case r.State != Ready || e.run == nil:
 		return ErrNotReady
-	case now.Sub(r.ChangedAt) < GuardTime:
+	case now.Sub(r.ChangedAt) < Guard(r.Request):
 		return ErrTooEarly
 	case slices.ContainsFunc(r.Warnings, func(w Warning) bool { return w.Level == LevelMustAccept && !w.Accepted }):
 		return ErrNotAccepted
 	}
 	e.closeReview()
+	if all, sweeps := r.Request.(CancelAll); sweeps {
+		e.startSweep(r, all, view, now)
+		return nil
+	}
 	sent := e.confirmed(r, view, now)
 	e.sent = slices.Insert(e.sent, 0, sent)
 	e.makeRoom()
@@ -403,32 +416,35 @@ func (e *engine) confirmed(r *openReview, view *desk.Snapshot, now time.Time) *s
 
 // makeRoom removes the oldest report that may be removed, when there are too many.
 func (e *engine) makeRoom() {
-	for i := len(e.sent) - 1; i > 0 && len(e.sent) > KeepReports; i-- {
-		if !e.sent[i].open() {
-			e.remove(i)
+	reports := slices.DeleteFunc(slices.Clone(e.sent), func(r *sentRequest) bool { return r.parent != nil })
+	for i := len(reports) - 1; i > 0 && len(reports) > KeepReports; i-- {
+		if !reports[i].open() {
+			e.remove(reports[i])
+			reports = slices.Delete(reports, i, i+1)
 		}
 	}
 }
 
-// remove takes a report off the list. A full close still has to wait for its orders,
-// unless their outcome was never certain: then the trader has looked.
-func (e *engine) remove(i int) {
-	for _, o := range e.sent[i].orders {
+// remove takes a report off the list, with the cancels of a CancelAll. A full close still
+// has to wait for its orders, unless their outcome was never certain: then the trader has
+// looked.
+func (e *engine) remove(gone *sentRequest) {
+	for _, o := range gone.orders {
 		if o.placed() && !o.settled && !o.standing {
 			e.loose = append(e.loose, o)
 		}
 	}
-	e.sent = slices.Delete(e.sent, i, i+1)
+	e.sent = slices.DeleteFunc(e.sent, func(r *sentRequest) bool { return r == gone || r.parent == gone })
 }
 
 func (e *engine) Dismiss(id uint64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	i := slices.IndexFunc(e.sent, func(r *sentRequest) bool { return r.ID == id })
+	i := slices.IndexFunc(e.sent, func(r *sentRequest) bool { return r.ID == id && r.parent == nil })
 	if i < 0 || !e.sent[i].State.Ended() {
 		return
 	}
-	e.remove(i)
+	e.remove(e.sent[i])
 	e.publish()
 	e.poke()
 }
@@ -487,7 +503,7 @@ func (e *engine) save() error {
 	if same {
 		return nil
 	}
-	err := errors.New("this program failed while it wrote the list")
+	err, began := errors.New("this program failed while it wrote the list"), time.Now()
 	func() {
 		defer func() {
 			if fault := recover(); fault != nil {
@@ -498,7 +514,7 @@ func (e *engine) save() error {
 	}()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.journalProblem, e.unwritten = "", err != nil
+	e.journalProblem, e.unwritten, e.slowDisk = "", err != nil, time.Since(began) > saveTime
 	if err != nil {
 		e.journalProblem = err.Error()
 		e.log.Error("the journal cannot be written", "error", err)

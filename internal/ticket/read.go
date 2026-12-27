@@ -34,24 +34,31 @@ var errFault = errors.New("this program failed while it read")
 // lock held. The lock is held.
 func (e *engine) ask(ctx context.Context, read func(ctx context.Context) error, done func(err error)) {
 	e.background(func() {
-		err := e.cfg.Pace.Wait(ctx, desk.LaneAccount)
-		if err == nil {
-			err = errFault
-			func() {
-				defer func() {
-					if fault := recover(); fault != nil {
-						e.log.Error("a read failed", "reason", fmt.Sprint(fault), "stack", string(debug.Stack()))
-					}
-				}()
-				err = read(ctx)
-			}()
-			e.cfg.Pace.Done(desk.LaneAccount, err)
-		}
+		err := e.inTurn(ctx, read)
 		e.mu.Lock()
 		done(err)
 		e.mu.Unlock()
 		e.poke()
 	})
+}
+
+// inTurn does one read once it is its turn.
+func (e *engine) inTurn(ctx context.Context, read func(ctx context.Context) error) error {
+	err := e.cfg.Pace.Wait(ctx, desk.LaneAccount)
+	if err != nil {
+		return err
+	}
+	err = errFault
+	func() {
+		defer func() {
+			if fault := recover(); fault != nil {
+				e.log.Error("a read failed", "reason", fmt.Sprint(fault), "stack", string(debug.Stack()))
+			}
+		}()
+		err = read(ctx)
+	}()
+	e.cfg.Pace.Done(desk.LaneAccount, err)
+	return err
 }
 
 // want reads a book, unless a read is under way or the last one is less than
@@ -62,8 +69,32 @@ func (e *engine) want(name bookName, before time.Time, now time.Time) {
 		return
 	}
 	r.busy, r.asked = true, now
-	var read func(ctx context.Context) error
-	var use func()
+	read, use := e.book(name)
+	e.ask(e.run, read, func(err error) {
+		r.busy = false
+		if err == nil {
+			use()
+		}
+	})
+}
+
+// readBook reads a book now and waits for it, also after Run has begun to end. The lock is
+// not held.
+func (e *engine) readBook(ctx context.Context, name bookName) error {
+	e.mu.Lock()
+	e.reads[name].asked = time.Now()
+	read, use := e.book(name)
+	e.mu.Unlock()
+	err := e.inTurn(ctx, read)
+	if err == nil {
+		e.hold(use)
+	}
+	return err
+}
+
+// book returns how a book is read, and what is done with a good answer while the lock is
+// held.
+func (e *engine) book(name bookName) (read func(ctx context.Context) error, use func()) {
 	records := e.cfg.Records
 	switch name {
 	case orderBook:
@@ -106,12 +137,7 @@ func (e *engine) want(name bookName, before time.Time, now time.Time) {
 		}
 		use = func() { e.sawStrategies(b, list) }
 	}
-	e.ask(e.run, read, func(err error) {
-		r.busy = false
-		if err == nil {
-			use()
-		}
-	})
+	return read, use
 }
 
 // readSince reports whether a good read of a book in this mode began at or after a
@@ -138,12 +164,15 @@ func (e *engine) startReads(view *desk.Snapshot, now time.Time) {
 		for _, name := range e.needed(r, view) {
 			// The run, the size of a position and the order to change can be another one
 			// while the review is open.
-			if name == strategyBook || name == positionBook || modifies(r.Request) || !e.readSince(name, r.Mode, r.began) {
+			if keepsReading(r.Request, name) || !e.readSince(name, r.Mode, r.began) {
 				e.want(name, r.began, now)
 			}
 		}
 	}
 	for _, r := range e.sent {
+		if r.sweep != nil && !r.sweep.over {
+			e.want(orderBook, time.Time{}, now)
+		}
 		if r.State != Looking {
 			continue
 		}
@@ -185,6 +214,14 @@ func (e *engine) startReads(view *desk.Snapshot, now time.Time) {
 	}
 }
 
+// keepsReading reports whether a book is read again and again while a review is open.
+func keepsReading(request Request, name bookName) bool {
+	if _, all := request.(CancelAll); all {
+		return name == orderBook || name == positionBook
+	}
+	return name == strategyBook || name == positionBook || modifies(request)
+}
+
 // needed lists the books that a review wants from the time after it began.
 func (e *engine) needed(r *openReview, view *desk.Snapshot) []bookName {
 	mode := view.Server.Mode
@@ -209,6 +246,12 @@ func (e *engine) needed(r *openReview, view *desk.Snapshot) []bookName {
 		if noOrders {
 			return []bookName{orderBook}
 		}
+	case CancelAll:
+		list := []bookName{orderBook, positionBook, strategyBook}
+		if !view.GTTs.Unsupported {
+			list = append(list, gttBook)
+		}
+		return list
 	case PlaceGTT:
 		if !view.GTTs.Unsupported {
 			return []bookName{gttBook}
@@ -237,12 +280,17 @@ func (e *engine) waitsFor(r *openReview, view *desk.Snapshot, now time.Time) (mi
 			missing = append(missing, "the position book")
 		}
 		return missing, !since(orderBook) && now.Sub(r.began) < CostTime
+	case CancelAll:
+		if !r.list.made {
+			missing = append(missing, theOrderBook)
+		}
+		return missing, now.Sub(r.began) < CostTime && len(e.unreadBooks(r, view)) > 0
 	case Modify:
 		switch {
 		case !changesQuantity(request, view):
 			return nil, !since(orderBook) && now.Sub(r.began) < CostTime
 		case !since(orderBook) || now.Sub(e.booksOf.orders.At) > DetailsTime:
-			return []string{"the order book"}, false
+			return []string{theOrderBook}, false
 		}
 		// Once a part is filled the quantity must not be changed any more.
 		return nil, now.Sub(e.booksOf.orders.At) > bookTime
@@ -289,6 +337,8 @@ func orderNow(view *desk.Snapshot, id string) (row trade.OrderRow, there bool) {
 	}
 	return view.Orders.Rows[i], true
 }
+
+const theOrderBook = "the order book"
 
 // bookTime is how old the order book may be when the quantity of an order is changed, and
 // the list of standing orders when one of them is.

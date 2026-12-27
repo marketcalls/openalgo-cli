@@ -406,8 +406,8 @@ so they cannot differ. A test fails when two actions in one pane share a key.
 | Chart | `left` `right` step one candle, `pgup` `pgdown` twenty, `home` oldest, `end` follow the newest, `+` `-` further apart or closer, `i` `I` interval, `v` volume, `n` add an indicator, `x` remove one |
 | Chain | `up` `down` strike, `m` back to the money, `left` `right` call or put, `e` `E` expiry, `u` underlying, `[` `]` fewer or more strikes, `g` Greeks or bid and ask, `l` `L` add a leg |
 | Positions | `c` close the whole position, in pieces when it is above the freeze limit |
-| Orders | `m` change, `x` cancel, `f` open or all |
-| Sent from here | `d` dismiss |
+| Orders | `m` change, `x` cancel, `X` cancel all open orders, `f` open or all |
+| Sent from here | `d` dismiss, `x` send nothing more of a cancel all |
 | Standing orders | `n` new, `m` change, `x` cancel |
 | Alerts | `x` remove, `e` arm again, `t` test the messages |
 | Basket | `+` `-` lots, `t` buy or sell, `e` change, `n` product, `x` remove, `X` remove all, `enter` review |
@@ -476,8 +476,8 @@ have, such as the details of a long list, one a second.
 
 | Read | Every | Only while |
 |---|---|---|
-| positions, and with them the mode | 3 s, or 1 s during a ticket or an open question | always |
-| orders | 3 s | on screen, or a notice says that some are left after a close |
+| positions, and with them the mode | 3 s, or 1 s during a ticket, a review, a cancel all or an open question | always |
+| orders | 3 s, or 2 s while a cancel all runs and 1 s after its last answer | on screen, a cancel all runs, or a notice says that some are left after a close |
 | trades | 5 s | on screen |
 | funds | 10 s | on screen |
 | standing orders | 15 s | on screen, or a notice says that some are left after a close |
@@ -504,13 +504,14 @@ sends a request when nothing else can answer it: a search, a review, or `r`.
 2. **What was reviewed is what is sent.** The request is copied when the review begins
    and cannot be changed. Only cost and warnings arrive later.
 3. **One Enter sends at most one request, once.** No request is ever repeated, by any
-   part of the program.
+   part of the program. Cancelling all open orders is the one exception to the first half:
+   there one Enter sends at most one cancel for each order that the review has listed.
 4. **Enter has to be deliberate.** It does nothing in the first 300 ms, and again for
-   300 ms after a new warning appears. A held key, a key that arrives together with
-   others, and pasted text never confirm. Many terminals do not say whether a key is held.
-   There a second Enter confirms only after a pause of 2 seconds, or after another key,
-   because a slow repeat looks the same; the screen says so. The shell checks this, and
-   `ticket` checks the time again on its own.
+   300 ms after a new warning appears. For cancelling all it is 1.5 seconds. A held key, a
+   key that arrives together with others, and pasted text never confirm. Many terminals do
+   not say whether a key is held. There a second Enter confirms only after a pause of 2
+   seconds, or after another key, because a slow repeat looks the same; the screen says so.
+   The shell checks this, and `ticket` checks the time again on its own.
 5. **The mode is part of the review.** If the server changes its mode, or stops
    answering for 5 seconds, the review can no longer be confirmed, even if the mode comes
    back. Should an order still land in the other mode, that is an alarm that stays.
@@ -591,7 +592,38 @@ order to send from the ticket instead. Orders and
 standing orders for the same contract that are still open afterwards can open a new
 position. A notice then says how many there are and which keys show them. It stays until
 it is dismissed or none is left. Nothing is cancelled by itself: each cancel is a decision
-of the trader with a review of its own.
+of the trader with a review.
+
+**Cancelling all open orders** (`X` in Orders) is one review for up to 50 orders. The call of
+the server for this is not used: it also cancels what came after the review, and some brokers
+answer success when a part failed. So each order gets one ordinary cancel by its number.
+
+- **The list is made once**, from an order book that was asked for after the key was pressed,
+  and nothing is added to it afterwards. Orders that come later are counted in a warning. One
+  that ends meanwhile stays in the list and is told as ended. An empty order book is not
+  believed when orders were open a moment ago, because many brokers answer that when the read
+  has failed.
+- **What reduces a position comes last**, so that the stops are what is left if it ends in
+  the middle. When the positions are not known, every stop counts as one of these. The review
+  names the stops of open positions, and that needs `y`. It also says when strategies are
+  running, how many standing orders stay, and which of these could not be read.
+- **Enter works after 1.5 seconds and after every order was on screen**, and the question has
+  the word ALL and the number in it. `X` is one shift away from `x`, so the habit of `x` and
+  Enter must not cancel everything.
+- **One cancel after the other**, at least 250 ms apart, and 1 second once the server has
+  refused one. One that has no answer after 3 seconds does not hold back the next, but there
+  are never more than three of these. The rest is not sent after three refusals in a row, 90
+  seconds after Enter, when the mode changes or is not known, after `x` in "Sent from here", and
+  when the program ends.
+- **The order book decides what became of each order**, not the answer to the cancel. It is
+  read while this goes on, and for at most 10 seconds after the last answer. An order that was
+  filled before its cancel is always told, and so is one that is still open. What nobody knows
+  is UNKNOWN, and stays in the journal like any cancel without a certain answer.
+- **It is one report and one notice**, which change in place. It never goes on by itself after a
+  restart. Until it is over there is no second one, no switch of the mode and no way to the
+  scalper. Quitting says how many will not be sent.
+- **`Needs.Closely` is set** during the review and until it is over, and has to stay so. It is the
+  sign for heavy reads, such as a wide option chain, to keep out of the way of the cancels.
 
 **Standing orders with two triggers** need an extra key in live mode. Depending on the
 broker, they open a position at once, or leave the second side in place after the first
@@ -654,7 +686,7 @@ once. Each message is sent once; a failure is shown at the alert with the server
 |---|---|
 | `terminal/prefs.json` | watchlists, theme, the trader's own themes, workspace, chart and chain settings with the chosen expiry, privacy switch |
 | `terminal/alerts.json` | alerts |
-| `terminal/<account>-orders.json` | requests without a certain outcome |
+| `terminal/<account>-orders.json` | requests without a certain outcome, and how far a cancel all is that is not over |
 | `terminal/tui.log` | problems, without the API key; of a failed read only the kind and the HTTP status, since the text of the server can hold figures; a new one starts at 10 MB |
 | `scalp/<account>.lock` | the lock shared with the scalper |
 
@@ -666,8 +698,10 @@ request is written down before it leaves. If that fails or takes longer than a s
 new order or a change is not sent and the report says why: it must not leave at a price
 that nobody has seen. What only takes away an order or a position still goes, so a cancel,
 a close, its pieces and the stop of a strategy run, because a position that nobody can
-close is the greater risk. The screen then says that an order without an answer would be
-forgotten if the program ended. Nothing leaves later than 5 seconds after `enter`.
+close is the greater risk. Once a write has taken that long, these do not wait for the
+next one either, so that a slow disk does not hold back each cancel of a cancel all. The
+screen then says that an order without an answer would be forgotten if the program ended.
+Nothing leaves later than 5 seconds after `enter`.
 
 ## One window trades
 
@@ -707,8 +741,8 @@ hides the figures in the terminal. The first message of the scalper says so.
 that are on do not ring, and an order without a certain outcome is not looked for until the
 terminal is back. The message of an alert that is on its way is cut off. It also asks while
 the figures are hidden, because the scalper has no such switch. While an order is on its
-way, or the server is changing its mode, the scalper does not open, because the answer has
-to be seen. Without any of these it opens at once.
+way, a cancel all is not over, or the server is changing its mode, the scalper does not open,
+because the answer has to be seen. Without any of these it opens at once.
 
 **Keys that were meant for the other program do nothing.** What is typed between the two
 screens is not shown and is thrown away, and only Ctrl+C is a signal there. For one second
@@ -749,9 +783,9 @@ for orders and stops as when it was started by itself.
 | the computer slept | the price connection is opened again, and nothing that was pressed before counts |
 | a panel fails | its pane says so; the others go on, and orders are not affected |
 | the scalper opens | everything of the terminal ends first, and begins anew when it comes back |
-| the window is closed | requests on their way get their answer and are written down before the program ends |
+| the window is closed | requests on their way get their answer and are written down before the program ends; a cancel all sends nothing more, and what became of it is printed |
 | the program ends or the server is gone while a theme is only looked at | the one in use stays |
-| quit with an open question | it asks first, and names the orders |
+| quit with an open question | it asks first, and names the orders, or says how many a cancel all will not send |
 
 ## Testing
 
@@ -760,7 +794,8 @@ for orders and stops as when it was started by itself.
 - Indicators are checked against values worked out by hand from the stated formulas.
 - `desk` and `ticket` run against the server in memory (`internal/fakeoa`), which gets the
   missing calls in new files. Each of its faults is tried on each kind of order. The test
-  counts the requests: one confirmation, at most one.
+  counts the requests: one confirmation, at most one, and for a cancel all at most one for
+  each order.
 - One test runs a busy session for ten minutes of simulated time and checks that no
   second had more reads than the budget.
 - Every panel is drawn in several sizes, with and without data, and must fill its
@@ -779,13 +814,14 @@ for orders and stops as when it was started by itself.
 7. Only one window for each account can trade, and the scalper counts as one.
 8. Watchlists start empty, since no symbol exists on every server.
 9. The quantity of a partly filled order cannot be changed; cancel and place again.
-10. There is no "cancel all" and no "close all". The server's versions act on orders of
-    other programs too, and some brokers answer success when a part failed.
+10. All open orders can be cancelled at once, from a review that lists each of them, with one
+    request for each. The server's own call is not used: it also acts on what was not in the
+    review, and some brokers answer success when a part failed. There is no "close all".
 11. Alerts work only while the terminal is open. A message is not sent twice.
 12. Open interest and Greeks are as old as the last chain read, and say so.
 13. Where the terminal does not report held keys, a second Enter needs a pause of 2 seconds.
 14. A price that OpenAlgo rounded is never sent back; the trader types it again.
-15. Orders that are left after a close are named, and never cancelled by the program.
+15. Orders that are left after a close are named, and never cancelled by the program itself.
 16. A theme can change the background of the terminal window, but only when the trader has
     chosen it. The one at the first start leaves the window as it is.
 17. The scalper is a program of its own that the terminal opens and that comes back to it. It

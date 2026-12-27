@@ -9,7 +9,8 @@
 // The rules, in the order they matter:
 //
 //  1. Nothing is sent without a Review that was confirmed. One Confirm sends at
-//     most one request, and no request is ever sent again.
+//     most one request, or for CancelAll at most one for each order of its review,
+//     and no request is ever sent again.
 //  2. What is sent is exactly Review.Request. It cannot be changed: to change
 //     anything, drop the review and start another.
 //  3. A review belongs to one mode of the server. When the mode changes, even back
@@ -67,6 +68,9 @@ type Tickets interface {
 	// Dismiss removes a report from the list. It does nothing while the outcome is
 	// not known yet.
 	Dismiss(id uint64)
+	// Halt makes a CancelAll send nothing more. id is that of its report. The request
+	// that is on its way is not called back.
+	Halt(id uint64)
 
 	Switcher
 }
@@ -100,12 +104,17 @@ var (
 	ErrModeChanged = errors.New("OpenAlgo changed its mode, so nothing was sent; review the order again")
 	ErrModeUnknown = errors.New("it is not known whether OpenAlgo is in live or sandbox mode, so nothing was sent")
 	ErrHeld        = errors.New("another window on this computer trades this account")
+	ErrSweeping    = errors.New("the last cancel all is not over yet: look at its report first")
 )
 
 const (
 	// GuardTime is how long Confirm refuses after Review.ChangedAt, so that a key
 	// pressed for something else cannot confirm.
 	GuardTime = 300 * time.Millisecond
+	// SweepGuardTime is the same for CancelAll. Its key is one shift away from the one
+	// that cancels a single order, so the habit of pressing Enter after that one must
+	// not confirm it.
+	SweepGuardTime = 1500 * time.Millisecond
 	// CostTime is how long a review waits for margin and charges. After it, or once
 	// they failed, the order can be confirmed and the review says that its cost is
 	// not known: getting out of a position must not depend on an estimate.

@@ -43,6 +43,10 @@ type situation struct {
 	// lagging names an order that has ended although the position book does not show
 	// it, even after a long time.
 	lagging string
+	// sweep and unread are for a CancelAll: what is known about its list, and the books
+	// that did not come in time.
+	sweep  sweepList
+	unread []bookName
 }
 
 // warner collects the warnings of one review.
@@ -87,6 +91,8 @@ func warnings(request Request, s situation) []Warning {
 		w.order(r.Order, r.Was.ID)
 		w.changing(r)
 		w.warn(WarnDisclosed, LevelNote, "The order book does not say whether a part of the order was hidden. After the change all of it is shown to the market.")
+	case CancelAll:
+		w.cancellingAll(r)
 	case Close:
 		w.closing(r)
 	case PlaceBasket:

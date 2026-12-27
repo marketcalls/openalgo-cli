@@ -85,7 +85,11 @@ func (m *shell) notices(f Frame) (list []notice) {
 				add(leftNotice(f, r)) // says more than that the close went well
 				continue
 			}
-			add(reportNotice(f, r))
+			n := reportNotice(f, r)
+			if r.Lines != nil && !n.brief {
+				n.text += " Press " + workspaceKey(PanelReports) + " to see it."
+			}
+			add(n)
 		}
 	}
 	for _, a := range f.Alerts.Ringing() {
@@ -158,12 +162,15 @@ func reportNotice(f Frame, r ticket.Report) notice {
 	case ticket.Accepted, ticket.NothingToClose:
 		n.level, n.brief = ticket.LevelNote, true
 	}
+	if r.Running() {
+		n.level = ticket.LevelNote
+	}
 	what := reportWords[r.State]
-	if r.Text != "" && !f.Private {
+	if r.Text != "" && (!f.Private || r.Lines != nil) { // the text about many orders has nothing private then
 		what = Flat(r.Text)
 	}
 	// The word comes first: the end of a long line is cut.
-	n.text = reportsStates[r.State].word + "  " + strings.ToUpper(modeWord(ticket.ModeOf(r.Request, r.Mode))) + Flat(r.Line) + ": " + what
+	n.text = stateOf(r).word + "  " + strings.ToUpper(modeWord(ticket.ModeOf(r.Request, r.Mode))) + Flat(r.Line) + ": " + what
 	return n
 }
 
@@ -195,8 +202,8 @@ func leftNotice(f Frame, r ticket.Report) notice {
 	}
 	var keys []string
 	add := func(id PanelID, there bool) {
-		if at := slices.IndexFunc(Workspaces(), func(w Workspace) bool { return slices.Contains(w.Area.Panels(), id) }); there && at >= 0 {
-			keys = append(keys, Workspaces()[at].Key)
+		if key := workspaceKey(id); there && key != "" {
+			keys = append(keys, key)
 		}
 	}
 	add(PanelOrders, slices.ContainsFunc(f.Desk.Orders.Rows, func(o trade.OrderRow) bool {

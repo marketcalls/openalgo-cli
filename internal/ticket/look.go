@@ -71,11 +71,20 @@ func (e *engine) sawOrders(b trade.OrderRows) {
 			r.lookForChange(was, b, real)
 		case Cancel:
 			r.lookForCancel(was, b, real)
+		case CancelAll:
+			// See sweep.saw.
 		default:
 			e.match(r, false, b.Book, real, ids, func(o *sentOrder, i int) bool { return o.looksLike(b.Rows[i]) }, nil)
 		}
 	}
-	e.booksOf.orders = b
+	for _, r := range e.sent {
+		if r.sweep != nil {
+			r.sweep.saw(b)
+		}
+	}
+	if !b.SentAt.Before(e.booksOf.orders.SentAt) { // two reads can be under way
+		e.booksOf.orders = b
+	}
 }
 
 // sawGTTs is like sawOrders, for the standing orders.
@@ -287,7 +296,7 @@ func (e *engine) match(r *sentRequest, standing bool, read trade.Book, real bool
 func (e *engine) giveUpOld(now time.Time) {
 	mode := e.cfg.Desk.Snapshot().Server.Mode
 	for _, r := range e.sent {
-		if r.State != Looking {
+		if r.State != Looking || r.sweep != nil {
 			continue
 		}
 		if now.Sub(r.since) >= LookFor || r.old && mode != trade.ModeUnknown && mode != r.Mode {

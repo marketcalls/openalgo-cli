@@ -2,6 +2,7 @@ package ticket
 
 import (
 	"cmp"
+	"slices"
 
 	"github.com/marketcalls/openalgo-cli/internal/desk"
 	"github.com/marketcalls/openalgo-cli/internal/market"
@@ -16,8 +17,8 @@ import (
 // may be sent without showing it. What it loses are figures of the account: the
 // money available, the size and the value of the position a full close is about, order
 // numbers, and what an order to cancel or change has already done. Reports of earlier
-// orders lose everything but their contract, mode and state, and how many orders are
-// left open.
+// orders lose everything but their contract, mode and state, how many orders are left
+// open, and how many a CancelAll has cancelled.
 func (s *Snapshot) Redacted() *Snapshot {
 	out := *s
 	if s.HeldBy != nil {
@@ -49,18 +50,23 @@ func (s *Snapshot) Redacted() *Snapshot {
 	out.Reports = make([]Report, len(s.Reports))
 	for i, r := range s.Reports {
 		line := "an order"
-		switch r.Request.(type) {
+		switch request := r.Request.(type) {
 		case StartStrategy, StopStrategy:
 			line = "a strategy"
-		}
-		for n, ref := range Contracts(r.Request) {
-			if n == 0 {
-				line = ref.Name()
+		case CancelAll:
+			line = cancelAllLine(request)
+		default:
+			if refs := Contracts(request); len(refs) > 0 {
+				line = refs[0].Name()
 			}
 		}
 		out.Reports[i] = Report{
 			ID: r.ID, Line: line, Mode: ModeOf(r.Request, r.Mode), State: r.State, Astray: r.Astray, Text: cmp.Or(r.Astray, hidden(r.Text)), Left: r.Left,
 			Result: trade.OrderResult{Outcome: r.Result.Outcome, Mode: r.Result.Mode, SentAt: r.Result.SentAt, EndedAt: r.Result.EndedAt},
+		}
+		if r.Lines != nil {
+			out.Reports[i].Lines = redactedLines(r.Lines)
+			out.Reports[i].Text = out.Reports[i].sumUp()
 		}
 		for _, leg := range r.Legs {
 			out.Reports[i].Legs = append(out.Reports[i].Legs, trade.LegResult{Ref: leg.Ref, Outcome: leg.Outcome})
@@ -78,6 +84,22 @@ func (s *Snapshot) Redacted() *Snapshot {
 		out.Switch = &change
 	}
 	return &out
+}
+
+func redactedLines(lines []SweepLine) []SweepLine {
+	out := slices.Clone(lines)
+	for i := range out {
+		l := &out[i]
+		l.Order = redactedRow(l.Order)
+		switch {
+		case !l.Private:
+		case l.End == SweepCancelled:
+			l.Reason = "a part was filled before"
+		default:
+			l.Reason = hidden(l.Reason)
+		}
+	}
+	return out
 }
 
 // switchReasons says in the words of this program why a switch was refused, since the
@@ -108,6 +130,12 @@ func redactedRequest(request Request) Request {
 		return r
 	case Cancel:
 		r.Order = redactedRow(r.Order)
+		return r
+	case CancelAll:
+		r.Orders = slices.Clone(r.Orders)
+		for i := range r.Orders {
+			r.Orders[i] = redactedRow(r.Orders[i])
+		}
 		return r
 	case Close:
 		r.Position = trade.Position{Ref: market.Ref{Exchange: r.Position.Exchange, Symbol: r.Position.Symbol}, Product: r.Position.Product}

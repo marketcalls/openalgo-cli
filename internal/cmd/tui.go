@@ -248,6 +248,7 @@ func openTerminal(cmd *cobra.Command, signals context.Context, stopSignals func(
 	if err != nil {
 		log.Error("the screen ended", "error", err)
 	}
+	leftAt := time.Now()
 	if left.Scalper {
 		between.begin()
 		left.release = context.AfterFunc(signals, func() { between.close(); stopSignals() })
@@ -270,7 +271,7 @@ func openTerminal(cmd *cobra.Command, signals context.Context, stopSignals func(
 		err = errors.Join(err, problem)
 	}
 	var words strings.Builder
-	sayOpenOrders(&words, tickets.Snapshot(), settings.Get().Private)
+	sayOpenOrders(&words, tickets.Snapshot(), settings.Get().Private, leftAt)
 	if switching {
 		sayModeSwitch(&words, tickets.Snapshot().Switch)
 	}
@@ -342,14 +343,22 @@ func (p *part) end() error {
 	return <-p.ended
 }
 
-// sayOpenOrders names the orders whose outcome is not known when the program ends.
-func sayOpenOrders(w io.Writer, s *ticket.Snapshot, private bool) {
+// sayOpenOrders names the orders whose outcome is not known when the program ends, and says
+// how a cancel all ended after the trader had left the screen, at leftAt.
+func sayOpenOrders(w io.Writer, s *ticket.Snapshot, private bool, leftAt time.Time) {
 	if private {
 		s = s.Redacted()
 	}
 	for _, r := range s.Reports {
-		if !r.State.Ended() {
-			fmt.Fprintf(w, "It is not known what became of: %s. Look at the order book at your broker. The next start looks for it again.\n", terminal.WaitingFor(r))
+		switch what := terminal.WaitingFor(r); {
+		case !r.State.Ended():
+			fmt.Fprintf(w, "It is not known what became of: %s. Look at the order book at your broker. The next start looks for it again.\n", what)
+		case r.Lines != nil && r.Result.EndedAt.After(leftAt):
+			text := strings.ToUpper(what[:1]) + what[1:] + ": " + terminal.Flat(r.Text)
+			if r.State != ticket.Accepted {
+				text += " Look at your orders."
+			}
+			fmt.Fprintln(w, text)
 		}
 	}
 }

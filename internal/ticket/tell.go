@@ -48,6 +48,10 @@ func (r *sentRequest) tell(s *desk.Snapshot) {
 	switch {
 	case r.unwritten:
 		return // its text was written at the start
+	case r.sweep != nil:
+		return // see sweep.sum
+	case r.cut:
+		text = "The program ended before this was over. What came after that was not sent. Look at your orders and positions."
 	case len(r.orders) == 0:
 		text = r.tellChange()
 	case len(r.orders) == 1:

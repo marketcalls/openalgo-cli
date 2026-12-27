@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -139,16 +140,62 @@ func TestTUINamesOpenOrders(t *testing.T) {
 		{ID: 1, State: ticket.Accepted, Line: "BUY 1 DONE"}, {ID: 2, State: ticket.Looking, Line: "BUY 65 ABC\x1b[2J"},
 	}}
 	var out bytes.Buffer
-	sayOpenOrders(&out, s, false)
+	sayOpenOrders(&out, s, false, time.Now())
 	if got := out.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "BUY 65 ABC") || strings.Contains(got, "\x1b") {
 		t.Errorf("said %q", got)
 	}
 	s.Reports[1].Mode, s.Reports[1].Astray = trade.ModeSandbox, "It may be a real order in LIVE."
 	for _, private := range []bool{false, true} {
 		out.Reset()
-		sayOpenOrders(&out, s, private)
+		sayOpenOrders(&out, s, private, time.Now())
 		if got := out.String(); !strings.Contains(got, " in SANDBOX (It may be a real order in LIVE).") {
 			t.Errorf("said %q", got)
+		}
+	}
+}
+
+// A cancel all that was cut short says at the end what was not sent. What was over before
+// the trader left was on screen.
+func TestTUISaysHowACancelAllEnded(t *testing.T) {
+	left := time.Date(2026, 12, 24, 6, 0, 0, 0, time.UTC)
+	order := func(symbol string) trade.OrderRow {
+		return trade.OrderRow{Order: trade.Order{ID: "7001", Ref: market.Ref{Exchange: "NSE", Symbol: symbol}, Quantity: decimal.NewFromInt(130), Status: trade.OrderOpen}}
+	}
+	report := func(id uint64, state ticket.ReportState, ended time.Time, text string, lines ...ticket.SweepLine) ticket.Report {
+		var all ticket.CancelAll
+		for _, l := range lines {
+			all.Orders = append(all.Orders, l.Order)
+		}
+		line := "cancel the one open order"
+		if len(lines) > 1 {
+			line = fmt.Sprintf("cancel all %d open orders", len(lines))
+		}
+		return ticket.Report{ID: id, Request: all, Mode: trade.ModeLive, State: state, Line: line, Text: text, Lines: lines, Result: trade.OrderResult{EndedAt: ended}}
+	}
+	s := &ticket.Snapshot{Reports: []ticket.Report{
+		report(3, ticket.Partly, left.Add(time.Second), "2 not sent: the program ended. 1 cancelled.",
+			ticket.SweepLine{Order: order("ABC"), End: ticket.SweepCancelled}, ticket.SweepLine{Order: order("XYZ"), End: ticket.SweepNotSent, Reason: "the program ended"},
+			ticket.SweepLine{Order: order("DEF"), End: ticket.SweepNotSent, Reason: "the program ended"}),
+		report(2, ticket.Unknown, left.Add(time.Second), "1 UNKNOWN: XYZ.", ticket.SweepLine{Order: order("XYZ"), End: ticket.SweepUnknown, Reason: "the order book could not be read"}),
+		report(1, ticket.Partly, left.Add(-time.Minute), "1 STILL OPEN: OLD.", ticket.SweepLine{Order: order("OLD"), End: ticket.SweepStillOpen}),
+		report(5, ticket.Accepted, left.Add(time.Second), "It is cancelled.", ticket.SweepLine{Order: order("ABC"), End: ticket.SweepCancelled}),
+		{ID: 4, State: ticket.Accepted, Line: "BUY 1 DONE", Result: trade.OrderResult{EndedAt: left.Add(time.Second)}},
+	}}
+	for _, private := range []bool{false, true} {
+		var out bytes.Buffer
+		sayOpenOrders(&out, s, private, left)
+		got := out.String()
+		for _, want := range []string{
+			"Cancel all 3 open orders in LIVE: 2 not sent: the program ended. 1 cancelled. Look at your orders.\n",
+			"Cancel the one open order in LIVE: 1 UNKNOWN: XYZ. Look at your orders.\n",
+			"Cancel the one open order in LIVE: It is cancelled.\n",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("private %t: %q is missing in %q", private, want, got)
+			}
+		}
+		if strings.Count(got, "\n") != 3 || strings.Contains(got, "7001") {
+			t.Errorf("private %t: it says %q", private, got)
 		}
 	}
 }

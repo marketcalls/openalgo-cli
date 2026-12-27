@@ -133,15 +133,24 @@ func TestNothingButTheReviewSends(t *testing.T) {
 	}
 
 	reached := map[string]bool{}
-	for seed := range uint64(4) {
+	for seed := range uint64(6) {
 		change := func(f *Frame) {
 			busy(f)
 			f.Desk.Server.Mode = []trade.Mode{trade.ModeLive, trade.ModeSandbox}[seed%2]
+			if seed > 3 { // a cancel all is under way, and the next one is in the review
+				f.Tickets.Reports = append(f.Tickets.Reports, halfway())
+				f.Tickets.Review.Request, f.Tickets.Review.Mode = ticket.CancelAll{Orders: restingOrders()}, f.Desk.Server.Mode
+			}
 		}
 		inRig(t, 120, 40, change, func(r *rig) {
 			r.legs()
 			random := rand.New(rand.NewPCG(seed, 1)) //nolint:gosec // it only picks keys
 			for step := range 500 {
+				if seed > 3 && step%50 == 0 {
+					r.do(func() { r.m.Show(PanelOrders) })
+					r.wait(time.Second)
+					r.tap("X")
+				}
 				before, inReview := r.called(confirmCall)+r.called(switchCall), r.open() == PanelReview || r.open() == PanelSwitch
 				reached["the switch"] = reached["the switch"] || r.open() == PanelSwitch
 				key, what := "", ""
@@ -181,7 +190,7 @@ func TestNothingButTheReviewSends(t *testing.T) {
 			}
 		})
 	}
-	if len(reached) < 5 || !reached["the switch"] || !reached["the scalper"] {
+	if len(reached) < 5 || !reached["the switch"] || !reached["the scalper"] || !reached["{Orders:[] Mor"] {
 		t.Errorf("it came only to %v, so it proves little", reached)
 	}
 }
@@ -195,6 +204,7 @@ func TestEveryRequestIsReviewedAndSentOnce(t *testing.T) {
 		want string
 	}{
 		{"cancel an order", PanelOrders, []string{"x"}, "tickets.review {Order:{Order:{ID:26122400017"},
+		{"cancel all orders", PanelOrders, []string{"X"}, "tickets.review {Orders:[] More:0}"},
 		{"change an order", PanelOrders, []string{"m", "9", "8", "enter"}, "tickets.review {Was:{Order:{ID:26122400017"},
 		{"cancel a standing order", PanelGTTs, []string{"x"}, "tickets.review {Was:{ID:secret-trigger"},
 		{"a basket", PanelBasket, []string{"enter"}, "tickets.review {Legs:"},

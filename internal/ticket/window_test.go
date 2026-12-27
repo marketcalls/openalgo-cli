@@ -70,6 +70,13 @@ func (j *memoryJournal) breaks(err error) {
 	j.fail = err
 }
 
+// takes makes every write from now on last so long.
+func (j *memoryJournal) takes(slow time.Duration) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.slow = slow
+}
+
 func TestJournalThatCannotBeWritten(t *testing.T) {
 	onBench(t, options{}, func(b *bench) {
 		b.server.Plan(fakeoa.NeverFilled())

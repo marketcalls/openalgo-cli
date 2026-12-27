@@ -30,6 +30,8 @@ func check(request Request, s *desk.Snapshot) (problems []Problem, missing []str
 		c.modify(r)
 	case Cancel:
 		c.restingOrder(r.Order)
+	case CancelAll:
+		// The engine makes the list itself.
 	case Close:
 		c.closing(r.Position)
 	case PlaceBasket:

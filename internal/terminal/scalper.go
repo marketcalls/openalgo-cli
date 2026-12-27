@@ -71,6 +71,8 @@ func (m *shell) openScalper() {
 // has to be seen here, and an order of the scalper must not meet a change of the mode.
 func scalperWaits(f Frame) string {
 	switch {
+	case slices.ContainsFunc(f.Tickets.Reports, ticket.Report.Running):
+		return "a cancel all is still running, so wait for its end before you open the scalper"
 	case slices.ContainsFunc(f.Tickets.Reports, func(r ticket.Report) bool { return r.State == ticket.Sending }):
 		return "an order is on its way, so wait for its answer before you open the scalper"
 	case f.Tickets.Switch.Running():
@@ -213,7 +215,8 @@ func (m *shell) reportsToKeep() (list []Notice) {
 	hidden := redacted(f)
 	unknown, _ := f.Tickets.Uncertain()
 	for i, r := range f.Tickets.Reports {
-		journaled := f.Tickets.JournalProblem == "" && slices.ContainsFunc(unknown, func(u ticket.Report) bool { return u.ID == r.ID })
+		// Of a cancel all it has only the cancels without a certain outcome.
+		journaled := f.Tickets.JournalProblem == "" && r.Lines == nil && slices.ContainsFunc(unknown, func(u ticket.Report) bool { return u.ID == r.ID })
 		write := reportNotice
 		if r.Left > 0 {
 			write = leftNotice

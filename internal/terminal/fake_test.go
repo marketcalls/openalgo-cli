@@ -101,6 +101,7 @@ func (t fakeTickets) Accept(id uint64, kind ticket.WarningKind) {
 func (t fakeTickets) Confirm(id uint64) error { t.h.note(confirmCall, id); return nil }
 func (t fakeTickets) Drop(id uint64)          { t.h.note("tickets.drop", id) }
 func (t fakeTickets) Dismiss(id uint64)       { t.h.note("tickets.dismiss", id) }
+func (t fakeTickets) Halt(id uint64)          { t.h.note("tickets.halt", id) }
 
 func (t fakeTickets) Switch(to trade.Mode, changes uint64) (uint64, error) {
 	t.h.note(switchCall, to, changes)

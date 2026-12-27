@@ -83,9 +83,9 @@ Exit codes: 0 ok, 1 API or general error (also when all orders of a list failed)
 
 ## The trading terminal (`openalgo tui`)
 
-The design is in [docs/specs/2026-12-24-terminal-design.md](docs/specs/2026-12-24-terminal-design.md). It runs no stops, has no "close all" and no "cancel all", and shares one lock with the scalper, so that one window per account trades.
+The design is in [docs/specs/2026-12-24-terminal-design.md](docs/specs/2026-12-24-terminal-design.md). It runs no stops, can cancel all open orders but has no "close all", and shares one lock with the scalper, so that one window per account trades.
 
-- **Only the review sends.** Every order, change, cancel and strategy start goes through `internal/ticket`: a review, one Enter, at most one request, never a retry. No panel calls the server, and only the review has an action with `Sends`; `TestNothingButTheReviewSends` presses every key to prove it.
+- **Only the review sends.** Every order, change, cancel and strategy start goes through `internal/ticket`: a review, one Enter, at most one request (for a cancel all at most one for each order that the review lists), never a retry. No panel calls the server, and only the review has an action with `Sends`; `TestNothingButTheReviewSends` presses every key to prove it.
 - **The scalper is another program, and never runs at the same time.** `K` ends the terminal, and `internal/cmd` then opens the scalper in the same process and the terminal after it (`tui.go`, `tui_scalp.go`). `internal/handover` ignores the keys that were meant for the one before. What one of them still looks for or has to warn about must be handed to the other.
 - **`internal/desk` is the only reader.** A panel says what it needs in `Needs` and draws from a snapshot. It never waits and never asks the server itself, so that everything stays inside one request budget.
 - **State reaches the screen through `redacted()`** in `internal/terminal/frame.go`. A new field in a snapshot must be marked as private or not, or a test fails.

@@ -191,6 +191,11 @@ func TestTheScalperWaits(t *testing.T) {
 		why    string
 	}{
 		"for an order": {func(s *ticket.Snapshot) { s.Reports = []ticket.Report{unsure(ticket.Sending)} }, "order is on its way"},
+		"for a cancel all": {func(s *ticket.Snapshot) {
+			running := halfway()
+			running.State = ticket.Looking // its answers are here, and the order book is being read
+			s.Reports = []ticket.Report{running}
+		}, "cancel all is still running"},
 		"for the mode": {func(s *ticket.Snapshot) {
 			s.Switch = &ticket.ModeSwitch{State: ticket.SwitchAsking, From: trade.ModeLive, To: trade.ModeSandbox}
 		}, "changing its mode"},

@@ -16,7 +16,8 @@ func init() {
 }
 
 // ordersPanel is the order book of today, with the orders of every program. A
-// change and a cancel are about the selected order and go through a review.
+// change and a cancel are about the selected order, and one key cancels all that are open.
+// Each goes through a review.
 type ordersPanel struct {
 	cursor sheetCursor
 	open   bool // show only orders that can still trade
@@ -107,6 +108,15 @@ func (p *ordersPanel) Actions() []Action {
 				h.Review(ticket.Cancel{Order: order})
 			}
 		}},
+		{ID: "orders.cancel-all", Name: "Cancel all open orders", Keys: []string{"X"}, Ready: func(f Frame) (bool, string) {
+			switch {
+			case anyOpen(f.Desk.Orders.Rows):
+				return true, ""
+			case f.Desk.Orders.Read.At.IsZero():
+				return false, "the order book was not read yet"
+			}
+			return false, "there are no open orders"
+		}, Run: func(h Host, _ Frame) { h.Review(ticket.CancelAll{}) }},
 		{ID: "orders.filter", Name: "Show open orders only, or all of them", Short: "open or all", Keys: []string{"f"}, Run: func(Host, Frame) { p.open = !p.open }},
 		sheetSelect(PanelOrders, p),
 	}

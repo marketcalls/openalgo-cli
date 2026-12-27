@@ -203,6 +203,10 @@ type sentRequest struct {
 	run       trade.StrategyResult
 	wasRun    int64 // the run of the strategy before the request
 
+	sweep  *sweep       // of a CancelAll, whose own report this is
+	parent *sentRequest // the CancelAll that this is one cancel of, or nil
+	cut    bool         // a CancelAll that the last program did not finish
+
 	// What was open on the contract when a book was first read after the position was
 	// closed, and still is. nil until then.
 	leftOrders, leftGTTs map[string]bool
@@ -260,6 +264,9 @@ func fromEntry(e Entry, now time.Time) *sentRequest {
 		Report: Report{Line: e.Line, Mode: e.Mode, State: Looking, Result: trade.OrderResult{SentAt: e.SentAt}},
 		search: search{since: now}, seen: e.Seen, blind: e.Blind, astray: e.Astray, old: true,
 	}
+	if e.Sweep {
+		r.cut, r.State = true, Unknown
+	}
 	for _, sought := range e.Orders {
 		r.orders = append(r.orders, &sentOrder{
 			Sought: sought, search: search{since: now}, mode: e.Mode, full: sought.Quantity.IsZero(), state: Looking, line: e.Line, sentAt: e.SentAt,
@@ -280,7 +287,10 @@ const journalTime = 12 * time.Hour
 // entry is what the journal keeps of the request. needed is false once the outcome is
 // certain.
 func (r *sentRequest) entry() (e Entry, needed bool) {
-	e = Entry{Mode: r.Mode, SentAt: r.Result.SentAt, Line: r.Line, Seen: r.seen, Blind: r.blind, Astray: r.astray}
+	if r.sweep != nil {
+		return Entry{Mode: r.Mode, SentAt: r.Result.SentAt, Line: r.sweep.progress(), Sweep: true}, !r.sweep.over
+	}
+	e = Entry{Mode: r.Mode, SentAt: r.Result.SentAt, Line: r.Line, Seen: r.seen, Blind: r.blind, Astray: r.astray, Sweep: r.cut}
 	for _, o := range r.orders {
 		if o.unsure() && !o.standing {
 			e.Orders = append(e.Orders, o.Sought)

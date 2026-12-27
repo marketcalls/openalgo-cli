@@ -38,6 +38,9 @@ func (e *engine) deliver(r *sentRequest) {
 	}
 	a := answer{OrderResult: trade.OrderResult{Outcome: trade.OutcomeNotSent, Message: problem, SentAt: time.Now(), EndedAt: time.Now()}}
 	if problem == "" {
+		if r.parent != nil {
+			e.hold(func() { r.parent.sweep.leftAt = time.Now() })
+		}
 		a = e.send(r.Request, r.Mode)
 	}
 
@@ -52,10 +55,15 @@ func (e *engine) deliver(r *sentRequest) {
 	}
 	r.take(a, time.Now())
 	r.tell(e.view())
+	if r.parent != nil {
+		r.parent.sweep.answered(r)
+	}
 	e.publish()
 	e.mu.Unlock()
 
-	e.cfg.Desk.Refresh(topics(r.Request))
+	if r.parent == nil { // a CancelAll reads the books itself
+		e.cfg.Desk.Refresh(topics(r.Request))
+	}
 	_ = e.save()
 	e.poke()
 }
@@ -65,6 +73,12 @@ func (e *engine) deliver(r *sentRequest) {
 func (e *engine) writeDown(r *sentRequest) string {
 	saved := make(chan error, 1)
 	e.work.Go(func() { saved <- e.save() })
+	patience := saveTime
+	e.hold(func() {
+		if e.slowDisk && endsRisk(r) {
+			patience = 0 // it leaves in any case, and the ones before it have waited
+		}
+	})
 	var problem string
 	select {
 	case err := <-saved:
@@ -72,8 +86,9 @@ func (e *engine) writeDown(r *sentRequest) string {
 			return ""
 		}
 		problem = savefile.Reason(err)
-	case <-time.After(saveTime):
+	case <-time.After(patience):
 		problem = "the disk did not answer within a second"
+		e.hold(func() { e.slowDisk = e.slowDisk || patience > 0 })
 	}
 	if endsRisk(r) {
 		return "" // what it ends is a greater risk than a request that this program forgets

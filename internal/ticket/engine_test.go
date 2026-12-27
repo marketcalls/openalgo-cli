@@ -127,7 +127,10 @@ func (j *memoryJournal) Load() ([]Entry, error) {
 }
 
 func (j *memoryJournal) Save(entries []Entry) error {
-	time.Sleep(j.slow)
+	j.mu.Lock()
+	slow := j.slow
+	j.mu.Unlock()
+	time.Sleep(slow)
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.writes++

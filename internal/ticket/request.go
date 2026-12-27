@@ -1,6 +1,8 @@
 package ticket
 
 import (
+	"time"
+
 	"github.com/marketcalls/openalgo-cli/internal/market"
 	"github.com/marketcalls/openalgo-cli/internal/trade"
 	"github.com/shopspring/decimal"
@@ -25,6 +27,21 @@ type Modify struct {
 
 // Cancel cancels a resting order.
 type Cancel struct{ Order trade.OrderRow }
+
+// MaxCancels is how many orders one CancelAll cancels.
+const MaxCancels = 50
+
+// CancelAll cancels the open orders of the order book, one request for each. Leave it
+// empty: Review fills it from the first order book that was asked for after it began,
+// whatever is in it before. From then on no order is added to it, and only the figures
+// of its rows change.
+type CancelAll struct {
+	// Orders are the orders in the order in which they are cancelled. One that has ended
+	// since is still listed, and nothing is sent for it.
+	Orders []trade.OrderRow
+	// More is how many open orders there were above MaxCancels.
+	More int
+}
 
 // Close closes a whole position at the market. The server reads the position and
 // sends its opposite, so it cannot open a new one. It has no quantity on purpose. One
@@ -70,6 +87,14 @@ type StopStrategy struct {
 	Run      trade.StrategyRun
 }
 
+// Guard is how long the review of a request has to be on screen before it can be confirmed.
+func Guard(request Request) time.Duration {
+	if _, all := request.(CancelAll); all {
+		return SweepGuardTime
+	}
+	return GuardTime
+}
+
 // ModeOf is the mode in which a request takes effect. A run of a strategy has its
 // own, and everything else follows the server.
 func ModeOf(request Request, server trade.Mode) trade.Mode {
@@ -96,6 +121,7 @@ func RunMode(run trade.RunMode) trade.Mode {
 func (Place) request()         {}
 func (Modify) request()        {}
 func (Cancel) request()        {}
+func (CancelAll) request()     {}
 func (Close) request()         {}
 func (PlaceBasket) request()   {}
 func (PlaceSplit) request()    {}
@@ -115,6 +141,12 @@ func Contracts(request Request) []market.Ref {
 		return []market.Ref{r.Was.Ref}
 	case Cancel:
 		return []market.Ref{r.Order.Ref}
+	case CancelAll:
+		refs := make([]market.Ref, len(r.Orders))
+		for i, o := range r.Orders {
+			refs[i] = o.Ref
+		}
+		return refs
 	case Close:
 		return []market.Ref{r.Position.Ref}
 	case PlaceBasket:
