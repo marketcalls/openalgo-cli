@@ -430,6 +430,11 @@ ask of the selected contract in the chain, opens a ticket at that price. In the 
 click does nothing. A setting in the command menu leaves the mouse to the terminal, so
 that text can be selected.
 
+The chain opens with the money in the middle of its pane, and `m` puts it back there. After
+the first move the selected strike stays on its line when strikes come or go above or below
+it. A click is about the strike that was drawn under the mouse, also when the chain has other
+rows by then.
+
 ## Where the data comes from
 
 One goroutine in `desk` owns the price connection and all sections of the snapshot.

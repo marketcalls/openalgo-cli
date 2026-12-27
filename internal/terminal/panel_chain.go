@@ -31,7 +31,16 @@ type chainPanel struct {
 	right  market.Right
 	at     int // where the strike was drawn last
 
-	top   int // the first strike on screen
+	// middle keeps the selected strike in the middle of the pane, from when a chain opens
+	// or the trader goes to the money until the next move.
+	middle bool
+	top    int // the first strike on screen
+	line   int // on which line below the titles the selected strike is
+
+	// What was drawn last, for the mouse and to see that strikes came or went.
+	shown []desk.ChainRow // on screen
+	first decimal.Decimal // the lowest strike of the chain
+	count int             // of all strikes
 	drawn []chainPlace
 }
 
@@ -175,15 +184,19 @@ func chainNeed(f Frame) desk.ChainNeed {
 	return desk.ChainNeed{Underlying: chain.Underlying, Expiry: chain.Expiry, Strikes: chain.Strikes}
 }
 
-// need is chainNeed. Another underlying or expiry begins at the money.
+// need is chainNeed. Another underlying or expiry begins at the money, and a click is not
+// about what is still on screen of the one before.
 func (p *chainPanel) need(f Frame) desk.ChainNeed {
 	need := chainNeed(f)
 	if p.of.Underlying != need.Underlying || p.of.Expiry != need.Expiry {
-		p.strike = decimal.Zero
+		p.toMoney()
+		p.shown = nil
 	}
 	p.of = need
 	return need
 }
+
+func (p *chainPanel) toMoney() { p.strike, p.middle = decimal.Zero, true }
 
 // chain returns the chain that belongs on screen, and an empty one while the desk
 // still has another.
@@ -346,7 +359,7 @@ func (p *chainPanel) Actions() []Action {
 		{ID: "chain.select", Name: "Show this contract in charts and depth", Short: "chart", Keys: []string{enterKey}, Ready: contract, Run: func(h Host, f Frame) { h.Select(p.Selected(f)) }},
 		{ID: "chain.call", Name: "Go to the call of this strike", Keys: []string{"left"}, Run: func(Host, Frame) { p.right = market.Call }},
 		{ID: "chain.put", Name: "Go to the put of this strike", Keys: []string{"right"}, Run: func(Host, Frame) { p.right = market.Put }},
-		{ID: "chain.money", Name: "Go back to the money", Keys: []string{"m"}, Run: func(Host, Frame) { p.strike = decimal.Zero }},
+		{ID: "chain.money", Name: "Go back to the money", Keys: []string{"m"}, Run: func(Host, Frame) { p.toMoney() }},
 	}
 	return append(actions, sheetActions(PanelChain, p.move)...)
 }
@@ -400,26 +413,28 @@ func (p *chainPanel) move(f Frame, by int) {
 		}
 	}
 	p.at = min(max(at+by, 0), len(chain.Rows)-1)
-	p.strike = chain.Rows[p.at].Strike
+	p.strike, p.middle = chain.Rows[p.at].Strike, false
+	p.line += p.at - at
 }
 
 func (p *chainPanel) Wheel(_ Host, f Frame, lines int) { p.move(f, lines) }
 
 // Click selects a contract. A click on the bid or the ask of the contract that is
-// selected already opens a ticket at that price.
+// selected already opens a ticket at that price. It is about the strike that was drawn
+// there: the chain can have other rows by now.
 func (p *chainPanel) Click(h Host, f Frame, x, y int) {
-	chain := p.chain(f)
-	at := p.top + y - chainHead
-	if y < chainHead || y >= chainHead+p.room(f) || at >= len(chain.Rows) {
+	p.need(f)
+	line := y - chainHead
+	if line < 0 || line >= len(p.shown) {
 		return
 	}
 	i := slices.IndexFunc(p.drawn, func(place chainPlace) bool { return x >= place.from && x < place.to })
 	if i < 0 {
 		return
 	}
-	place, row := p.drawn[i], chain.Rows[at]
+	place, row := p.drawn[i], p.shown[line]
 	again := row.Strike.Equal(p.strike) && place.right == p.right
-	p.strike, p.at = row.Strike, at
+	p.strike, p.at, p.line, p.middle = row.Strike, p.top+line, line, false
 	if place.right != "" {
 		p.right = place.right
 	}
@@ -454,7 +469,7 @@ func (p *chainPanel) room(f Frame) int {
 }
 
 func (p *chainPanel) View(f Frame) string {
-	p.drawn = nil
+	p.drawn, p.shown = nil, nil
 	chain := p.chain(f)
 	switch {
 	case p.of.Underlying == (market.Ref{}):
@@ -467,9 +482,16 @@ func (p *chainPanel) View(f Frame) string {
 		p.at = len(chain.Rows) / 2
 	}
 	at := min(p.at, len(chain.Rows)-1)
+	switch first := chain.Rows[0].Strike; {
+	case p.middle:
+		p.top = at - room/2
+	case !first.Equal(p.first) || len(chain.Rows) != p.count: // the selected strike stays on its line
+		p.top = at - p.line
+	}
 	p.top = min(p.top, at, max(len(chain.Rows)-room, 0))
 	p.top = max(p.top, at-room+1, 0)
 	rows := chain.Rows[p.top:min(p.top+room, len(chain.Rows))]
+	p.line, p.shown, p.first, p.count = at-p.top, rows, chain.Rows[0].Strike, len(chain.Rows)
 
 	sheet := p.write(f, chain, rows)
 	lines := sheet.head(f)

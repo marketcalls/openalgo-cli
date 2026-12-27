@@ -212,15 +212,26 @@ func TestChainHeld(t *testing.T) {
 	narrow.f.Desk.Positions.Rows = book
 	wants(t, narrow.view(), "101.50 S 24,500*|  88.00")
 
-	h, p := chainHand(t, 70, 27) // what is held far away moves no column when it comes on screen
-	h.f.Desk.Positions.Rows = book
-	h.f.Height = 12
-	h.view()
-	before := slices.Clone(p.drawn)
-	h.keys("home")
-	h.view()
-	if !slices.Equal(before, p.drawn) {
-		t.Errorf("the columns move from %v to %v", before, p.drawn)
+	// What is held far away takes its room before it comes on screen, so that no column
+	// moves then or goes.
+	for _, width := range []int{70, 116} {
+		h, p := chainHand(t, width, 27)
+		h.f.Desk.Positions.Rows = book
+		h.f.Height = 12
+		marks := func() (widths []int) {
+			h.view()
+			for _, place := range p.drawn {
+				if place.title == chainLots {
+					widths = append(widths, place.to-place.from)
+				}
+			}
+			return append(widths, len(p.drawn))
+		}
+		before := marks()
+		h.keys("home")
+		if after := marks(); !slices.Equal(before, after) {
+			t.Errorf("width %d: the room for the lots and the number of columns change from %v to %v", width, before, after)
+		}
 	}
 }
 
@@ -430,4 +441,143 @@ func TestChainFoot(t *testing.T) {
 	h.f.Desk.Chain = &chain
 	wants(t, h.view(), "OI not known")
 	lacks(t, h.view(), "OI from")
+}
+
+// longChain gives a frame the strikes from one to before another, 50 apart. Strike 110
+// is 24,500, at the money.
+func longChain(f *Frame, from, to int) {
+	chain := *f.Desk.Chain
+	chain.Rows = nil
+	leg := func(strike int, right market.Right) *desk.ChainLeg {
+		return &desk.ChainLeg{Instrument: market.NewInstrument(market.Row{Symbol: option(strike, right).Symbol, Exchange: "NFO", Type: string(right), LotSize: dec("65"), TickSize: dec("0.05")})}
+	}
+	for i := from; i < to; i++ {
+		strike := 19000 + 50*i
+		chain.Rows = append(chain.Rows, desk.ChainRow{Strike: decimal.NewFromInt(int64(strike)), Call: leg(strike, market.Call), Put: leg(strike, market.Put)})
+	}
+	f.Desk.Chain = &chain
+}
+
+// lineOf returns on which line of the pane a strike is, or -1.
+func lineOf(view, strike string) int {
+	return slices.IndexFunc(strings.Split(view, "\n"), func(line string) bool {
+		return strings.Contains(line, " "+strike+" ") || strings.Contains(line, " "+strike+"*")
+	})
+}
+
+// The strikes on both sides of the money are what the trader wants to see first.
+func TestChainMoneyInTheMiddle(t *testing.T) {
+	for _, height := range []int{10, 12, 24, 60} {
+		f := sampleFrame(76, height, false)
+		longChain(&f, 0, 214)
+		h := newHand(t, &chainPanel{right: market.Call}, f)
+		middle := chainHead + (height-chainHead-chainFoot)/2
+		at := func(after, strike string, want int) {
+			t.Helper()
+			if got := lineOf(h.view(), strike); got != want {
+				t.Errorf("height %d, %s: %s is on line %d, want %d\n%s", height, after, strike, got, want, h.view())
+			}
+		}
+		at("at the opening", "24,500", middle)
+		h.f.Height -= 2 // a smaller window, before the trader has done anything
+		at("in a smaller pane", "24,500", middle-1)
+		h.f.Height += 2
+		at("in the pane of before", "24,500", middle)
+		h.keys("down")
+		at("after down", "24,500", middle)
+		at("after down", "24,550", middle+1)
+		h.keys("end", "m")
+		at("after m", "24,500", middle)
+		h.panel.(Pointer).Wheel(h.host, h.f, 1)
+		at("after the wheel", "24,500", middle)
+
+		// The money moves on, and what is on screen stays.
+		chain := *h.f.Desk.Chain
+		chain.AtTheMoney = dec("24600")
+		h.f.Desk.Chain = &chain
+		at("after the market moved", "24,500", middle)
+		h.keys("m")
+		at("after m again", "24,600", middle)
+	}
+	// With fewer strikes than lines there is nothing to scroll.
+	f := sampleFrame(76, 60, false)
+	longChain(&f, 100, 121)
+	if h := newHand(t, &chainPanel{right: market.Call}, f); lineOf(h.view(), "24,000") != chainHead {
+		t.Errorf("the first strike is not on the first line:\n%s", h.view())
+	}
+}
+
+// Strikes that come and go at the ends move nothing under the eyes of the trader.
+func TestChainDoesNotJump(t *testing.T) {
+	for _, height := range []int{12, 24, 60} {
+		for _, keys := range [][]string{{"down"}, {"up", "up"}, {"home"}, {"end"}, {"pgup"}} {
+			f := sampleFrame(76, height, false)
+			longChain(&f, 100, 121) // 10 on each side
+			h := newHand(t, &chainPanel{right: market.Call}, f)
+			h.keys(keys...)
+			strike := h.panel.(*chainPanel).strike
+			text := chainStrike("NFO", strike)
+			line := lineOf(h.view(), text)
+			for _, rows := range [][2]int{{60, 161}, {0, 214}, {60, 214}, {60, 161}, {59, 162}} {
+				longChain(&h.f, rows[0], rows[1])
+				if got := lineOf(h.view(), text); got != line || line < chainHead {
+					t.Errorf("height %d after %v: %s moves from line %d to %d with the strikes %v", height, keys, text, line, got, rows)
+				}
+			}
+			if got := h.panel.(*chainPanel).strike; !got.Equal(strike) {
+				t.Errorf("height %d after %v: %v is selected and not %v", height, keys, got, strike)
+			}
+		}
+	}
+}
+
+// Between a drawing and a click the chain can change. The click is about what the trader
+// saw.
+func TestChainClickIsOnWhatWasDrawn(t *testing.T) {
+	f := sampleFrame(76, 14, false)
+	longChain(&f, 100, 121)
+	p := &chainPanel{right: market.Call}
+	h := newHand(t, p, f)
+	host := &reviewHost{scriptHost: h.host}
+	ask := func(strike string) (x, y int) {
+		for _, place := range p.drawn {
+			if place.title == chainAsk && place.right == market.Call {
+				x = place.from
+			}
+		}
+		return x, lineOf(h.view(), strike)
+	}
+	for _, strike := range []int{24400, 24500, 24600} {
+		h.f.Desk.Prices[option(strike, market.Call)] = desk.Price{Last: dec("100"), Bid: dec("99"), Ask: dec("101"), At: sampleTime}
+	}
+
+	// The strike two lines above the selected one is clicked, and meanwhile the strikes have
+	// moved down by two: the newest chain has the selected one there.
+	x, y := ask("24,400")
+	longChain(&h.f, 102, 121)
+	p.Click(host, h.f, x, y)
+	if len(host.tickets) != 0 || p.Selected(h.drawing()) != option(24400, market.Call) {
+		t.Fatalf("a click on 24,400 selects %v and opens %v", p.Selected(h.drawing()), host.tickets)
+	}
+	if got := lineOf(h.view(), "24,400"); got != y {
+		t.Errorf("the strike moves from line %d to %d after the click", y, got)
+	}
+
+	// A second click opens the ticket of the one that was clicked, and of no other.
+	x, y = ask("24,400")
+	longChain(&h.f, 60, 161)
+	p.Click(host, h.f, x, y)
+	if len(host.tickets) != 1 || host.tickets[0].(ticket.Place).Order.Ref != option(24400, market.Call) {
+		t.Fatalf("the ticket is about %+v", host.tickets)
+	}
+
+	// Another expiry was chosen and is not drawn yet.
+	x, y = ask("24,400")
+	h.host.frame.Prefs = h.f.Prefs
+	h.keys("e")
+	h.f.Prefs = h.host.frame.Prefs
+	p.Click(host, h.f, x, y)
+	if len(host.tickets) != 1 || !p.strike.IsZero() {
+		t.Errorf("a click on the expiry of before selects %v and opens %+v", p.strike, host.tickets[1:])
+	}
 }
