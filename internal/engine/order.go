@@ -635,6 +635,9 @@ func (c *core) count(a *contract, o *order) {
 	a.fills = a.fills.Add(fill)
 	a.touched, a.same = c.now, sighting{}
 	if o.reduces() {
+		if a.spot() && !fill.IsZero() {
+			a.unseen = append(a.unseen, fill.Abs())
+		}
 		c.explainBy(a, o)
 		a.here = within(a.here.Add(fill), a.point())
 		if a.stop == nil && o.side.Signed(a.here).IsPositive() {

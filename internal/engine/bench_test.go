@@ -648,6 +648,7 @@ type simOrder struct {
 	waiting decimal.Decimal
 	lost    bool // nothing can tell the program of this order, or that it reached the wrong mode
 	trades  []trade.Trade
+	traded  []time.Time // when each of them was made
 }
 
 // lost reports whether the account holds something from a lost order.
@@ -675,8 +676,8 @@ type change struct {
 	key      market.Key
 	quantity decimal.Decimal
 	visible  time.Time
-	stray    bool // from an entry the program could not know of
-	at       time.Time
+	stray    bool      // from an entry the program could not know of
+	banked   time.Time // when the wallet shows it, for a coin
 }
 
 // simAccount is the ledger of one mode.
@@ -750,6 +751,8 @@ type simServer struct {
 	silent     map[market.Ref]bool       // no ticks for these
 	quotes     map[market.Ref][]simQuote // the prices of the last seconds
 	lateWallet time.Duration             // how much later the wallet shows what was bought or sold
+	lateTrades time.Duration             // how much later the trade book lists a trade
+	slowTrades time.Duration             // more for the answer with the trade book
 	slowCancel time.Duration             // more for the answer to a cancel
 	slowDepth  time.Duration             // more for the answer with the order book of one contract
 	noDepth    bool                      // the order book cannot be read by request
@@ -918,6 +921,9 @@ func (s *simServer) fateOf(j job) fate {
 	if j.name == "positions" {
 		f.reply += s.slowBook
 	}
+	if j.name == "trade book" {
+		f.reply += s.slowTrades
+	}
 	if j.name == "cancel" {
 		f.reply += s.slowCancel
 	}
@@ -999,7 +1005,7 @@ func (s *simServer) Positions(context.Context) trade.PositionBook {
 	for ref, amount := range s.wallet {
 		if ref == coin {
 			for _, c := range s.account().changes {
-				if c.key.Ref() == ref && !c.at.Add(s.lateWallet).After(s.b.now) {
+				if c.key.Ref() == ref && !c.banked.After(s.b.now) {
 					amount = amount.Add(c.quantity)
 				}
 			}
@@ -1082,8 +1088,13 @@ func (s *simServer) TradeBook(context.Context) trade.TradeBook {
 		return book
 	}
 	for _, o := range s.account().orders {
-		if !o.fate.noPrice && !o.fate.unlisted {
-			book.Trades = append(book.Trades, o.trades...)
+		if o.fate.noPrice || o.fate.unlisted {
+			continue
+		}
+		for i, t := range o.trades {
+			if !o.traded[i].Add(s.lateTrades).After(s.b.now) {
+				book.Trades = append(book.Trades, t)
+			}
 		}
 	}
 	return book
@@ -1288,8 +1299,9 @@ func (s *simServer) trade(o *simOrder, quantity, price decimal.Decimal) {
 			visible = earlier.visible // a book never shows a later fill before an earlier one
 		}
 	}
-	account.changes = append(account.changes, change{market.NewKey(o.Ref, o.Product), o.Side.Signed(quantity), visible, !o.exit && (o.fate.unknown || o.fate.uplink > hangsFor), s.b.now})
+	account.changes = append(account.changes, change{market.NewKey(o.Ref, o.Product), o.Side.Signed(quantity), visible, !o.exit && (o.fate.unknown || o.fate.uplink > hangsFor), s.b.now.Add(s.lateWallet)})
 	o.trades = append(o.trades, trade.Trade{OrderID: o.ID, Ref: o.Ref, Product: o.Product, Side: o.Side, Quantity: quantity, Price: price})
+	o.traded = append(o.traded, s.b.now)
 	value := o.AveragePrice.Mul(o.Filled.Decimal).Add(price.Mul(quantity))
 	o.Filled.Decimal = o.Filled.Decimal.Add(quantity)
 	if !o.exit {

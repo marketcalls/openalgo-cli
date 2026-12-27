@@ -90,6 +90,9 @@ type contract struct {
 	unclaimed bool        // it appeared unexplained, although an order of ours may have opened it
 	doubted   *brokerStop // a stop order that may be at the broker although nobody can find it
 
+	unseen []decimal.Decimal // sales of a coin that the wallet has not shown yet
+	peak   decimal.Decimal   // the most it has shown since before the first of them
+
 	dropped  []*dropped // what may still turn out to be there, the newest last
 	vanished vanished   // the last position opened here that was taken for closed without an order that did it
 
@@ -122,6 +125,7 @@ type dropped struct {
 	at   time.Time
 	// entry is the limit entry, or nil. What it opened comes on top of what is held.
 	entry *order
+	told  bool // the trader was told that nobody can say what the entry bought
 }
 
 // drop keeps what may still turn out to be there, and forgets what is too old for that.
@@ -518,6 +522,7 @@ func (c *core) observe(a *contract, read trade.PositionRead) {
 		a.missing = read.At
 	}
 	if a.spot() {
+		a.seeSales(size, c.now)
 		c.lateCoins(a)
 	}
 	if a.spot() || pending(a.in) || read.SentAt.Before(a.touched) {
@@ -802,11 +807,36 @@ func (c *core) doubt(a *contract, o *order, left decimal.Decimal) {
 	a.drop(d)
 }
 
+// seeSales compares the wallet with the sales it has to show: each is in it once the balance
+// has gone down by as much. After a while any lower balance will do, because something can
+// have been bought at the same time.
+func (a *contract) seeSales(balance decimal.Decimal, now time.Time) {
+	if len(a.unseen) == 0 && len(a.orders) == 0 {
+		a.peak = balance
+		return
+	}
+	a.peak = decimal.Max(a.peak, balance)
+	for len(a.unseen) > 0 && a.peak.Sub(balance).GreaterThanOrEqual(a.unseen[0]) {
+		a.peak, a.unseen = a.peak.Sub(a.unseen[0]), a.unseen[1:]
+	}
+	if len(a.orders) == 0 && balance.LessThan(a.peak) && now.Sub(a.touched) >= bookLate {
+		a.unseen = nil
+	}
+}
+
 // lateCoins looks in the wallet for coins that a cancelled limit entry has bought after
-// all. No row of the position book would show them.
+// all. No row of the position book would show them. While the wallet does not show a sale
+// yet, the coins that were sold look just like that.
 func (c *core) lateCoins(a *contract) {
 	for _, d := range slices.Clone(a.dropped) {
 		if d.entry == nil || c.now.Sub(d.at) > restoreFor || len(a.orders) > 0 {
+			continue
+		}
+		if len(a.unseen) > 0 {
+			if c.now.Sub(d.at) > restoreFor-bookLate && !d.told {
+				d.told = true
+				c.warn("%s: the wallet does not show your last sale, so it is not known whether the limit order before it bought more. Look at your broker", c.name(a.ref()))
+			}
 			continue
 		}
 		o := d.entry
