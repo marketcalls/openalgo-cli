@@ -45,7 +45,7 @@ func Redirected(resp *http.Response) *APIError {
 			host.Path = ""
 		}
 		address := plainURL(&host)
-		e.hint = fmt.Sprintf("This server wants https. Set its host to %s: run `openalgo profile login --host %s`, or change OPENALGO_HOST.", address, address)
+		e.hint = fmt.Sprintf("This server wants https. Set its host to %s: run `openalgo profile login --host %s`, with --name when the profile is not the one named default, or change OPENALGO_HOST.", address, address)
 	}
 	return e
 }

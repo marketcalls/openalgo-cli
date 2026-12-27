@@ -650,7 +650,7 @@ func (c *Client) do(method, reqURL string, payload []byte, kind requestKind) (js
 		return nil, &APIError{StatusCode: resp.StatusCode, Status: "error", Message: msg, Method: method, Path: path, envelope: true}
 	}
 
-	if problem := notAnAnswer(kind, path, respBody); problem != "" {
+	if problem := notAnAnswer(kind, path, resp.Header.Get("Content-Type"), respBody); problem != "" {
 		return nil, &APIError{StatusCode: resp.StatusCode, Message: c.scrub(problem), Method: method, Path: path, hint: notAnsweredHint, notAnswered: true}
 	}
 
@@ -670,13 +670,15 @@ const webPagePath = "/portfolio/tearsheet"
 // login page, a proxy and a hotel network all answer with 200, and a reply can be cut
 // off, so for a write only OpenAlgo's own word for success counts. A read can return
 // CSV or text, so there only a web page, or nothing at all, cannot be the answer.
-func notAnAnswer(kind requestKind, path string, body []byte) string {
+func notAnAnswer(kind requestKind, path, contentType string, body []byte) string {
 	page := looksLikeHTML(string(body)) && !strings.HasSuffix(path, webPagePath)
 	empty := len(bytes.TrimSpace(body)) == 0
 	if kind == readRequest || kind == rawReadRequest {
 		switch {
 		case page:
 			return "the reply is a web page, not an answer from OpenAlgo"
+		case empty && strings.Contains(path, "/ticker/") && strings.HasPrefix(contentType, "text/plain"):
+			return "" // the candles as text, of a time that has none
 		case empty && kind == readRequest:
 			return "the reply is empty"
 		}

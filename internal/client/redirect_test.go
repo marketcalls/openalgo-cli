@@ -61,7 +61,7 @@ func TestRedirected(t *testing.T) {
 		name, asked, location string
 		message, hint         string // what they must contain
 	}{
-		{"http to https", "http://algo.example.com/api/v1/ping", "https://algo.example.com/api/v1/ping", "https://algo.example.com/api/v1/ping", "--host https://algo.example.com`"},
+		{"http to https", "http://algo.example.com/api/v1/ping", "https://algo.example.com/api/v1/ping", "https://algo.example.com/api/v1/ping", "--host https://algo.example.com`, with --name when the profile is not the one named default"},
 		{"from another port", "http://algo.example.com:5000/api/v1/ping", "https://Algo.example.com/api/v1/ping?apikey=k", "to https://Algo.example.com/api/v1/ping,", "--host https://Algo.example.com`"},
 		{"below a path", "http://algo.example.com/oa/api/v1/ping", "https://algo.example.com/oa/api/v1/ping", "https://algo.example.com/oa/", "--host https://algo.example.com/oa`"},
 		{"https login page", "http://algo.example.com/api/v1/ping", "https://algo.example.com/login", "https://algo.example.com/login", "--host https://algo.example.com`"},

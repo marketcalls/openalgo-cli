@@ -782,6 +782,16 @@ func TestReadNeedsAnAnswer(t *testing.T) {
 	}
 }
 
+// The server sends the candles of a time that has none as an empty text.
+func TestATickerCanBeEmpty(t *testing.T) {
+	for contentType, works := range map[string]bool{"text/plain; charset=utf-8": true, "text/html": false} {
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) { w.Header().Set("Content-Type", contentType) })
+		if _, err := c.Get("/ticker/NSE:SBIN", nil); (err == nil) != works {
+			t.Errorf("%s: got %v", contentType, err)
+		}
+	}
+}
+
 // The hint names the commands that show what became of the request: a standing
 // order is not in the order book, and nothing is in it after a switch of the mode.
 func TestOutcomeUnknownHintFitsTheRequest(t *testing.T) {
