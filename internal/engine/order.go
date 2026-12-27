@@ -852,15 +852,11 @@ func (c *core) walletChange(a *contract, o *order) (filled decimal.Decimal, know
 	if !o.wallet.Valid {
 		return decimal.Zero, true
 	}
-	var others []*order
-	for _, other := range c.history {
-		if other == o || other.mode != o.mode || other.key != o.key {
-			continue
-		}
+	others := c.othersOf(o)
+	for _, other := range others {
 		if other.phase != phaseEnded || !other.filled.Valid && other.priceTries < 3 && slices.Contains(c.pricing, other) {
 			return decimal.Zero, false // it may have filled as well
 		}
-		others = append(others, other)
 	}
 	change, ended := c.walletGain(a, o, others)
 	change = o.side.Signed(change)
@@ -896,12 +892,30 @@ func (c *core) walletChange(a *contract, o *order) (filled decimal.Decimal, know
 }
 
 // ghostTraded reports whether an order on this side that was given up can have changed the
-// wallet: it holds more, or less, than just before that order.
+// wallet: it holds more, or less, than just before that order, without what the orders that
+// are known have bought and sold since then.
 func (c *core) ghostTraded(a *contract, side trade.Side) bool {
 	return slices.ContainsFunc(c.ghosts, func(o *order) bool {
-		return o.mode == a.mode && o.key == a.key && o.side == side &&
-			(!o.wallet.Valid || side.Signed(c.wallet(a).Decimal.Sub(o.wallet.Decimal)).IsPositive())
+		if o.mode != a.mode || o.key != a.key || o.side != side {
+			return false
+		}
+		if !o.wallet.Valid {
+			return true
+		}
+		change, _ := c.walletGain(a, o, c.othersOf(o))
+		return side.Signed(change).IsPositive()
 	})
+}
+
+// othersOf lists the other orders on the same contract that can have changed the wallet.
+// One that never left has not.
+func (c *core) othersOf(o *order) (others []*order) {
+	for _, other := range c.history {
+		if other != o && other.mode == o.mode && other.key == o.key && (other.phase != phaseEnded || other.final != OrderNotSent) {
+			others = append(others, other)
+		}
+	}
+	return others
 }
 
 // walletGain returns by how much the wallet has changed since before an order, without what

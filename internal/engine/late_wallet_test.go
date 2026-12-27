@@ -286,3 +286,103 @@ func TestSaleOfTheLastSessionThatIsFoundLate(t *testing.T) {
 		})
 	}
 }
+
+// An order that was given up is placed long after that, and its coins are sold only once. By
+// then the wallet has less than before that order, because the coins of another entry were
+// sold in between, and still these coins are not those of a cancelled limit entry: the order
+// is found and names them itself.
+func TestOrderThatIsPlacedLateAfterASale(t *testing.T) {
+	for _, after := range []float64{8, 12, 20} {
+		for _, gap := range []float64{0.5, 3, 6} {
+			t.Run(fmt.Sprintf("placed after %v s, closed %v s later", after, gap), func(t *testing.T) {
+				b := limitCoins(t)
+				b.lots(5)
+				b.next(
+					fate{parts: []float64{}, noPush: true, zeroFilled: true, noFilled: true},
+					fate{},
+					fate{unknown: true, placeAfter: secs(after), parts: []float64{0.3, 0.3, 0.4}, noPush: true},
+				)
+				b.press(coin, trade.Buy)
+				b.wait(10)
+				b.press(coin, trade.Buy)
+				b.wait(1.5)
+				b.press(coin, trade.Buy)
+				b.wait(1.5)
+				b.giveUp()
+				b.close(coin)
+				b.until("the late order has coins", func() bool { return b.server.account().held(coin).IsPositive() && len(b.server.account().orders) == 4 })
+				b.wait(gap)
+				b.close(coin)
+				b.wait(20)
+				b.wantOwnCoins()
+			})
+		}
+	}
+}
+
+// The wallet has more coins than the orders here explain, and two orders can have bought
+// them: a cancelled limit entry and one that was given up. The program does not guess which,
+// so they get no stop here, and an alarm says so until it is known.
+func TestCoinsThatTwoOrdersCanHaveBought(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		b := limitCoins(t)
+		b.lots(5)
+		f := fate{unknown: true, notPlaced: true}
+		if late {
+			f = fate{unknown: true, placeAfter: 25 * time.Second, noPush: true}
+		}
+		b.next(fate{parts: []float64{}, noPush: true, zeroFilled: true, noFilled: true}, f)
+		b.press(coin, trade.Buy)
+		b.wait(10)
+		entry := b.server.account().orders[len(b.server.account().orders)-1]
+		b.press(coin, trade.Buy)
+		b.giveUp()
+		if !late {
+			entry.Status = trade.OrderOpen
+			b.server.trade(entry, dec("0.0002"), dec("5000001"))
+			entry.Status = trade.OrderCancelled
+			b.wait(3)
+			b.wantNoAlarm()
+			b.wait(5)
+			b.wantAlarm(AlarmNoStop)
+			b.wait(100) // the limit entry can be excluded by then, and still nobody has said what bought them
+			b.wantAlarm(AlarmNoStop)
+			if p, _ := b.snapshot().Position(b.key(coin)); !p.Quantity.IsZero() {
+				b.fail("%s are shown", p.Quantity)
+			}
+			b.server.wallet[coin] = dec("0.4998") // sold at the broker
+			b.wait(3)
+			b.wantNoAlarm()
+		} else {
+			b.wait(40) // the order that was given up is found, and has its stop
+			b.wantNoAlarm()
+			b.wantOwnCoins()
+			b.wantMine(coin, 0.0005)
+		}
+		b.wantNothingBroken()
+	}
+}
+
+// Entries that never left change nothing in the wallet, so a trader who goes on pressing does
+// not keep the coins of the entry before from getting their stop.
+func TestLateCoinsWhileEntriesAreNotSent(t *testing.T) {
+	b := limitCoins(t)
+	b.lots(5)
+	b.next(fate{parts: []float64{}, noPush: true, zeroFilled: true, noFilled: true})
+	b.press(coin, trade.Buy)
+	b.wait(10)
+	entry := b.server.account().orders[len(b.server.account().orders)-1]
+	entry.Status = trade.OrderOpen
+	b.server.trade(entry, dec("0.0002"), dec("5000001"))
+	entry.Status = trade.OrderCancelled
+	for range 5 {
+		b.next(fate{notSent: true})
+		b.press(coin, trade.Buy)
+		b.wait(2)
+	}
+	b.wantMine(coin, 0.0002)
+	if s := b.stop(coin); s.State != StopWorking && s.State != StopProvisional {
+		b.fail("the stop is %+v", s)
+	}
+	b.wantNothingBroken()
+}

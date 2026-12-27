@@ -88,6 +88,7 @@ type contract struct {
 	keep      bool            // the trader decided to keep the stop of a missing position
 	atBroker  *brokerStop
 	unclaimed bool        // it appeared unexplained, although an order of ours may have opened it
+	puzzled   time.Time   // since when there have been coins that one of two orders bought, or zero
 	doubted   *brokerStop // a stop order that may be at the broker although nobody can find it
 
 	unseen []decimal.Decimal // sales of a coin that the wallet has not shown yet
@@ -848,7 +849,18 @@ func (a *contract) seeSales(balance decimal.Decimal, now time.Time) {
 // yet, the coins that were sold look just like that.
 func (c *core) lateCoins(a *contract) {
 	doubts := a.doubts(c.now)
-	if len(doubts) == 0 || len(a.orders) > 0 {
+	if len(a.orders) > 0 {
+		return
+	}
+	// When an order that was given up can have bought them as well, nobody can say which one
+	// it was. That order is looked for on, and names them itself when it is found.
+	switch unknown := (len(doubts) > 0 || !a.puzzled.IsZero()) && len(a.unseen) == 0 && c.ghostTraded(a, trade.Buy); {
+	case !unknown:
+		a.puzzled = time.Time{}
+	case a.puzzled.IsZero():
+		a.puzzled = c.now
+	}
+	if len(doubts) == 0 || !a.puzzled.IsZero() {
 		return
 	}
 	if len(a.unseen) > 0 {
@@ -885,15 +897,9 @@ func (c *core) lateCoins(a *contract) {
 // moreCoins returns how much more of a coin the wallet holds than the orders since then
 // explain, that one included. It is zero when that cannot be told now.
 func (c *core) moreCoins(a *contract, first *order) decimal.Decimal {
-	var others []*order
-	for _, other := range c.history {
-		if other != first && other.mode == first.mode && other.key == first.key {
-			others = append(others, other)
-		}
-	}
-	change, ended := c.walletGain(a, first, others)
+	change, ended := c.walletGain(a, first, c.othersOf(first))
 	read := c.book.Find(a.mode, a.ref(), a.product)
-	if !first.wallet.Valid || read.Reading != trade.Reported || !c.book.SentAt.After(later(first.endedAt.Add(twoReads), ended.Add(bookLate))) || c.ghostTraded(a, trade.Buy) {
+	if !first.wallet.Valid || read.Reading != trade.Reported || !c.book.SentAt.After(later(first.endedAt.Add(twoReads), ended.Add(bookLate))) {
 		return decimal.Zero
 	}
 	return change.Sub(first.signedFill())
