@@ -151,6 +151,16 @@ func (c *core) contractAlarms(a *contract, raise raiser) {
 			raise(AlarmModeChanged, a.mode, a.key, "STOPS ARE FROZEN",
 				"%s belongs to %s mode. Its stop does nothing until the server is back in that mode.", name, a.mode)
 		}
+		if c.suspect || c.mode == trade.ModeUnknown || a.mode != trade.ModeLive {
+			return
+		}
+		for _, o := range a.flying() {
+			if o.limited() && (o.phase == phaseAccepted || o.phase == phaseUnknown) {
+				raise(AlarmNotCancelled, a.mode, a.key, notCancelled,
+					"The %s order%s of %s belongs to LIVE mode and can still fill there %s %s. It cannot be cancelled from here now. Cancel it at your broker.",
+					o.side, named(o), name, reach(o), a.in.FormatPrice(o.limit))
+			}
+		}
 		return
 	}
 
@@ -167,6 +177,17 @@ func (c *core) contractAlarms(a *contract, raise raiser) {
 			}
 			raise(AlarmExitUnknown, a.mode, a.key, "NO ANSWER TO YOUR EXIT",
 				"There is no telling whether the order to close %s was placed. %s", name, hint)
+		case o.limited():
+			// One of the last session can be from an earlier day, which the server does not know.
+			if !o.cancelled.IsZero() && c.now.Sub(o.cancelled) >= cancelWithin && (o.found || !o.restored) {
+				covers := "What fills has NO stop."
+				if a.stop != nil || a.want != nil {
+					covers = "A stop here covers what fills."
+				}
+				raise(AlarmNotCancelled, a.mode, a.key, notCancelled,
+					"The %s order%s of %s can still fill %s %s. It is cancelled again every 2 seconds. %s Cancel it at your broker.",
+					o.side, named(o), name, reach(o), a.in.FormatPrice(o.limit), covers)
+			}
 		case !o.cancelled.IsZero() && c.now.Sub(o.cancelled) >= cancelWithin && (o.reduces() || x != nil):
 			raise(AlarmNotCancelled, a.mode, a.key, "AN ORDER COULD NOT BE CANCELLED",
 				"The %s order %s in %s may still fill. Nothing more is sent until it has ended. Cancel it at your broker.", o.side, o.orderID, name)
@@ -228,6 +249,24 @@ func (c *core) contractAlarms(a *contract, raise raiser) {
 		raise(AlarmNoPrice, a.mode, a.key, "STOPS ARE NOT WORKING",
 			"The positions cannot be read, so the stop of %s waits.", name)
 	}
+}
+
+const notCancelled = "A LIMIT ORDER COULD NOT BE CANCELLED"
+
+// named returns the id of an order for a text, or nothing while it has none.
+func named(o *order) string {
+	if o.orderID == "" {
+		return ""
+	}
+	return " " + o.orderID
+}
+
+// reach says on which side of its limit an order fills.
+func reach(o *order) string {
+	if o.side == trade.Sell {
+		return "down to"
+	}
+	return "up to"
 }
 
 // exitProblem says in words what holds a close up.

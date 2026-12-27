@@ -106,6 +106,10 @@ type core struct {
 	fromQuotes    bool
 	readingQuotes bool
 	quotesAt      time.Time
+	quotesFailed  time.Time // when they last could not be read, or zero
+	readingDepth  bool
+	depthOf       market.Ref // the contract it was read for last
+	depthAt       time.Time  // when it may be read again
 	subscribed    []stream.Subscription
 	subscribedAt  time.Time
 
@@ -118,6 +122,8 @@ type core struct {
 
 	setup       setup
 	standard    market.Protection
+	entryCap    market.Offset // of limit entries; entries are market orders when it is not set
+	capUnread   bool          // it may have been set, but what was saved could not be read
 	maxLots     int
 	recent      []store.Choice
 	chains      map[string]*chain
@@ -156,6 +162,9 @@ type job struct {
 	// undo it.
 	limit time.Duration
 	order bool
+	// last means that it may leave while the program ends. That is so only for the cancel
+	// of a limit entry, which would stay open and fill with nobody to protect it.
+	last bool
 	// after is a write to disk the job has to wait for, or nil. When it fails,
 	// unsaved is called instead of run, or the job runs anyway without one.
 	after   *save
@@ -226,6 +235,9 @@ func (c *core) start() {
 		lots = start.Lots
 	}
 	c.setup.lots = min(max(lots, 1), c.maxLots)
+	if c.entryCap, c.capUnread = settings.EntryCap, settings.CapUnread; c.capUnread {
+		c.warn("entries are MARKET orders: the saved cap could not be read")
+	}
 	c.chart.on = !c.cfg.HideChart
 	c.chart.interval.Code = settings.Interval
 
@@ -288,6 +300,7 @@ func (c *core) work() {
 		run  func()
 	}{
 		{"prices", c.watchPrices},
+		{"the bid and the ask", c.readDepth},
 		{"the server check", c.watchServer},
 		{"the other terminal", c.watchHolder},
 		{"the position book", c.readPositions},
@@ -419,6 +432,8 @@ func (c *core) handle(command Command) {
 		c.changeLots(cmd.By)
 	case SetProtection:
 		c.setProtection(cmd)
+	case SetEntryCap:
+		c.setEntryCap(cmd.Cap)
 	case Choose:
 		c.choose(cmd.Symbol, cmd.Exchange, cmd.Expiry, "")
 	case Search:
@@ -445,6 +460,13 @@ func (c *core) handle(command Command) {
 func (c *core) end(why string) {
 	c.log.Info("ending", "why", why)
 	c.turnOff(OffQuitting, "the program is ending")
+	for _, a := range c.contracts {
+		for _, o := range a.flying() {
+			if o.limited() {
+				c.cancel(o) // also while the mode is in doubt, since there is no later
+			}
+		}
+	}
 	c.ending = true
 	c.saveAll()
 }

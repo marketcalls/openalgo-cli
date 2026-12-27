@@ -69,6 +69,7 @@ func (c *core) turnOff(reason OffReason, text string) {
 		c.warn("scalping stays off: %s", text)
 	}
 	for _, a := range c.contracts {
+		c.callOff(a)
 		c.discard(a, "scalping was turned off")
 		c.dropReverse(a, "scalping was turned off")
 	}
@@ -209,8 +210,13 @@ func (c *core) switchMode(mode trade.Mode) {
 	c.mode, c.suspect, c.modeSince = mode, false, c.now
 	for _, a := range c.contracts {
 		// While the other mode was on, nobody could see whether the position is back.
-		if d := a.dropped; d != nil && a.mode == mode && since.Sub(d.at) <= restoreFor {
-			d.at = c.now
+		if a.mode == trade.ModeSandbox && mode == trade.ModeLive && slices.ContainsFunc(a.flying(), (*order).limited) {
+			c.warn("%s: its limit order in the sandbox is cancelled when the server is back in SANDBOX mode", c.name(a.ref()))
+		}
+		for _, d := range a.dropped {
+			if a.mode == mode && since.Sub(d.at) <= restoreFor {
+				d.at = c.now
+			}
 		}
 		// A close of the other mode with an unknown outcome may have reached this one,
 		// or still do so.
@@ -372,7 +378,7 @@ func (c *core) readPositions() {
 		switch {
 		case waits:
 			gap = readBusy
-		case a.exposed() || len(a.orders) > 0 || c.now.Before(a.pastUntil):
+		case a.exposed() || len(a.orders) > 0 || c.now.Before(a.pastUntil) || a.mayAppear(c.now):
 			gap = min(gap, readOpen)
 		}
 	}

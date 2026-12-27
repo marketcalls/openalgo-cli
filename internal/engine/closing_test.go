@@ -443,7 +443,7 @@ func TestQueuedCloseIsNeverSentAgain(t *testing.T) {
 func TestCloseInTheWrongModeIsFrozen(t *testing.T) {
 	b := newBench(t)
 	b.open()
-	b.server.accounts[trade.ModeSandbox].changes = []change{{b.key(call), dec("65"), b.now, false}}
+	b.server.accounts[trade.ModeSandbox].changes = []change{{b.key(call), dec("65"), b.now, false, b.now}}
 	b.server.mode = trade.ModeSandbox // and nobody has noticed yet
 	b.close(call)
 	b.wait(10)

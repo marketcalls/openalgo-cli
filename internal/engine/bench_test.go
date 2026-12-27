@@ -115,6 +115,7 @@ type pressed struct {
 	quantity decimal.Decimal
 	reverse  bool
 	used     bool
+	cap      market.Offset // of limit entries, when it was pressed
 }
 
 var ist = market.Lookup("NFO").Location
@@ -368,7 +369,7 @@ func (b *bench) turnOn() {
 // press presses an arrow key for a contract on screen.
 func (b *bench) press(ref market.Ref, side trade.Side) {
 	quantity, _ := b.core.instrument(ref).Quantity(b.core.setup.lots)
-	b.presses = append(b.presses, &pressed{at: b.now, ref: ref, side: side, quantity: quantity})
+	b.presses = append(b.presses, &pressed{at: b.now, ref: ref, side: side, quantity: quantity, cap: b.core.entryCap})
 	b.send(PressEntry{
 		Setup: b.core.setup.number, Contract: ref, Side: side,
 		ShownPrice: b.server.prices[ref].last, PressedAt: b.now,
@@ -383,7 +384,7 @@ func (b *bench) key(ref market.Ref) market.Key { return market.NewKey(ref, b.cor
 func (b *bench) close(ref market.Ref) { b.send(ClosePosition{Key: b.key(ref), PressedAt: b.now}) }
 func (b *bench) half(ref market.Ref)  { b.send(HalvePosition{Key: b.key(ref), PressedAt: b.now}) }
 func (b *bench) reverse(ref market.Ref) {
-	b.presses = append(b.presses, &pressed{at: b.now, ref: ref, reverse: true})
+	b.presses = append(b.presses, &pressed{at: b.now, ref: ref, reverse: true, cap: b.core.entryCap})
 	b.send(ReversePosition{Key: b.key(ref), PressedAt: b.now, ShownPrice: b.server.prices[ref].last})
 }
 
@@ -397,6 +398,31 @@ func (b *bench) open() {
 	if s := b.stop(call); s.State != StopWorking || !s.StopPrice.Equal(dec("90")) {
 		b.fail("the stop is %+v, want it working at 90", s)
 	}
+}
+
+// limits makes entries limit orders with this cap, which only works with scalping off.
+func (b *bench) limits(text string) {
+	b.t.Helper()
+	limit, err := market.ParseOffset(text)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	b.send(SetEntryCap{Cap: limit})
+	b.wait(0.1)
+	if got := b.core.entryCap; got.String() != limit.String() {
+		b.fail("the cap is %q, want %q", got, limit)
+	}
+}
+
+// openLimit turns scalping on with a cap of 2% and presses to buy two lots. The ask is
+// 100.05, so the limit is 102.05.
+func (b *bench) openLimit(fates ...fate) {
+	b.t.Helper()
+	b.limits("2%")
+	b.send(ChangeLots{By: 1})
+	b.turnOn()
+	b.server.next = fates
+	b.buy()
 }
 
 func (b *bench) contract(ref market.Ref) *contract { return b.core.find(b.server.mode, b.key(ref)) }
@@ -526,8 +552,13 @@ func (b *bench) tick(ref market.Ref) {
 				t.Bid, t.Ask = p.bid, p.ask
 			}
 			if level == stream.ModeDepth && !b.server.noBook[ref] {
-				t.Bids = []trade.Level{{Price: p.bid, Quantity: dec("100")}}
-				t.Asks = []trade.Level{{Price: p.ask, Quantity: dec("100")}}
+				t.Bids, t.Asks = []trade.Level{}, []trade.Level{}
+				if p.bid.IsPositive() {
+					t.Bids = append(t.Bids, trade.Level{Price: p.bid, Quantity: dec("100")})
+				}
+				if p.ask.IsPositive() {
+					t.Asks = append(t.Asks, trade.Level{Price: p.ask, Quantity: dec("100")})
+				}
 			}
 			b.core.price(b.now, t)
 			b.act()
@@ -539,6 +570,19 @@ func (b *bench) tickAll() {
 	for _, s := range slices.Clone(b.server.subscribed) {
 		b.tick(s.Ref)
 	}
+}
+
+// book sets the last price and both sides of the order book apart, and sends them. A
+// side can be "", which means that nobody is there.
+func (b *bench) book(ref market.Ref, last, bid, ask string) {
+	side := func(text string) decimal.Decimal {
+		if text == "" {
+			return decimal.Zero
+		}
+		return dec(text)
+	}
+	b.server.setBook(ref, simPrice{last: dec(last), bid: side(bid), ask: side(ask)})
+	b.tick(ref)
 }
 
 // ---------------------------------------------------------------------------
@@ -572,8 +616,12 @@ type fate struct {
 	unlisted bool          // status calls and the order book do not show it
 	stuck    bool          // it cannot be cancelled
 	ending   time.Duration // how much longer than usual a cancel takes
+	// zeroFilled: once it is cancelled, the server says that nothing filled, whatever did.
+	// Many brokers do, but the sandbox never.
+	zeroFilled bool
 
 	trigger decimal.Decimal // of a stop order
+	limit   decimal.Decimal // of a limit order
 }
 
 type simOrder struct {
@@ -587,6 +635,8 @@ type simOrder struct {
 	// crossed: it was a full close, and the server used an old book for it although
 	// the program could not see that.
 	crossed bool
+	// waiting is what of a limit order would fill at once if the price allowed it.
+	waiting decimal.Decimal
 	lost    bool // nothing can tell the program of this order, or that it reached the wrong mode
 	trades  []trade.Trade
 }
@@ -617,6 +667,7 @@ type change struct {
 	quantity decimal.Decimal
 	visible  time.Time
 	stray    bool // from an entry the program could not know of
+	at       time.Time
 }
 
 // simAccount is the ledger of one mode.
@@ -684,10 +735,15 @@ type simServer struct {
 	noQuotes   bool                   // quotes fail
 	feedDown   bool                   // no ticks
 	history    func(trade.HistoryRequest) ([]market.Candle, error)
-	intervals  string              // the codes of the chart intervals
-	silent     map[market.Ref]bool // no ticks for these
-	noBook     map[market.Ref]bool // no bids and asks for these
-	reference  market.Ref          // what the options are about
+	intervals  string                    // the codes of the chart intervals
+	silent     map[market.Ref]bool       // no ticks for these
+	quotes     map[market.Ref][]simQuote // the prices of the last seconds
+	lateWallet time.Duration             // how much later the wallet shows what was bought or sold
+	slowCancel time.Duration             // more for the answer to a cancel
+	slowDepth  time.Duration             // more for the answer with the order book of one contract
+	noDepth    bool                      // the order book cannot be read by request
+	noBook     map[market.Ref]bool       // no bids and asks for these
+	reference  market.Ref                // what the options are about
 	onFill     func(o *simOrder, was, is decimal.Decimal)
 	closedNow  bool                           // the exchange is closed
 	closedOn   func(market.Date) bool         // days without any hours, such as a holiday
@@ -710,7 +766,7 @@ func newSimServer(b *bench) *simServer {
 		b: b, mode: trade.ModeLive, broker: "broker1", list: instruments(),
 		accounts: map[trade.Mode]*simAccount{trade.ModeLive: {}, trade.ModeSandbox: {}},
 		prices:   map[market.Ref]simPrice{}, wallet: map[market.Ref]decimal.Decimal{},
-		silent: map[market.Ref]bool{}, noBook: map[market.Ref]bool{}, intervals: "1m 5m D", reference: nifty,
+		silent: map[market.Ref]bool{}, quotes: map[market.Ref][]simQuote{}, noBook: map[market.Ref]bool{}, intervals: "1m 5m D", reference: nifty,
 		hoursOf: []string{"NSE", "NFO", "NSE_INDEX"},
 		delay:   func() time.Duration { return 20 * time.Millisecond },
 	}
@@ -726,9 +782,26 @@ func newSimServer(b *bench) *simServer {
 	return s
 }
 
+// simQuote is a price and when it began to be the current one.
+type simQuote struct {
+	at time.Time
+	simPrice
+}
+
 func (s *simServer) setPrice(ref market.Ref, last decimal.Decimal) {
 	tick := s.list[ref].TickSize
-	s.prices[ref] = simPrice{last: last, bid: last.Sub(tick), ask: last.Add(tick)}
+	s.setBook(ref, simPrice{last: last, bid: last.Sub(tick), ask: last.Add(tick)})
+}
+
+func (s *simServer) setBook(ref market.Ref, price simPrice) {
+	last := price.last
+	s.prices[ref] = price
+	kept := s.quotes[ref]
+	for len(kept) > 1 && s.b.now.Sub(kept[1].at) > 2*staleAfter {
+		kept = kept[1:]
+	}
+	s.quotes[ref] = append(kept, simQuote{s.b.now, price})
+	s.match(ref)
 	if !s.triggers {
 		return
 	}
@@ -741,6 +814,58 @@ func (s *simServer) setPrice(ref market.Ref, last decimal.Decimal) {
 			}
 		}
 	}
+}
+
+// match fills the limit orders that the price has come to.
+func (s *simServer) match(ref market.Ref) {
+	for _, account := range []*simAccount{s.accounts[trade.ModeLive], s.accounts[trade.ModeSandbox]} {
+		for _, o := range slices.Clone(account.orders) {
+			if o.Ref == ref && o.waiting.IsPositive() && !o.Status.Ended() && s.allowed(o) {
+				quantity := decimal.Min(o.waiting, o.Quantity.Sub(o.Filled.Decimal))
+				o.waiting = decimal.Zero
+				if quantity.IsPositive() {
+					s.fill(o, quantity)
+				}
+			}
+		}
+	}
+}
+
+// allowed reports whether a limit order can trade now. The sandbox goes by the last
+// price, an exchange by the other side of the book.
+func (s *simServer) allowed(o *simOrder) bool {
+	price := s.fillPrice(o)
+	return price.IsPositive() && !o.Side.Signed(price.Sub(o.fate.limit)).IsPositive()
+}
+
+func (s *simServer) fillPrice(o *simOrder) decimal.Decimal {
+	p := s.prices[o.Ref]
+	switch {
+	case o.fate.limit.IsZero(), o.mode == trade.ModeSandbox:
+		return p.last
+	case o.Side == trade.Buy:
+		return p.ask
+	}
+	return p.bid
+}
+
+// resting returns a limit order of this account that an order on the other side would
+// trade with first, because it is the best price there, or nil.
+func (s *simServer) resting(o *simOrder) *simOrder {
+	if o.mode == trade.ModeSandbox {
+		return nil // orders do not meet there
+	}
+	for _, other := range s.accounts[o.mode].orders {
+		best := s.prices[o.Ref].bid
+		if other.Side == trade.Sell {
+			best = s.prices[o.Ref].ask
+		}
+		if other.Ref == o.Ref && other.Side != o.Side && other.fate.limit.IsPositive() && !other.Status.Ended() &&
+			(best.IsZero() || !other.Side.Signed(other.fate.limit.Sub(best)).IsNegative()) {
+			return other
+		}
+	}
+	return nil
 }
 
 func (s *simServer) account() *simAccount { return s.accounts[s.mode] }
@@ -781,6 +906,12 @@ func (s *simServer) fateOf(j job) fate {
 	}
 	if j.name == "positions" {
 		f.reply += s.slowBook
+	}
+	if j.name == "cancel" {
+		f.reply += s.slowCancel
+	}
+	if j.name == "depth" {
+		f.reply += s.slowDepth
 	}
 	return f
 }
@@ -856,7 +987,11 @@ func (s *simServer) Positions(context.Context) trade.PositionBook {
 	}
 	for ref, amount := range s.wallet {
 		if ref == coin {
-			amount = amount.Add(s.account().held(ref))
+			for _, c := range s.account().changes {
+				if c.key.Ref() == ref && !c.at.Add(s.lateWallet).After(s.b.now) {
+					amount = amount.Add(c.quantity)
+				}
+			}
 		}
 		average, ok := s.averages[ref]
 		if !ok {
@@ -887,8 +1022,11 @@ func (s *simServer) row(o *simOrder) trade.Order {
 	if o.fate.noFilled {
 		row.Filled = decimal.NullDecimal{}
 	}
-	if o.fate.noPrice {
-		row.AveragePrice = decimal.Zero
+	if o.fate.noPrice || o.fate.limit.IsPositive() && o.Status != trade.OrderComplete {
+		row.AveragePrice = decimal.Zero // the server only has it for a complete order
+	}
+	if o.fate.zeroFilled && o.Status == trade.OrderCancelled && o.mode == trade.ModeLive {
+		row.Filled = zeroFill
 	}
 	return row
 }
@@ -976,8 +1114,16 @@ func (s *simServer) take(name string, ref market.Ref, product market.Product, si
 			ID: id, Ref: ref, Product: product, Side: side, Quantity: size,
 			Status: trade.OrderOpen, Filled: decimal.NewNullDecimal(decimal.Zero),
 		}, sentAt: sent}
-		if o.stop {
+		switch {
+		case o.stop:
 			o.PriceType = trade.PriceStopMarket
+		case f.limit.IsPositive():
+			o.PriceType = trade.PriceLimit
+			if !f.unknown && slices.ContainsFunc(account.orders, func(other *simOrder) bool {
+				return other.Ref == ref && !other.lost && !other.fate.unknown && other.fate.limit.IsPositive() && !other.Status.Ended()
+			}) {
+				s.b.breaks("the limit entry %s went out beside another one that is open", id)
+			}
 		}
 		o.lost = placedIn != mode && f.unknown && (f.unread || f.unlisted || run != s.b.run)
 		if a := s.b.core.find(mode, market.NewKey(ref, product)); a != nil && name == "CLOSE" && !size.Equal(account.held(ref).Abs()) {
@@ -1033,7 +1179,7 @@ func (s *simServer) live(o *simOrder) {
 		return
 	}
 	parts := o.fate.parts
-	if parts == nil {
+	if parts == nil || o.fate.limit.IsPositive() && o.mode == trade.ModeSandbox {
 		parts = []float64{1}
 	}
 	lot := s.list[o.Ref].LotSize
@@ -1046,16 +1192,41 @@ func (s *simServer) live(o *simOrder) {
 		quantity = decimal.Min(quantity, o.Quantity.Sub(done))
 		done = done.Add(quantity)
 		if quantity.IsPositive() {
-			s.b.after(after*time.Duration(i+1), func() { s.fill(o, quantity) })
+			s.b.after(after*time.Duration(i+1), func() {
+				if o.fate.limit.IsPositive() {
+					o.waiting = o.waiting.Add(quantity)
+					s.match(o.Ref)
+					return
+				}
+				s.fill(o, quantity)
+			})
 		}
 	}
 }
 
+// fill trades a quantity of an order at the price there is. What meets a limit order of
+// this account trades with that one first: both fill, and the position stays what it was.
 func (s *simServer) fill(o *simOrder, quantity decimal.Decimal) {
+	if other := s.resting(o); other != nil && !o.Status.Ended() {
+		met := decimal.Min(quantity, other.Quantity.Sub(other.Filled.Decimal))
+		s.b.note("the %s order %s trades with our own %s", o.Side, o.ID, other.ID)
+		s.trade(other, met, other.fate.limit)
+		s.trade(o, met, other.fate.limit)
+		quantity = quantity.Sub(met)
+	}
+	if quantity.IsPositive() {
+		s.trade(o, quantity, s.fillPrice(o))
+	}
+}
+
+func (s *simServer) trade(o *simOrder, quantity, price decimal.Decimal) {
 	if o.Status.Ended() {
 		return
 	}
-	account, price := s.accounts[o.mode], s.prices[o.Ref].last
+	if limit := o.fate.limit; limit.IsPositive() && o.Side.Signed(price.Sub(limit)).IsPositive() {
+		s.b.breaks("the %s order %s filled at %s, beyond its limit %s", o.Side, o.ID, price, limit)
+	}
+	account := s.accounts[o.mode]
 	was := account.held(o.Ref)
 	lag := o.fate.bookLag
 	if lag == 0 {
@@ -1067,7 +1238,7 @@ func (s *simServer) fill(o *simOrder, quantity decimal.Decimal) {
 			visible = earlier.visible // a book never shows a later fill before an earlier one
 		}
 	}
-	account.changes = append(account.changes, change{market.NewKey(o.Ref, o.Product), o.Side.Signed(quantity), visible, !o.exit && (o.fate.unknown || o.fate.uplink > hangsFor)})
+	account.changes = append(account.changes, change{market.NewKey(o.Ref, o.Product), o.Side.Signed(quantity), visible, !o.exit && (o.fate.unknown || o.fate.uplink > hangsFor), s.b.now})
 	o.trades = append(o.trades, trade.Trade{OrderID: o.ID, Ref: o.Ref, Product: o.Product, Side: o.Side, Quantity: quantity, Price: price})
 	value := o.AveragePrice.Mul(o.Filled.Decimal).Add(price.Mul(quantity))
 	o.Filled.Decimal = o.Filled.Decimal.Add(quantity)
@@ -1113,6 +1284,9 @@ func (s *simServer) push(o *simOrder) {
 	if o.fate.noFilled {
 		update.Filled = decimal.NewNullDecimal(decimal.Zero)
 	}
+	if !o.fate.noPrice {
+		update.AveragePrice = o.AveragePrice
+	}
 	delay := 60 * time.Millisecond
 	if o.fate.early {
 		delay = 0
@@ -1128,31 +1302,71 @@ func (s *simServer) push(o *simOrder) {
 
 func (s *simServer) PlaceMarket(_ context.Context, order trade.MarketOrder) trade.OrderResult {
 	if !s.down && !s.fate.notSent {
-		s.checkEntry(order)
+		s.checkEntry(order, decimal.Zero)
 	}
 	return s.take(fmt.Sprintf("%s %s", order.Side, order.Quantity), order.Ref, order.Product, order.Side, order.Mode,
 		func(*simAccount) (trade.Side, decimal.Decimal) { return order.Side, order.Quantity })
 }
 
 func (s *simServer) PlaceLimit(_ context.Context, order trade.LimitOrder) trade.OrderResult {
+	if isExit(s.request) {
+		s.b.breaks("the %s order of %s is a limit order", s.request, order.Symbol)
+	}
+	if !s.down && !s.fate.notSent {
+		s.checkEntry(trade.MarketOrder{Ref: order.Ref, Side: order.Side, Quantity: order.Quantity}, order.Limit)
+	}
+	s.fate.limit = order.Limit
 	return s.take(fmt.Sprintf("%s %s limit %s", order.Side, order.Quantity, order.Limit), order.Ref, order.Product, order.Side, order.Mode,
 		func(*simAccount) (trade.Side, decimal.Decimal) { return order.Side, order.Quantity })
 }
 
-// checkEntry uses up the key press that asked for this entry.
-func (s *simServer) checkEntry(order trade.MarketOrder) {
+// checkEntry uses up the key press that asked for this entry. A limit must be worked out
+// from a best price there was at the press, or for a reverse when its close began.
+func (s *simServer) checkEntry(order trade.MarketOrder, limit decimal.Decimal) {
 	if isExit(s.request) {
 		return
 	}
 	again := s.request == string(store.PurposeReentry)
+	var other *pressed
 	for _, p := range s.b.presses {
-		if !p.used && p.ref == order.Ref && p.reverse == again && (again || p.side == order.Side && p.quantity.Equal(order.Quantity)) &&
-			(again || s.sentAt.Sub(p.at) <= pressWait+entrySave) {
+		if p.used || p.ref != order.Ref || p.reverse != again || !again && (p.side != order.Side || !p.quantity.Equal(order.Quantity)) ||
+			!again && s.sentAt.Sub(p.at) > pressWait+entrySave {
+			continue
+		}
+		until := p.at
+		if again {
+			until = s.sentAt
+		}
+		if p.cap.IsSet() == limit.IsPositive() && (limit.IsZero() || s.withinCap(order, limit, p, until)) {
 			p.used = true
 			return
 		}
+		other = p
+	}
+	if other != nil {
+		other.used = true
+		s.b.breaks("the limit %s of the %s order of %s does not follow from a cap of %q", limit, order.Side, order.Symbol, other.cap)
+		return
 	}
 	s.b.breaks("nobody asked for the %s %s %s of %s", s.request, order.Side, order.Quantity, order.Symbol)
+}
+
+func (s *simServer) withinCap(order trade.MarketOrder, limit decimal.Decimal, p *pressed, until time.Time) bool {
+	quotes := s.quotes[order.Ref]
+	for i, q := range quotes {
+		over := i+1 < len(quotes) && p.at.Sub(quotes[i+1].at) > staleAfter+time.Second
+		if q.at.After(until) || over {
+			continue
+		}
+		best := q.ask
+		if order.Side == trade.Sell {
+			best = q.bid
+		}
+		if want, err := s.list[order.Ref].LimitFrom(best, p.cap, order.Side == trade.Buy); err == nil && want.Equal(limit) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *simServer) CloseFull(_ context.Context, order trade.FullClose) trade.OrderResult {
@@ -1224,8 +1438,19 @@ func (s *simServer) Quotes(_ context.Context, refs []market.Ref) (map[market.Ref
 	return out, nil
 }
 
-func (s *simServer) Depth(context.Context, market.Ref) (trade.Depth, error) {
-	return trade.Depth{}, unreachable()
+func (s *simServer) Depth(_ context.Context, ref market.Ref) (trade.Depth, error) {
+	if s.down || s.noDepth {
+		return trade.Depth{}, unreachable()
+	}
+	p := s.prices[ref]
+	depth := trade.Depth{Ref: ref, Last: p.last, At: s.b.now}
+	if p.bid.IsPositive() {
+		depth.Bids = []trade.Level{{Price: p.bid, Quantity: dec("100")}}
+	}
+	if p.ask.IsPositive() {
+		depth.Asks = []trade.Level{{Price: p.ask, Quantity: dec("100")}}
+	}
+	return depth, nil
 }
 
 func (s *simServer) History(_ context.Context, request trade.HistoryRequest) ([]market.Candle, error) {
@@ -1364,7 +1589,7 @@ func (s *simServer) Timings(_ context.Context, date market.Date) ([]market.Sessi
 // elsewhere changes the position from another program.
 func (s *simServer) elsewhere(ref market.Ref, quantity float64) {
 	account := s.account()
-	account.changes = append(account.changes, change{market.NewKey(ref, s.b.core.setup.product), decimal.NewFromFloat(quantity), s.b.now, false})
+	account.changes = append(account.changes, change{market.NewKey(ref, s.b.core.setup.product), decimal.NewFromFloat(quantity), s.b.now, false, s.b.now})
 	account.cacheAt = time.Time{}
 }
 

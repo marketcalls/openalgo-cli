@@ -1,0 +1,1060 @@
+package engine
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/marketcalls/openalgo-cli/internal/market"
+	"github.com/marketcalls/openalgo-cli/internal/store"
+	"github.com/marketcalls/openalgo-cli/internal/stream"
+	"github.com/marketcalls/openalgo-cli/internal/trade"
+)
+
+// These tests are about entries that are limit orders. In all of them the ask is 100.05 and
+// the bid 99.95 at the press, so with a cap of 2% a buy may pay 102.05 and a sell may get
+// 98 at least.
+
+const limitBuy = "entry BUY 130 limit 102.05"
+
+// openAtBroker counts the limit orders that can still fill.
+func (b *bench) openAtBroker() int {
+	count := 0
+	for _, account := range b.server.accounts {
+		for _, o := range account.orders {
+			if o.fate.limit.IsPositive() && !o.Status.Ended() {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+// wantFlat checks that nothing is held, protected or open any more.
+func (b *bench) wantFlat() {
+	b.t.Helper()
+	b.wantHeld(call, 0)
+	if a := b.contract(call); a != nil && (a.stop != nil || a.exposed() || len(a.orders) > 0) {
+		low, high := a.span()
+		b.fail("there is still something: from %s to %s, held %s, base %s, seen %v, orders %d, settling %v, closeAfter %v, exit %+v, stop %+v",
+			low, high, a.held(), a.base, a.seen, len(a.orders), a.settling, a.closeAfter, a.exit, a.stop)
+	}
+	if n := b.openAtBroker(); n > 0 {
+		b.fail("%d limit orders are still open", n)
+	}
+	b.wantNoAlarm()
+}
+
+func TestLimitEntryThatFillsAtOnce(t *testing.T) {
+	b := newBench(t)
+	b.openLimit()
+	b.wait(4)
+	b.wantSent(limitBuy)
+	b.wantHeld(call, 130)
+	if b.server.cancels != 0 {
+		b.fail("%d cancels were sent for an order that had filled", b.server.cancels)
+	}
+	if s := b.stop(call); s.State != StopWorking || !s.StopPrice.Equal(dec("90.05")) {
+		b.fail("the stop is %+v, want it 10 below the fill at 100.05", s)
+	}
+	if o := b.lastOrder(); o.State != OrderFilled || !o.Limit.Equal(dec("102.05")) {
+		b.fail("the order is %+v", o)
+	}
+	b.wantNoAlarm()
+}
+
+func TestLimitEntryThatDoesNotFill(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{parts: []float64{}})
+	b.wait(1.9)
+	if b.server.cancels != 0 {
+		b.fail("it was cancelled too early")
+	}
+	b.wait(0.4)
+	if b.server.cancels != 1 {
+		b.fail("%d cancels were sent", b.server.cancels)
+	}
+	b.wait(4)
+	if b.server.cancels != 1 {
+		b.fail("%d cancels were sent", b.server.cancels)
+	}
+	b.wantFlat()
+	b.wantMessage("BUY " + call.Symbol + ": nothing filled up to 102.05")
+	b.wantNoMessage("outside this terminal")
+	if o := b.lastOrder(); o.State != OrderCancelled || !o.Filled.Valid || !o.Filled.Decimal.IsZero() {
+		b.fail("the order is %+v", o)
+	}
+	b.buy()
+	b.wait(3)
+	b.wantSent(limitBuy, limitBuy)
+	b.wantHeld(call, 130)
+}
+
+// A part of the order fills. The stop covers just that part, because the server works out
+// what a full close has to sell.
+func TestLimitEntryThatFillsInPart(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{parts: []float64{0.5}})
+	b.wait(5)
+	b.wantHeld(call, 65)
+	b.wantMessage("BUY " + call.Symbol + ": 65 of 130 filled, the rest was cancelled")
+	if o := b.lastOrder(); o.State != OrderCancelled || !o.Filled.Decimal.Equal(dec("65")) {
+		b.fail("the order is %+v", o)
+	}
+	if s := b.stop(call); s.State != StopWorking || !s.StopPrice.Equal(dec("90.05")) {
+		b.fail("the stop is %+v", s)
+	}
+	b.price(call, "90")
+	b.wait(4)
+	b.wantSent(limitBuy, "stop CLOSE")
+	b.wantFlat()
+}
+
+// It is left alone for half a second after the reply, so that somebody can see whether it
+// has filled. When there is no reply for long, the order book names it.
+func TestLimitEntryWithASlowReply(t *testing.T) {
+	for _, test := range []struct{ reply, early, late float64 }{{2.5, 2.9, 3.2}, {20, 3.4, 5}} {
+		b := newBench(t)
+		b.openLimit(fate{parts: []float64{}, reply: secs(test.reply)})
+		b.wait(test.early)
+		if b.server.cancels != 0 {
+			b.fail("a reply after %v s: it was cancelled too early", test.reply)
+		}
+		b.wait(test.late - test.early)
+		if b.server.cancels != 1 {
+			b.fail("a reply after %v s: %d cancels were sent", test.reply, b.server.cancels)
+		}
+		b.wait(20)
+		b.wantFlat()
+	}
+}
+
+func TestLimitEntryThatFillsWhileItIsCancelled(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{parts: []float64{}, ending: 300 * time.Millisecond})
+	b.until("the cancel", func() bool { return b.server.cancels == 1 })
+	o := b.server.account().orders[0]
+	b.server.fill(o, o.Quantity)
+	b.wait(4)
+	b.wantHeld(call, 130)
+	if o := b.lastOrder(); o.State != OrderFilled {
+		b.fail("the order is %+v", o)
+	}
+	if s := b.stop(call); s.State != StopWorking {
+		b.fail("the stop is %+v", s)
+	}
+	b.wantNoAlarm()
+	b.wantNoMessage("cancelled")
+}
+
+func TestPartThatFillsAfterTheCancelWasAccepted(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{parts: []float64{}, ending: 500 * time.Millisecond})
+	b.until("the answer to the cancel", func() bool { return b.contract(call).orders[0].answered })
+	b.server.fill(b.server.account().orders[0], dec("65"))
+	b.wait(5)
+	b.wantHeld(call, 65)
+	if s := b.stop(call); s.State != StopWorking {
+		b.fail("the stop is %+v", s)
+	}
+	b.wantMessage("65 of 130 filled")
+	b.wantNoAlarm()
+}
+
+func TestLimitEntryThatCannotBeCancelled(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{parts: []float64{}, stuck: true})
+	b.wait(6.5)
+	b.wantNoAlarm()
+	b.wait(1)
+	b.wantAlarm(AlarmNotCancelled)
+	alarm := b.snapshot().Alarms[0]
+	if alarm.Title != "A LIMIT ORDER COULD NOT BE CANCELLED" || !strings.Contains(alarm.Text, "can still fill up to 102.05") ||
+		!strings.Contains(alarm.Text, "A stop here covers what fills") {
+		b.fail("the alarm is %+v", alarm)
+	}
+	if n := b.server.cancels; n < 3 || n > 4 {
+		b.fail("%d cancels in 5 seconds", n)
+	}
+	o := b.server.account().orders[0]
+	b.server.fill(o, o.Quantity)
+	b.wait(4)
+	b.wantNoAlarm()
+	b.wantHeld(call, 130)
+	if s := b.stop(call); s.State != StopWorking {
+		b.fail("the stop is %+v", s)
+	}
+}
+
+func TestLimitEntryWithoutAStopThatCannotBeCancelled(t *testing.T) {
+	b := newBench(t)
+	b.send(SetProtection{})
+	b.openLimit(fate{parts: []float64{}, stuck: true})
+	b.wait(8)
+	b.wantAlarm(AlarmNotCancelled)
+	if text := b.snapshot().Alarms[0].Text; !strings.Contains(text, "What fills has NO stop") {
+		b.fail("the alarm says %q", text)
+	}
+}
+
+func TestLimitEntryWithAnUnknownOutcome(t *testing.T) {
+	for name, test := range map[string]struct {
+		parts   []float64
+		held    float64
+		cancels int
+	}{
+		"it rests":      {[]float64{}, 0, 1},
+		"it had filled": {nil, 130, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.openLimit(fate{parts: test.parts, unknown: true, noPush: true})
+			b.wait(8)
+			b.wantSent(limitBuy)
+			b.wantHeld(call, test.held)
+			if b.server.cancels != test.cancels {
+				b.fail("%d cancels were sent, want %d", b.server.cancels, test.cancels)
+			}
+			if b.openAtBroker() > 0 {
+				b.fail("the order is still open")
+			}
+			b.wantNoAlarm()
+		})
+	}
+}
+
+func TestLimitEntryWithOddAnswers(t *testing.T) {
+	for name, f := range map[string]fate{
+		"an id that means nothing": {parts: []float64{0.5}, junkID: "x"},
+		"the update comes first":   {parts: []float64{0.5}, early: true, reply: 300 * time.Millisecond},
+		"no updates":               {parts: []float64{0.5}, noPush: true},
+		"no price":                 {parts: []float64{0.5}, noPrice: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.openLimit(f)
+			b.wait(20)
+			b.wantSent(limitBuy)
+			b.wantHeld(call, 65)
+			if b.openAtBroker() > 0 {
+				b.fail("the order is still open")
+			}
+			if s := b.stop(call); s.State != StopWorking {
+				b.fail("the stop is %+v", s)
+			}
+			b.wantNoAlarm()
+		})
+	}
+}
+
+func TestLimitEntryInTheWrongMode(t *testing.T) {
+	b := newBench(t, withMode(trade.ModeSandbox))
+	b.openLimit(fate{parts: []float64{}, wrongMode: true})
+	b.wait(0.2)
+	b.server.mode = trade.ModeLive
+	b.wait(6)
+	b.wantOff(OffWrongMode)
+	if b.server.cancels == 0 || b.openAtBroker() > 0 {
+		b.fail("%d cancels, %d orders are open", b.server.cancels, b.openAtBroker())
+	}
+}
+
+func TestUpdatesTwiceAndInReverseOrder(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{parts: []float64{0.5}, noPush: true})
+	b.wait(1)
+	o := b.server.account().orders[0]
+	partly := b.server.row(o)
+	b.until("the end", func() bool { return o.Status.Ended() })
+	ended := b.server.row(o)
+	for _, row := range []trade.Order{ended, partly, ended, partly} {
+		b.step(func() { b.core.update(streamed(row, b.now)) })
+	}
+	b.wait(4)
+	b.wantHeld(call, 65)
+	b.wantNoAlarm()
+	if p, _ := b.snapshot().Position(b.key(call)); !p.Quantity.Equal(dec("65")) || !p.Here.Equal(dec("65")) {
+		b.fail("the position is %+v", p)
+	}
+}
+
+// Without a cap everything stays as it was.
+func TestEntriesAreMarketOrdersUntilACapIsSet(t *testing.T) {
+	b := newBench(t)
+	if s := b.snapshot(); s.EntryCap.IsSet() || !s.Setup.Panels[0].BuyLimit.IsZero() {
+		b.fail("the cap is %q, the limit %s", s.EntryCap, s.Setup.Panels[0].BuyLimit)
+	}
+	b.open()
+	b.wantSent("entry BUY 65")
+	b.close(call)
+	b.wait(3)
+	b.send(TurnOff{Reason: OffByTrader})
+	b.limits("2%")
+	b.send(SetEntryCap{})
+	b.turnOn()
+	b.buy()
+	b.wait(2)
+	b.wantSent("entry BUY 65", "close CLOSE", "entry BUY 65")
+}
+
+func TestTheCapIsSavedAndShown(t *testing.T) {
+	b := newBench(t)
+	b.limits("2%")
+	b.wantMessage("entries are limit orders now, at most 2% beyond the best price")
+	s := b.snapshot()
+	if p := s.Setup.Panels[0]; s.EntryCap.String() != "2%" || !p.BuyLimit.Equal(dec("102.05")) || !p.SellLimit.Equal(dec("98")) {
+		b.fail("the cap is %q, the limits are %s and %s", s.EntryCap, p.BuyLimit, p.SellLimit)
+	}
+	b.kill()
+	b.boot()
+	b.wait(2)
+	if got := b.snapshot().EntryCap.String(); got != "2%" {
+		b.fail("after a restart the cap is %q", got)
+	}
+	b.send(SetEntryCap{})
+	b.wantMessage("entries are market orders now")
+	for _, bad := range []market.Offset{mustOffset(t, "5"), mustOffset(t, "21%"), mustOffset(t, "0.05%"), {Value: dec("-1"), Percent: true}} {
+		b.send(SetEntryCap{Cap: bad})
+		if got := b.core.entryCap; got.IsSet() {
+			b.fail("%q was taken", bad)
+		}
+	}
+	b.wantMessage("not changed: the cap must be from 0.1% to 20%")
+}
+
+func TestACapThatCannotBeRead(t *testing.T) {
+	b := newBench(t, with(func(b *bench) { b.disk.settings = store.Settings{Lots: 2, CapUnread: true} }))
+	b.wantMessage("entries are MARKET orders: the saved cap could not be read")
+	if s := b.snapshot(); s.EntryCap.IsSet() || !s.EntryCapUnread || s.Setup.Lots != 2 {
+		b.fail("the cap is %q, unread %v, lots %d", s.EntryCap, s.EntryCapUnread, s.Setup.Lots)
+	}
+	b.send(SetEntryCap{})
+	if b.snapshot().EntryCapUnread {
+		b.fail("the trader has chosen, and it still says that the cap could not be read")
+	}
+}
+
+// The kind of the entries is part of what the trader has confirmed.
+func TestTheCapCannotChangeWhileScalpingIsOn(t *testing.T) {
+	b := newBench(t)
+	b.send(TurnOn{Setup: b.core.setup.number})
+	b.send(SetEntryCap{Cap: mustOffset(t, "2%")})
+	b.wait(0.5)
+	b.send(SetEntryCap{Cap: mustOffset(t, "2%")})
+	if b.core.entryCap.IsSet() || !b.core.on {
+		b.fail("the cap is %q, scalping is on: %v", b.core.entryCap, b.core.on)
+	}
+	b.wantMessage("scalping is on, press Esc first to change the entry orders")
+
+	b = newBench(t)
+	shown := b.core.setup.number
+	b.limits("2%")
+	b.send(TurnOn{Setup: shown})
+	b.wait(1)
+	if b.core.on {
+		b.fail("scalping turned on although the window had shown market orders")
+	}
+	b.wantMessage("the screen had just changed")
+}
+
+func TestNoLimitWithoutAFreshPrice(t *testing.T) {
+	for name, test := range map[string]struct {
+		prepare func(*bench)
+		press   func(*bench)
+		why     string // "" when it is sent
+	}{
+		"no ask": {func(b *bench) {
+			b.server.noDepth = true
+			b.book(call, "100", "99.95", "")
+			b.wait(5.1)
+		}, (*bench).buy, "there is no fresh ask, so no limit can be worked out"},
+		"a sell needs the bid only": {func(b *bench) {
+			b.server.noDepth = true
+			b.book(call, "100", "99.95", "")
+			b.wait(5.1)
+		}, (*bench).sell, ""},
+		"no bid": {func(b *bench) {
+			b.server.noDepth = true
+			b.book(call, "100", "", "100.05")
+			b.wait(5.1)
+		}, (*bench).sell, "there is no fresh bid, so no limit can be worked out"},
+		"a price that jumped": {func(b *bench) {
+			b.server.noQuotes = true
+			b.book(call, "100", "99.95", "180")
+		}, (*bench).buy, "the ask has just jumped, so no limit can be worked out yet"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.limits("2%")
+			b.turnOn()
+			test.prepare(b)
+			b.server.requests = nil
+			test.press(b)
+			b.wait(1)
+			if test.why == "" {
+				if len(b.server.requests) != 1 {
+					b.fail("sent %q", b.server.requests)
+				}
+				return
+			}
+			b.wantSent()
+			b.wantMessage("not sent: " + test.why)
+		})
+	}
+}
+
+// Where stops run on the order book, a book that only repeats itself proves nothing.
+func TestNoLimitFromAFrozenBook(t *testing.T) {
+	b := newBench(t, withStart(Start{Symbol: perp.Symbol, Exchange: perp.Exchange, Product: market.ProductNRML}))
+	b.limits("2%")
+	b.server.noDepth, b.server.noQuotes = true, true
+	b.turnOn()
+	b.wait(6)
+	b.press(perp, trade.Buy)
+	b.wait(1)
+	b.wantSent()
+	b.wantMessage("there is no fresh ask")
+	b.price(perp, "60010")
+	b.press(perp, trade.Buy)
+	b.wait(1)
+	b.wantSent("entry BUY 0.001 limit 61210.3")
+}
+
+// An arrow against a position gets out of it. That is never refused for want of a limit.
+func TestArrowAgainstAPositionNeedsNoLimit(t *testing.T) {
+	b := newBench(t)
+	b.openLimit()
+	b.wait(4)
+	b.server.noDepth = true
+	b.book(call, "100", "", "100.05")
+	b.wait(5.5)
+	b.sell()
+	b.wait(4)
+	b.wantSent(limitBuy, "close CLOSE")
+	b.wantFlat()
+}
+
+func TestTheLimitIsThatOfThePress(t *testing.T) {
+	b := newBench(t)
+	b.saveTakes = 300 * time.Millisecond
+	b.openLimit(fate{parts: []float64{}})
+	b.price(call, "104")
+	b.wait(1)
+	b.wantSent(limitBuy)
+}
+
+func TestLimitEntryThatIsTooLarge(t *testing.T) {
+	b := newBench(t)
+	b.limits("2%")
+	b.send(ChangeLots{By: 19})
+	b.turnOn()
+	b.buy()
+	b.wait(3)
+	b.wantSent("entry BUY 1300 limit 102.05")
+	b.buy()
+	b.wait(1)
+	b.wantSent("entry BUY 1300 limit 102.05")
+	b.wantMessage("not sent: ")
+}
+
+// The same arrow waits for the end of the order before it, but not for long.
+func TestTheSameArrowWhileALimitEntryIsOpen(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{parts: []float64{}}, fate{})
+	b.wait(0.5)
+	b.buy()
+	b.wait(1)
+	b.wantSent(limitBuy)
+	b.wantMessage("BUY " + call.Symbol + " not sent: the limit order before it is still open")
+	b.wait(0.3)
+	b.price(call, "101") // the next one gets its own limit
+	b.buy()
+	b.wait(4)
+	b.wantSent(limitBuy, "entry BUY 130 limit 103.05")
+	b.wantHeld(call, 130)
+}
+
+// The call and the put can each have one.
+func TestLimitEntriesInTwoContracts(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{parts: []float64{}}, fate{})
+	b.press(put, trade.Buy)
+	b.wait(1)
+	b.wantSent(limitBuy, limitBuy)
+	b.wantHeld(put, 130)
+}
+
+func mustOffset(t *testing.T, text string) market.Offset {
+	t.Helper()
+	offset, err := market.ParseOffset(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return offset
+}
+
+func streamed(row trade.Order, at time.Time) stream.OrderUpdate {
+	return stream.OrderUpdate{Order: row, Mode: trade.ModeLive, ReceivedAt: at}
+}
+
+// ---------------------------------------------------------------------------
+// How much filled
+// ---------------------------------------------------------------------------
+
+// watch lets time pass and checks all the while that what is held has a stop.
+func (b *bench) watch(seconds float64) {
+	b.t.Helper()
+	for end := b.now.Add(secs(seconds)); b.now.Before(end); {
+		b.wait(0.05)
+		if held := b.server.account().held(call); held.IsZero() || b.server.account().closing(call) {
+			continue
+		}
+		if a := b.contract(call); a == nil || a.stop == nil && a.exit == nil && !a.reduced {
+			b.fail("%s are held and nothing protects them", b.server.account().held(call))
+		}
+	}
+}
+
+// many brokers report a cancelled order without a word about the part that has filled, or
+// with 0. silent is such an order: nobody says how much filled before the books do.
+var silent = fate{parts: []float64{0.5}, noPush: true, noFilled: true, zeroFilled: true}
+
+func (b *bench) wantTold(times int, text string) {
+	b.t.Helper()
+	count := 0
+	for _, line := range b.log {
+		if strings.Contains(line, text) {
+			count++
+		}
+	}
+	if count != times {
+		b.fail("%q was said %d times, want %d", text, count, times)
+	}
+}
+
+func TestCancelledEntryThatReportsZero(t *testing.T) {
+	for name, test := range map[string]struct {
+		fate    fate
+		prepare func(*bench)
+		within  float64
+	}{
+		"the trade book knows":            {silent, func(*bench) {}, 3},
+		"a part was reported before":      {fate{parts: []float64{0.5}, zeroFilled: true}, func(*bench) {}, 3},
+		"only the position book knows":    {silent, func(b *bench) { b.server.badTrades = true }, 14},
+		"the trade book is empty":         {fate{parts: []float64{0.5}, noPush: true, noFilled: true, zeroFilled: true, noPrice: true}, func(*bench) {}, 6},
+		"the position book is late":       {fate{parts: []float64{0.5}, noPush: true, noFilled: true, zeroFilled: true, bookLag: 6 * time.Second}, func(*bench) {}, 3},
+		"nothing filled, updates say 65":  {fate{parts: []float64{0.5}, noFilled: true, zeroFilled: true}, func(*bench) {}, 3},
+		"the status does not mention any": {fate{parts: []float64{0.5}, noPush: true, noFilled: true}, func(*bench) {}, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			test.prepare(b)
+			b.openLimit(test.fate)
+			b.watch(2 + test.within)
+			b.wantHeld(call, 65)
+			b.wantTold(1, ": 65 of 130 filled, the rest was cancelled")
+			b.wantNoMessage("nothing filled")
+			if o := b.lastOrder(); !o.Filled.Valid || !o.Filled.Decimal.Equal(dec("65")) {
+				b.fail("the order is %+v", o)
+			}
+			b.watch(12)
+			if p, _ := b.snapshot().Position(b.key(call)); !p.Here.Equal(dec("65")) || p.Stop.State != StopWorking {
+				b.fail("the position is %+v", p)
+			}
+			b.wantNoAlarm()
+		})
+	}
+}
+
+func TestCancelledEntryWithBothBooksMissing(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(silent)
+	b.wait(1)
+	b.server.badTrades, b.server.badBook = true, true
+	b.watch(12)
+	if len(b.snapshot().Alarms) == 0 {
+		b.fail("nothing says that the position cannot be read")
+	}
+	b.server.badTrades, b.server.badBook = false, false
+	b.watch(8)
+	b.wantTold(1, ": 65 of 130 filled")
+	b.wantNoAlarm()
+}
+
+// The sandbox knows what an order filled: all of it or nothing.
+func TestCancelledEntryInTheSandbox(t *testing.T) {
+	b := newBench(t, withMode(trade.ModeSandbox))
+	b.price(call, "100")
+	b.limits("0.1%")
+	b.turnOn()
+	b.book(call, "101", "99.95", "100.05") // the last price decides there
+	b.buy()
+	b.until("the cancel", func() bool { return b.server.cancels == 1 })
+	b.wait(0.4)
+	b.wantTold(1, "BUY "+call.Symbol+": nothing filled up to 100.15, the order was cancelled")
+	b.wait(3)
+	b.wantFlat()
+}
+
+// Some brokers answer a failed read with an empty book, so "nothing filled" can be wrong.
+// The stop is kept for a minute, and a position that appears gets it back.
+func TestPartThatNoBookShowedAtFirst(t *testing.T) {
+	for name, late := range map[string]time.Duration{"after 8 s": 8 * time.Second, "after 45 s": 45 * time.Second} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.server.noFlatRows = true
+			b.openLimit(fate{parts: []float64{0.5}, noPush: true, noFilled: true, zeroFilled: true, noPrice: true, bookLag: late})
+			b.wait(7)
+			b.wantTold(1, "nothing filled up to 102.05 as far as the books show")
+			b.wait(late.Seconds())
+			b.wantTold(1, "the limit order that was cancelled has filled after all, its stop is back")
+			p, _ := b.snapshot().Position(b.key(call))
+			if !p.Quantity.Equal(dec("65")) || !p.Here.Equal(dec("65")) || p.Stop.State != StopWorking || !p.Stop.StopPrice.Equal(dec("90.05")) {
+				b.fail("the position is %+v", p)
+			}
+			b.wantNoAlarm()
+			b.price(call, "90")
+			b.wait(4)
+			b.wantSent(limitBuy, "stop CLOSE")
+			b.wantFlat()
+		})
+	}
+}
+
+func TestPartThatAppearsBesideAPosition(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{}, fate{parts: []float64{0.5}, noPush: true, noFilled: true, zeroFilled: true, noPrice: true, bookLag: 20 * time.Second})
+	b.wait(4)
+	b.buy()
+	b.wait(16)
+	b.wantTold(1, "as far as the books show")
+	b.wait(8)
+	b.wantTold(1, "has filled after all, the stop covers it too")
+	if p, _ := b.snapshot().Position(b.key(call)); !p.Quantity.Equal(dec("195")) || !p.Here.Equal(dec("195")) || p.Stop.State != StopWorking {
+		b.fail("the position is %+v", p)
+	}
+}
+
+// After a minute a position is one from somewhere else.
+func TestPositionLongAfterAnEntryThatDidNotFill(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{parts: []float64{}, noFilled: true, zeroFilled: true, noPush: true})
+	b.wait(75)
+	b.server.elsewhere(call, 65)
+	b.wait(5)
+	if p, _ := b.snapshot().Position(b.key(call)); !p.Here.IsZero() || p.Stop.State != StopNone {
+		b.fail("the position is %+v", p)
+	}
+}
+
+// The status of a cancelled order has no price, so until a trade does the entry price is
+// only an approximation, and so is the stop.
+func TestPriceOfAPartIsApproximateUntilATradeSaysIt(t *testing.T) {
+	b := newBench(t)
+	b.server.badTrades = true
+	b.openLimit(fate{parts: []float64{0.5}, noPush: true})
+	b.wait(2.7)
+	p, _ := b.snapshot().Position(b.key(call))
+	if !p.Quantity.Equal(dec("65")) || !p.Approximate || p.Stop.State != StopProvisional {
+		b.fail("before the trade book was read the position is %+v", p)
+	}
+	b.server.badTrades = false
+	b.wait(3)
+	p, _ = b.snapshot().Position(b.key(call))
+	if p.Approximate || !p.Entry.Equal(dec("100.05")) || p.Stop.State != StopWorking {
+		b.fail("after it the position is %+v", p)
+	}
+}
+
+func TestCancelledEntryInACoin(t *testing.T) {
+	for name, late := range map[string]time.Duration{"the wallet is current": 0, "the wallet is late": 15 * time.Second} {
+		t.Run(name, func(t *testing.T) {
+			standard := protection("10%", "", "")
+			b := newBench(t, withStart(Start{Symbol: coin.Symbol, Exchange: coin.Exchange, Product: market.ProductNRML, Protection: &standard}))
+			b.server.wallet[coin] = dec("0.5")
+			b.wait(3)
+			b.limits("2%")
+			b.send(ChangeLots{By: 1})
+			b.turnOn()
+			b.server.next = []fate{{parts: []float64{0.5}, noPush: true, noFilled: true, zeroFilled: true, noPrice: true}}
+			b.server.lateWallet = late
+			b.press(coin, trade.Buy)
+			b.wait(12)
+			if late > 0 {
+				b.wantTold(1, "as far as the books show")
+				b.wait(late.Seconds())
+			}
+			p, _ := b.snapshot().Position(b.key(coin))
+			if !p.Here.Equal(dec("0.0001")) || p.Stop.StopPrice.IsZero() {
+				b.fail("the stop is %+v", p.Stop)
+			}
+			b.close(coin)
+			b.wait(5)
+			if held := b.server.account().held(coin); !held.IsZero() {
+				b.fail("%s are left", held)
+			}
+			b.wantNothingBroken()
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Exits and other keys while a limit entry is open
+// ---------------------------------------------------------------------------
+
+func (b *bench) closeAll() { b.send(CloseAll{PressedAt: b.now}) }
+
+// partlyOpen buys two lots with a limit, of which one has filled. The rest is open, and
+// its price is the best there is.
+func (b *bench) partlyOpen(change func(*fate)) {
+	b.t.Helper()
+	f := fate{parts: []float64{0.5}}
+	if change != nil {
+		change(&f)
+	}
+	b.openLimit(f)
+	b.wait(1)
+	b.wantHeld(call, 65)
+	if b.openAtBroker() != 1 {
+		b.fail("the rest is not open")
+	}
+}
+
+// What is left of the entry would trade with the close, and the position would stay. So
+// its cancel leaves first, and the close when that has an answer.
+func TestAClosePastTheRestOfALimitEntry(t *testing.T) {
+	exits := map[string]struct {
+		do   func(*bench)
+		sent string
+	}{
+		"x":      {func(b *bench) { b.close(call) }, "close CLOSE"},
+		"F6":     {(*bench).closeAll, "close CLOSE"},
+		"stop":   {func(b *bench) { b.book(call, "90", "89.95", "102.10") }, "stop CLOSE"},
+		"target": {func(b *bench) { b.book(call, "121", "120.95", "121.05") }, "target CLOSE"},
+	}
+	for name, exit := range exits {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.partlyOpen(nil)
+			b.server.slowCancel = 100 * time.Millisecond
+			exit.do(b)
+			b.wait(0.1)
+			if b.server.cancels != 1 {
+				b.fail("%d cancels were sent at once", b.server.cancels)
+			}
+			b.wantSent(limitBuy)
+			b.wait(0.15)
+			b.wantSent(limitBuy, exit.sent)
+			b.wait(5)
+			b.wantSent(limitBuy, exit.sent)
+			b.wantFlat()
+			b.wantNoMessage("trades with our own")
+		})
+	}
+}
+
+// The close waits half a second for that answer, and never for the end of the entry.
+func TestACloseDoesNotWaitLongForTheCancel(t *testing.T) {
+	b := newBench(t)
+	b.partlyOpen(func(f *fate) { f.stuck = true })
+	b.server.slowCancel = time.Minute
+	b.close(call)
+	b.wait(0.5)
+	b.wantSent(limitBuy)
+	b.wait(0.1)
+	b.wantSent(limitBuy, "close CLOSE")
+
+	b = newBench(t)
+	b.partlyOpen(func(f *fate) { f.stuck = true })
+	b.close(call)
+	b.wait(0.1)
+	b.wantSent(limitBuy, "close CLOSE") // the cancel was answered, although the entry is still open
+}
+
+// Without an order number nothing can be cancelled, so the close goes at once.
+func TestACloseBeforeALimitEntryHasAnID(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{}, fate{parts: []float64{}, reply: 2 * time.Second})
+	b.wait(4)
+	b.buy()
+	b.wait(0.2)
+	b.close(call)
+	b.wait(0.1)
+	b.wantSent(limitBuy, limitBuy, "close CLOSE")
+	b.wait(6)
+	b.wantHeld(call, 0)
+	b.wait(10) // a flat book can be one from between two fills, so it is not believed at once
+	b.wantFlat()
+}
+
+// What fills after the close is closed as well, also when the close itself has made it
+// fill: the entry was still the best price although its cancel had an answer.
+func TestAFillAfterTheClose(t *testing.T) {
+	t.Run("the price comes back", func(t *testing.T) {
+		b := newBench(t)
+		b.partlyOpen(func(f *fate) { f.stuck = true })
+		b.server.fill(b.server.account().orders[0], dec("65")) // nobody knows it yet
+		b.close(call)
+		b.wait(4)
+		b.wantHeld(call, 0)
+		b.wait(10)
+		b.wantFlat()
+	})
+	t.Run("it trades with the close", func(t *testing.T) {
+		b := newBench(t)
+		b.partlyOpen(func(f *fate) { f.ending = 2 * time.Second })
+		b.book(call, "100", "99.95", "102.10")
+		b.close(call)
+		b.wait(1)
+		b.wantHeld(call, 65)
+		b.wait(5)
+		b.wantHeld(call, 0)
+		b.wait(10)
+		b.wantSent(limitBuy, "close CLOSE", "close CLOSE")
+		b.wantFlat()
+	})
+}
+
+func TestCloseWithNothingFilled(t *testing.T) {
+	for name, exit := range map[string]func(*bench){"x": func(b *bench) { b.close(call) }, "F6": (*bench).closeAll} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.openLimit(fate{parts: []float64{}})
+			b.wait(1)
+			exit(b)
+			b.wait(0.1)
+			if b.server.cancels != 1 {
+				b.fail("%d cancels were sent", b.server.cancels)
+			}
+			b.wait(6)
+			b.wantSent(limitBuy)
+			b.wantFlat()
+			b.wantMessage("nothing had filled, so there was nothing to close")
+			b.wantNoMessage(call.Symbol + " is closed")
+			if len(b.core.questions) > 0 {
+				b.fail("asked %+v", b.core.questions)
+			}
+		})
+	}
+}
+
+// Between the cancel and the moment somebody says how much has filled, there can be a
+// position from here. It is closed without a question.
+func TestCloseBeforeItIsKnownWhatFilled(t *testing.T) {
+	for name, exit := range map[string]func(*bench){"x": func(b *bench) { b.close(call) }, "F6": (*bench).closeAll} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.server.badTrades = true
+			b.openLimit(fate{parts: []float64{0.5}, noPush: true, noFilled: true, zeroFilled: true, bookLag: 4 * time.Second})
+			b.until("the end of the order", func() bool {
+				a := b.contract(call)
+				return len(a.orders) == 1 && a.orders[0].phase == phaseEnded
+			})
+			exit(b)
+			if len(b.core.questions) > 0 {
+				b.fail("asked %+v", b.core.questions)
+			}
+			b.wait(20)
+			b.wantFlat()
+		})
+	}
+}
+
+func TestStopWhileALimitEntryIsOpen(t *testing.T) {
+	const cancelling = "the price reached the stop while the limit order was open: cancelling it and closing what it filled"
+	t.Run("nothing has filled", func(t *testing.T) {
+		b := newBench(t)
+		b.openLimit(fate{parts: []float64{}})
+		b.wait(0.5)
+		b.book(call, "89", "88.95", "102.10")
+		b.wait(5)
+		b.wantSent(limitBuy)
+		b.wantMessage(cancelling)
+		b.wantMessage("nothing had filled, so there was nothing to close")
+		b.wantFlat()
+	})
+	t.Run("a fill arrives after it", func(t *testing.T) {
+		b := newBench(t)
+		b.openLimit(fate{parts: []float64{}, ending: 220 * time.Millisecond})
+		b.wait(0.5)
+		b.book(call, "89", "88.95", "102.10")
+		b.wait(0.2)
+		b.server.trade(b.server.account().orders[0], dec("65"), dec("102.05"))
+		b.wait(6)
+		b.wantMessage(cancelling)
+		b.wantSent(limitBuy, "stop CLOSE")
+		b.wantFlat()
+	})
+}
+
+func TestHalfAndTheOppositeArrowWaitForTheLimitEntry(t *testing.T) {
+	for name, press := range map[string]func(*bench){"half": func(b *bench) { b.half(call) }, "the other arrow": (*bench).sell} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.limits("2%")
+			b.send(ChangeLots{By: 3})
+			b.turnOn()
+			b.server.next = []fate{{parts: []float64{0.5}, ending: 700 * time.Millisecond}}
+			b.buy() // four lots, of which two fill
+			b.wait(0.5)
+			b.wantHeld(call, 130)
+			press(b)
+			b.wait(0.3)
+			b.wantSent("entry BUY 260 limit 102.05")
+			if b.server.cancels != 1 {
+				b.fail("%d cancels were sent", b.server.cancels)
+			}
+			b.wait(5)
+			if name == "half" {
+				b.wantSent("entry BUY 260 limit 102.05", "half SELL 65")
+				b.wantHeld(call, 65)
+			} else {
+				b.wantSent("entry BUY 260 limit 102.05", "close CLOSE")
+				b.wantHeld(call, 0)
+			}
+			b.wantNoAlarm()
+		})
+	}
+}
+
+// The other arrow never opens the other side, whatever it finds.
+func TestTheOppositeArrowWithNothingFilled(t *testing.T) {
+	for _, press := range []func(*bench){(*bench).sell, func(b *bench) { b.half(call) }, func(b *bench) { b.reverse(call) }} {
+		b := newBench(t)
+		b.openLimit(fate{parts: []float64{}})
+		b.wait(0.5)
+		press(b)
+		b.wait(5)
+		b.wantSent(limitBuy)
+		b.wantFlat()
+		b.wantMessage("not sent: there is no position")
+	}
+}
+
+func TestAPressThatWaitsForACancelThatHangs(t *testing.T) {
+	b := newBench(t)
+	b.partlyOpen(func(f *fate) { f.stuck = true })
+	b.half(call)
+	b.wait(4.5)
+	b.wantNoMessage("not sent")
+	b.wait(1)
+	b.wantMessage("half " + call.Symbol + " not sent: the limit order before it took too long to cancel")
+	b.wantSent(limitBuy)
+}
+
+func TestReverseWithALimit(t *testing.T) {
+	open := func(t *testing.T, fates ...fate) *bench {
+		b := newBench(t)
+		b.openLimit(append([]fate{{}, {}}, fates...)...)
+		b.wait(4)
+		return b
+	}
+	t.Run("filled", func(t *testing.T) {
+		b := open(t)
+		b.reverse(call)
+		b.wait(5)
+		b.wantSent(limitBuy, "reverse CLOSE", "reentry SELL 130 limit 98")
+		b.wantHeld(call, -130)
+		if s := b.stop(call); s.State != StopWorking || !s.StopPrice.Equal(dec("109.95")) {
+			b.fail("the stop is %+v", s)
+		}
+	})
+	t.Run("no bid", func(t *testing.T) {
+		b := open(t)
+		b.server.noDepth = true
+		b.book(call, "100", "", "100.05")
+		b.wait(5.5)
+		b.reverse(call)
+		b.wait(3)
+		b.wantSent(limitBuy)
+		b.wantHeld(call, 130)
+		b.wantMessage("reverse " + call.Symbol + " not sent: there is no fresh bid, so no limit can be worked out")
+	})
+	t.Run("the entry does not fill", func(t *testing.T) {
+		b := open(t, fate{parts: []float64{}})
+		b.reverse(call)
+		b.wait(8)
+		b.wantFlat()
+		b.wantMessage(call.Symbol + " is closed, but not reversed: nothing filled down to 98.00")
+	})
+	t.Run("a part fills", func(t *testing.T) {
+		b := open(t, fate{parts: []float64{0.5}})
+		b.reverse(call)
+		b.wait(8)
+		b.wantHeld(call, -65)
+		if s := b.stop(call); s.State != StopWorking {
+			b.fail("the stop is %+v", s)
+		}
+	})
+	t.Run("while the entry is open", func(t *testing.T) {
+		b := newBench(t)
+		b.openLimit(fate{parts: []float64{0.5}, ending: 2500 * time.Millisecond}, fate{}, fate{})
+		b.wait(0.3)
+		b.reverse(call)
+		b.wait(8)
+		b.wantHeld(call, -65)
+		b.wantSent(limitBuy, "reverse CLOSE", "reentry SELL 65 limit 98")
+	})
+}
+
+func TestCancelAllWithALimitEntry(t *testing.T) {
+	t.Run("a part has filled", func(t *testing.T) {
+		b := newBench(t)
+		b.partlyOpen(nil)
+		b.send(CancelAll{})
+		b.wait(0.1)
+		if b.server.cancels != 1 {
+			b.fail("%d cancels were sent", b.server.cancels)
+		}
+		b.wait(4)
+		b.wantSent(limitBuy)
+		b.wantHeld(call, 65)
+		if s := b.stop(call); s.State != StopWorking {
+			b.fail("the stop is %+v", s)
+		}
+	})
+	t.Run("it has no id yet", func(t *testing.T) {
+		b := newBench(t)
+		b.openLimit(fate{parts: []float64{}, reply: time.Second})
+		b.wait(0.2)
+		b.send(CancelAll{})
+		b.wait(1)
+		if b.server.cancels != 1 {
+			b.fail("%d cancels were sent when the id was there", b.server.cancels)
+		}
+		b.wantMessage("it is cancelled as soon as it has one")
+		b.wait(4)
+		b.wantFlat()
+	})
+}
+
+// A position too large for one order is closed in pieces of a fixed size, and only after
+// the entry has ended.
+func TestPiecesWaitForTheEndOfALimitEntry(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{parts: []float64{}, ending: 5 * time.Second}, fate{reject: true})
+	b.wait(0.3)
+	b.server.elsewhere(call, 3510)
+	b.wait(3)
+	b.close(call)
+	b.wait(3.5)
+	b.wantSent(limitBuy, "close CLOSE")
+	b.wait(12)
+	b.wantSent(limitBuy, "close CLOSE", "piece SELL 1755", "close CLOSE")
+	b.wantFlat()
+}
+
+func TestTooLargeWhileTheLastFillIsNotKnown(t *testing.T) {
+	b := newBench(t)
+	b.server.badTrades = true
+	b.limits("2%")
+	b.send(ChangeLots{By: 11})
+	b.turnOn()
+	b.server.next = []fate{{parts: []float64{}, noPush: true, noFilled: true, zeroFilled: true}}
+	b.buy()
+	b.until("the end of the order", func() bool { return b.contract(call).orders[0].phase == phaseEnded })
+	b.buy()
+	b.wait(0.1)
+	b.wantSent("entry BUY 780 limit 102.05")
+	b.wantMessage("the last order may have filled, wait until that is known")
+}

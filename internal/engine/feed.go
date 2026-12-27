@@ -15,6 +15,11 @@ const (
 	quoteEvery      = time.Second
 	quoteSoon       = 200 * time.Millisecond
 	quoteLimit      = 4 * time.Second
+	depthOld        = 3 * time.Second // the live connection may just have nothing new to say
+	depthEvery      = time.Second     // for all contracts together
+	depthRetry      = 5 * time.Second
+	depthAfter      = 10 * time.Second // how long quotes that could not be read come first
+	depthLimit      = 4 * time.Second
 	timingsEvery    = time.Hour
 	timingsAgain    = 10 * time.Minute // while an exchange in use is closed all day
 	timingsRetry    = 30 * time.Second
@@ -155,6 +160,9 @@ func (c *core) readQuotes() {
 func (c *core) gotQuotes(found map[market.Ref]trade.Quote, sent time.Time, err error) {
 	c.readingQuotes = false
 	c.logError("quotes not read", err)
+	if err != nil || found == nil {
+		c.quotesFailed = c.now
+	}
 	for ref, quote := range found {
 		p := c.prices[ref]
 		if p == nil || p.from.After(sent) || p.source == PriceStream && p.at().After(sent) && !p.holding(false) && !c.onBook(ref) {
@@ -163,6 +171,68 @@ func (c *core) gotQuotes(found map[market.Ref]trade.Quote, sent time.Time, err e
 		if p.quote(quote, c.now) {
 			c.priced(ref)
 		}
+	}
+}
+
+// readDepth asks for the order book of a contract on screen when the live connection has
+// said nothing for a while about the bid or the ask. A limit is worked out from these, many
+// connections send nothing while nothing changes, and quotes often leave them out. Stops
+// can need the quotes, so after a failure those come first.
+func (c *core) readDepth() {
+	if !c.entryCap.IsSet() || c.feed.Status != stream.Connected || c.readingDepth || c.now.Before(c.depthAt) ||
+		!c.quotesFailed.IsZero() && c.now.Sub(c.quotesFailed) < depthAfter {
+		return
+	}
+	var next market.Ref
+	for _, ref := range c.setup.panels() {
+		if ref.Symbol == "" || c.marketOf(ref.Exchange) == market.MarketClosed {
+			continue
+		}
+		p := c.priceOf(ref)
+		if c.now.Sub(c.currentAt(ref, &p.bid)) <= depthOld && c.now.Sub(c.currentAt(ref, &p.ask)) <= depthOld {
+			continue
+		}
+		if next.Symbol == "" || next == c.depthOf {
+			next = ref // not the one that was asked for last, when there is another
+		}
+	}
+	if next.Symbol == "" {
+		return
+	}
+	c.readingDepth, c.depthOf, c.depthAt = true, next, c.now.Add(depthEvery)
+	sent := c.now
+	c.read("depth", depthLimit, func(ctx context.Context) func() {
+		depth, err := c.gw.Depth(ctx, next)
+		return func() { c.gotDepth(next, depth, sent, err) }
+	}, func() { c.gotDepth(next, trade.Depth{}, sent, context.Canceled) })
+}
+
+// gotDepth takes in both sides of an order book, unless the live connection has named a
+// price since. A side with nobody there changes nothing: the old price ends by its age.
+func (c *core) gotDepth(ref market.Ref, depth trade.Depth, sent time.Time, err error) {
+	c.readingDepth = false
+	if err != nil {
+		c.logError("order book not read", err)
+		c.depthAt = c.now.Add(depthRetry)
+		return
+	}
+	p := c.prices[ref]
+	if p == nil || p.from.After(sent) {
+		return
+	}
+	changed := false
+	for _, side := range []struct {
+		f      *field
+		levels []trade.Level
+	}{{&p.bid, depth.Bids}, {&p.ask, depth.Asks}} {
+		if len(side.levels) > 0 && !c.currentAt(ref, side.f).After(sent) {
+			changed = side.f.quoted(side.levels[0].Price, c.now) || changed
+		}
+	}
+	if changed {
+		p.bids, p.asks = depth.Bids, depth.Asks
+		c.dirty = true
+		c.priced(ref)
 	}
 }
 

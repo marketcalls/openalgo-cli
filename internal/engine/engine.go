@@ -277,7 +277,7 @@ func (e *engine) act(ctx context.Context) {
 	}
 	for _, j := range out.jobs {
 		if j.order {
-			if e.core.ending {
+			if e.core.ending && !j.last {
 				continue // it stays in the saved state with an unknown outcome
 			}
 			e.orders.Add(1)

@@ -121,8 +121,9 @@ type (
 	// always works. Reason is OffByTrader, OffFocusLost or OffHeldKey.
 	TurnOff struct{ Reason OffReason }
 
-	// PressEntry is an arrow key while scalping is on: buy or sell one contract at
-	// the market. Against a position it sells at most what is held.
+	// PressEntry is an arrow key while scalping is on: buy or sell one contract, at the
+	// market or with a limit, see SetEntryCap. Against a position it sells at most what is
+	// held, always at the market.
 	//
 	// The order is for what the trader saw: the engine refuses when Setup is not
 	// the current Setup.Number or Contract is not in that setup.
@@ -197,6 +198,11 @@ type (
 		Protection market.Protection
 	}
 
+	// SetEntryCap makes new entries limit orders that are at most this much worse than
+	// the best price on the other side of the book, or market orders when Cap is the zero
+	// Offset. It is one choice for every symbol. The engine refuses while scalping is on.
+	SetEntryCap struct{ Cap market.Offset }
+
 	// Choose opens another symbol. An exact symbol of the exchange opens as a
 	// single instrument. Otherwise Symbol is taken as the name of an underlying,
 	// and its options open when the server returns expiries for it. Expiry may be
@@ -254,6 +260,7 @@ func (MoveStrike) command()      {}
 func (ChooseRight) command()     {}
 func (ChangeLots) command()      {}
 func (SetProtection) command()   {}
+func (SetEntryCap) command()     {}
 func (Choose) command()          {}
 func (Search) command()          {}
 func (NextExpiry) command()      {}
@@ -306,6 +313,11 @@ type Snapshot struct {
 	Ladder *Ladder
 	// Standard is the protection given to new entries.
 	Standard market.Protection
+	// EntryCap is how far the limit of a new entry may be from the best price. Entries
+	// are market orders when it is not set. EntryCapUnread is true when that is so only
+	// because the saved cap could not be read, until the trader has chosen again.
+	EntryCap       market.Offset
+	EntryCapUnread bool
 
 	// Positions lists every open position of the account in the current mode,
 	// those opened here first, and those with a frozen stop in the other mode
@@ -465,7 +477,7 @@ const (
 // Setup is what the next key press would trade.
 type Setup struct {
 	// Number changes whenever anything a key press depends on does: a contract,
-	// the product, the lots, the mode or the broker. Send back the one that was
+	// the product, the lots, the cap of the entries, the mode or the broker. Send back the one that was
 	// on screen.
 	Number uint64
 	Kind   SetupKind
@@ -496,6 +508,11 @@ type Panel struct {
 	// not known.
 	Bids []trade.Level
 	Asks []trade.Level
+	// BuyLimit and SellLimit are the limits that the next entries would have. One is
+	// zero while Snapshot.EntryCap is set and the price it comes from is not known, or
+	// not current: such an entry is refused.
+	BuyLimit  decimal.Decimal
+	SellLimit decimal.Decimal
 	// Blocked is why entries in this contract are refused at the moment, or "".
 	// Exits still work.
 	Blocked string
@@ -651,7 +668,9 @@ type Order struct {
 	// Quantity is the quantity sent. For a full close it is the size held before,
 	// since the server decides.
 	Quantity decimal.Decimal
-	State    OrderState
+	// Limit is the worst price of an entry that is a limit order, else zero.
+	Limit decimal.Decimal
+	State OrderState
 	// Filled is not Valid when it is not known.
 	Filled       decimal.NullDecimal
 	AveragePrice decimal.Decimal

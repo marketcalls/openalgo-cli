@@ -34,12 +34,16 @@ type press struct {
 	quantity   decimal.Decimal // of a pressOrder
 	shown      decimal.Decimal
 	protection market.Protection
+	limit      decimal.Decimal // of an entry that is a limit order, fixed at the press
+	noLimit    string          // why there is none although it needs one
 	at         time.Time
 	// readFrom is set once it is this press's turn and it needs the position: only
 	// a read made after it counts.
 	readFrom time.Time
 	// freeing means the stop at the broker is being cancelled first.
 	freeing bool
+	// clearing means the same of a limit entry, and what that has filled has to be known.
+	clearing bool
 }
 
 func (p *press) String() string {
@@ -108,10 +112,75 @@ func (c *core) pressEntry(cmd PressEntry) {
 		a.baseKnown = true
 	}
 	c.selected = a.key
-	c.queue(a, &press{
+	p := &press{
 		kind: pressOrder, side: cmd.Side, quantity: quantity, shown: cmd.ShownPrice,
 		protection: c.standard, at: c.pressedAt(cmd.PressedAt),
-	})
+	}
+	p.limit, p.noLimit = c.entryLimit(cmd.Contract, cmd.Side)
+	c.queue(a, p)
+}
+
+// setEntryCap takes in the kind of the entries: limit orders with a cap, or market
+// orders.
+func (c *core) setEntryCap(limit market.Offset) {
+	switch {
+	case c.on || c.turning != nil:
+		c.warn("scalping is on, press Esc first to change the entry orders")
+		return
+	case !limit.Value.IsZero():
+		if err := limit.ValidateCap(); err != nil {
+			c.warn("not changed: %s", err)
+			return
+		}
+		c.say("entries are limit orders now, at most %s beyond the best price", limit)
+	default:
+		limit = market.Offset{}
+		c.say("entries are market orders now")
+	}
+	c.entryCap, c.capUnread = limit, false
+	c.remember(func(s *store.Settings) { s.EntryCap = limit })
+}
+
+// entryLimit works out the limit of an entry from the newest price on the other side of
+// the book. It returns zero for a market order. When there is no price to go by it says
+// why: neither the last price nor a market order takes its place.
+func (c *core) entryLimit(ref market.Ref, side trade.Side) (limit decimal.Decimal, why string) {
+	if !c.entryCap.IsSet() {
+		return decimal.Zero, ""
+	}
+	best, name := c.bestFor(ref, side)
+	switch {
+	case best.held.IsPositive():
+		return decimal.Zero, "the " + name + " has just jumped, so no limit can be worked out yet"
+	case !best.value.IsPositive() || c.now.Sub(c.currentAt(ref, best)) > staleAfter:
+		return decimal.Zero, "there is no fresh " + name + ", so no limit can be worked out"
+	}
+	limit, err := c.instrument(ref).LimitFrom(best.value, c.entryCap, side == trade.Buy)
+	if err != nil {
+		return decimal.Zero, err.Error()
+	}
+	return limit, ""
+}
+
+// bestFor returns the price that an entry on this side trades at, and its name.
+func (c *core) bestFor(ref market.Ref, side trade.Side) (best *field, name string) {
+	p := c.prices[ref]
+	if p == nil {
+		p = newPrices(c.now)
+	}
+	if side == trade.Buy {
+		return &p.ask, "ask"
+	}
+	return &p.bid, "bid"
+}
+
+// currentAt returns when a side of the book was last known to be current. Where stops
+// run on the book, one that only repeats itself proves nothing.
+func (c *core) currentAt(ref market.Ref, side *field) time.Time {
+	if c.onBook(ref) {
+		return side.alive
+	}
+	return side.at
 }
 
 // queue puts a press in line for its contract.
@@ -129,6 +198,10 @@ func (c *core) turns(a *contract) {
 		if result == pressWaits {
 			since, limit := p.at, pressWait
 			why = "it waited too long for the order before it, press again"
+			if p.clearing {
+				limit = cancelWithin
+				why = "the limit order before it took too long to cancel"
+			}
 			if !p.readFrom.IsZero() {
 				since, limit = p.readFrom, readWait
 				why = "the position could not be read"
@@ -167,9 +240,12 @@ func plural(n int, one, many string) string {
 func (c *core) consider(a *contract, p *press) (result verdict, why string) {
 	flying := a.flying()
 	switch {
-	case c.now.Sub(p.at) > pressWait && p.readFrom.IsZero() && !p.freeing:
+	case c.now.Sub(p.at) > pressWait && p.readFrom.IsZero() && !p.freeing && !p.clearing:
 		if c.awaitsOrders() {
 			return pressRefused, "the order book could not be read in time, press again"
+		}
+		if slices.ContainsFunc(flying, (*order).limited) {
+			return pressRefused, "the limit order before it is still open"
 		}
 		return pressRefused, "it waited too long, press again"
 	case p.needsScalping() && !c.on:
@@ -206,7 +282,10 @@ func (c *core) consider(a *contract, p *press) (result verdict, why string) {
 			if !p.readFrom.IsZero() {
 				return pressRefused, "the position changed, look and press again" // it was to close, not to open
 			}
-			if slices.ContainsFunc(flying, func(o *order) bool { return o.phase == phaseSending }) {
+			if p.clearing {
+				return pressRefused, "there is no position" // the limit order that was in the way filled nothing
+			}
+			if slices.ContainsFunc(flying, func(o *order) bool { return o.phase == phaseSending || o.limited() }) {
 				return pressWaits, ""
 			}
 			if c.awaitsOrders() {
@@ -214,6 +293,10 @@ func (c *core) consider(a *contract, p *press) (result verdict, why string) {
 			}
 			return c.enter(a, p, store.PurposeEntry)
 		}
+	}
+	if a.limitOpen() != nil {
+		p.clearing = true
+		c.callOff(a)
 	}
 	if len(flying) > 0 || !a.settled() {
 		return pressWaits, ""
@@ -246,14 +329,20 @@ func (c *core) enter(a *contract, p *press, purpose store.Purpose) (result verdi
 		Quantity: p.side.Signed(p.quantity), Position: position,
 		MaxLots: c.maxLots, Sandbox: a.mode == trade.ModeSandbox,
 	}); err != nil {
+		if a.limitOpen() != nil {
+			return pressRefused, err.Error() + ": the last order may have filled, wait until that is known"
+		}
 		return pressRefused, err.Error()
 	}
 	if why := c.unsafe(a); why != "" {
 		return pressRefused, why
 	}
+	if p.noLimit != "" {
+		return pressRefused, p.noLimit
+	}
 	c.selected = a.key
-	c.placeMarket(a, &order{
-		purpose: purpose, side: p.side, quantity: p.quantity,
+	c.placeEntry(a, &order{
+		purpose: purpose, side: p.side, quantity: p.quantity, limit: p.limit,
 		pressedAt: p.at, shown: p.shown, protection: p.protection,
 	})
 	return pressDone, ""
@@ -361,10 +450,15 @@ func (c *core) reverse(a *contract, p *press) (result verdict, why string) {
 	if why := c.unsafe(a); why != "" {
 		return pressRefused, why
 	}
+	limit, why := c.entryLimit(a.ref(), side)
+	if why != "" {
+		return pressRefused, why
+	}
 	c.startExit(a, store.PurposeReverse, p.at, p.shown)
 	if a.exit != nil {
 		a.exit.reverse = &press{
-			kind: pressOrder, side: side, quantity: held.Abs(), shown: p.shown, protection: c.standard, at: p.at,
+			kind: pressOrder, side: side, quantity: held.Abs(), limit: limit, shown: p.shown, protection: c.standard, at: p.at,
+			clearing: p.clearing,
 		}
 	}
 	return pressDone, ""

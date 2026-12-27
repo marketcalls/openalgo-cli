@@ -77,7 +77,7 @@ func (c *core) state(mode trade.Mode) store.State {
 			}
 			state.Orders = append(state.Orders, store.Order{
 				ID: o.id, Ref: a.ref(), Product: o.product, Side: o.side, Quantity: o.quantity,
-				Purpose: o.purpose, SentAt: o.sentAt, OrderID: o.orderID, Queued: o.phase == phaseQueued,
+				Limit: o.limit, Purpose: o.purpose, SentAt: o.sentAt, OrderID: o.orderID, Queued: o.phase == phaseQueued,
 				Held: held, SeenIDs: o.seenIDs, Blind: o.blind,
 			})
 		}
@@ -122,7 +122,7 @@ func (c *core) state(mode trade.Mode) store.State {
 		}
 		state.Orders = append(state.Orders, store.Order{
 			ID: o.id, Ref: o.key.Ref(), Product: o.product, Side: o.side, Quantity: o.quantity,
-			Purpose: givenUp, SentAt: o.sentAt, Held: decimal.NullDecimal{Decimal: a.base, Valid: a.baseKnown},
+			Limit: o.limit, Purpose: givenUp, SentAt: o.sentAt, Held: decimal.NullDecimal{Decimal: a.base, Valid: a.baseKnown},
 			SeenIDs: slices.Concat(o.seenIDs, c.ownOrders(mode, o.key)), Blind: o.blind,
 		})
 	}
@@ -173,6 +173,7 @@ func (c *core) restore(mode trade.Mode) {
 		}
 		o := &order{
 			id: saved.ID, key: a.key, purpose: saved.Purpose, side: saved.Side, quantity: saved.Quantity,
+			limit: saved.Limit, calledOff: saved.Limit.IsPositive(),
 			product: saved.Product, mode: mode, restored: true, seenIDs: saved.SeenIDs, blind: saved.Blind, held: a.base, protection: c.standard,
 			sentAt: saved.SentAt, repliedAt: c.now, pressedAt: saved.SentAt,
 		}
