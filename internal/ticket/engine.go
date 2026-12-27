@@ -106,7 +106,7 @@ func (e *engine) Run(ctx context.Context) error {
 	e.mu.Unlock()
 	e.work.Wait()
 	e.awaitSwitch()
-	e.save()
+	_ = e.save() // the last snapshot has the problem
 	return nil
 }
 
@@ -161,8 +161,9 @@ func (e *engine) step() {
 	}
 	e.startReads(view, now)
 	e.publish()
-	if !reflect.DeepEqual(e.entries(), e.written) {
-		e.background(e.save)
+	// While the disk hangs there is one write that waits for it, and not ten more a second.
+	if len(e.saving) == 0 && !reflect.DeepEqual(e.entries(), e.written) {
+		e.background(func() { _ = e.save() })
 	}
 }
 
@@ -470,11 +471,11 @@ func (e *engine) entries() []Entry {
 	return entries
 }
 
-// save writes the journal, if there is anything new to write. An order goes out even
-// when this fails.
-func (e *engine) save() {
+// save writes the journal, if there is anything new to write. It returns nil once
+// everything is on disk, and takes as long as the disk does.
+func (e *engine) save() error {
 	if e.cfg.HeldBy != nil {
-		return
+		return nil
 	}
 	e.saving <- struct{}{}
 	defer func() { <-e.saving }()
@@ -484,7 +485,7 @@ func (e *engine) save() {
 	e.written = entries
 	e.mu.Unlock()
 	if same {
-		return
+		return nil
 	}
 	err := errors.New("this program failed while it wrote the list")
 	func() {
@@ -503,4 +504,5 @@ func (e *engine) save() {
 		e.log.Error("the journal cannot be written", "error", err)
 	}
 	e.publish()
+	return err
 }

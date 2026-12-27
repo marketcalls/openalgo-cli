@@ -7,7 +7,17 @@ import (
 	"time"
 
 	"github.com/marketcalls/openalgo-cli/internal/desk"
+	"github.com/marketcalls/openalgo-cli/internal/savefile"
 	"github.com/marketcalls/openalgo-cli/internal/trade"
+)
+
+const (
+	// saveTime is how long a request waits for the disk. The price that the trader saw is
+	// gone when an order leaves later, and the trader may have placed it elsewhere.
+	saveTime = time.Second
+	// leaveTime is how long after Confirm a request may still leave. It leaves a slow
+	// broker a few seconds to say what the position is.
+	leaveTime = 5 * time.Second
 )
 
 // answer is what the server said to a request of any kind.
@@ -21,10 +31,13 @@ type answer struct {
 // deliver sends a request, once, and works out what the answer means. Nothing else
 // sends anything.
 func (e *engine) deliver(r *sentRequest) {
-	e.save() // before it leaves
+	problem := e.writeDown(r)
 	e.cfg.Pace.Order()
-	a := answer{OrderResult: trade.OrderResult{Outcome: trade.OutcomeNotSent, Message: e.lastLook(r), SentAt: time.Now(), EndedAt: time.Now()}}
-	if a.Message == "" {
+	if problem == "" {
+		problem = e.lastLook(r)
+	}
+	a := answer{OrderResult: trade.OrderResult{Outcome: trade.OutcomeNotSent, Message: problem, SentAt: time.Now(), EndedAt: time.Now()}}
+	if problem == "" {
 		a = e.send(r.Request, r.Mode)
 	}
 
@@ -43,31 +56,57 @@ func (e *engine) deliver(r *sentRequest) {
 	e.mu.Unlock()
 
 	e.cfg.Desk.Refresh(topics(r.Request))
-	e.save()
+	_ = e.save()
 	e.poke()
+}
+
+// writeDown puts a confirmed request in the journal. It returns why the request must not
+// leave, or "". When the disk answers after all, the entry is taken out again.
+func (e *engine) writeDown(r *sentRequest) string {
+	saved := make(chan error, 1)
+	e.work.Go(func() { saved <- e.save() })
+	var problem string
+	select {
+	case err := <-saved:
+		if err == nil {
+			return ""
+		}
+		problem = savefile.Reason(err)
+	case <-time.After(saveTime):
+		problem = "the disk did not answer within a second"
+	}
+	switch r.Request.(type) {
+	case Cancel, CancelGTT:
+		return "" // it places nothing, and the order that it is about is the greater risk
+	}
+	return "it could not be written down on this computer first: " + problem
 }
 
 // lastLook returns why a confirmed request must not leave after all, or "".
 func (e *engine) lastLook(r *sentRequest) string {
-	if split, ok := r.Request.(PlaceSplit); ok && r.closing && !e.stillFits(split) {
+	if split, ok := r.Request.(PlaceSplit); ok && r.closing && !e.stillFits(split, r.Result.SentAt.Add(leaveTime)) {
 		return "the position is not what these pieces were made for any more, or it could not be read"
 	}
 	if err := otherModeNow(e.cfg.Desk.Snapshot().Server, r.changes); err != nil {
 		return err.Error()
+	}
+	// By the clock on the wall, since the other one stands still while a computer sleeps.
+	if time.Now().Round(0).Sub(r.Result.SentAt.Round(0)) > leaveTime {
+		return "it could not leave within a few seconds, and the market may be somewhere else by now; review it again"
 	}
 	return ""
 }
 
 // stillFits reads the position directly before it is closed in pieces. These are plain
 // orders for a fixed quantity, so on another position they would open a new one.
-func (e *engine) stillFits(split PlaceSplit) (fits bool) {
+func (e *engine) stillFits(split PlaceSplit, until time.Time) (fits bool) {
 	defer func() {
 		if fault := recover(); fault != nil {
 			e.log.Error("reading the position failed", "reason", fmt.Sprint(fault), "stack", string(debug.Stack()))
 			fits = false
 		}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), DetailsTime)
+	ctx, cancel := context.WithDeadline(context.Background(), until)
 	defer cancel()
 	o := split.Order
 	read := e.cfg.Server.Positions(ctx).Find(o.Mode, o.Ref, o.Product)

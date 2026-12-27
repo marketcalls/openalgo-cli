@@ -141,9 +141,9 @@ type Snapshot struct {
 	// Reports has every request sent from this window and those left over from the
 	// last time, the newest first.
 	Reports []Report
-	// JournalProblem is why the journal cannot be written, or "". Orders still go
-	// out; the screen must say that an unknown one would be forgotten if the
-	// program ended now.
+	// JournalProblem is why the journal cannot be written, or "". While that lasts
+	// nothing but a cancel leaves; the screen must say that an unknown one from before
+	// would be forgotten if the program ended now.
 	JournalProblem string
 	// Switch is the last change of the mode from this window, or nil.
 	Switch *ModeSwitch
