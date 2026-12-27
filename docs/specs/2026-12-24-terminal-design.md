@@ -404,7 +404,7 @@ so they cannot differ. A test fails when two actions in one pane share a key.
 | every table | `up` `down` `pgup` `pgdown` `home` `end` move, `enter` selects the symbol for all panes |
 | Watchlist | `+` add, `x` remove, `shift+up` `shift+down` move, `o` sort, `[` `]` other list, `n` new list, `e` rename, `X` remove the list |
 | Chart | `left` `right` step one candle, `pgup` `pgdown` twenty, `home` oldest, `end` follow the newest, `+` `-` further apart or closer, `i` `I` interval, `v` volume, `n` add an indicator, `x` remove one |
-| Chain | `up` `down` strike, `m` back to the money, `left` `right` call or put, `e` `E` expiry, `u` underlying, `[` `]` fewer or more strikes, `g` Greeks or bid and ask, `l` `L` add a leg |
+| Chain | `up` `down` strike, `m` back to the money, `left` `right` call or put, `e` `E` expiry, `u` underlying, `[` `]` fewer or more strikes, from 5 on each side to 50 and then all, `g` Greeks or bid and ask, `l` `L` add a leg |
 | Positions | `c` close the whole position, in pieces when it is above the freeze limit |
 | Orders | `m` change, `x` cancel, `f` open or all |
 | Sent from here | `d` dismiss |
@@ -463,6 +463,19 @@ Rules that come from how the server and its brokers behave:
   says `10 of 50 each side` until then. Between reads, prices are live, and open interest,
   volatility and Greeks are from the last read, with their age. What is at the money
   follows the live price of the instrument the server names as the reference.
+- **All strikes** come from three places, because a whole chain is never asked for. Which
+  strikes the expiry has, with lot and tick, is one `/search` for the name and the expiry,
+  such as `NIFTY29DEC26`, which the server answers from its memory. Greeks and open interest
+  are from the chain, up to 50 on each side. The prices of the others, and their open
+  interest, are live prices and quotes for the rows on screen only. So beyond 50 strikes from
+  the money there are no Greeks: they show `--`, the foot says why, and with Greeks on screen
+  the title says `all 214 strikes, Greeks for 50 each side`. A row of the search counts only
+  when underlying, expiry and exchange are exactly those asked for. The server sends at most
+  500 rows, those that begin with the text first. The title says `maybe not all` when there
+  are 500 and no other name follows after them, and when the chain has a contract that the
+  list lacks. The list is shown once the first read of the chain has ended, also when that
+  failed. It is read again after an hour, when the server has a new list of contracts, and
+  after a minute when it is empty or lacks a contract.
 - **A big chain never comes before an order.** The queue at the broker can be the one that a
   close waits in. So the whole chain is never asked for, and no read above 10 strikes begins
   while `Needs.Closely` is set: during a ticket, a review, and while an order has no answer.
@@ -505,6 +518,7 @@ have, such as the details of a long list, one a second.
 | holdings | 60 s | on screen |
 | strategies and their runs | 5 s | on screen |
 | option chain | 10 s, or five times its last duration; after the first 10 strikes of an expiry the rest at once | on screen, and above 10 strikes on each side only without a ticket or an open question |
+| list of all strikes | 1 hour for each expiry | all strikes are wanted |
 | history for each chart | 30 s | on screen |
 | quotes for prices that stopped, or that nothing has confirmed yet | 2 s, up to 50 in one request | needed, and on screen |
 | margin and charges | once for each review | a review is open |
@@ -804,7 +818,8 @@ for orders and stops as when it was started by itself.
     other programs too, and some brokers answer success when a part failed.
 11. Alerts work only while the terminal is open. A message is not sent twice.
 12. Open interest and Greeks are as old as the last chain read, and say so. They can be
-    minutes old while a ticket is open, because an order goes before a big read.
+    minutes old while a ticket is open, because an order goes before a big read. Beyond 50
+    strikes from the money there are no Greeks, and open interest is that of the last quote.
 13. Where the terminal does not report held keys, a second Enter needs a pause of 2 seconds.
 14. A price that OpenAlgo rounded is never sent back; the trader types it again.
 15. Orders that are left after a close are named, and never cancelled by the program.

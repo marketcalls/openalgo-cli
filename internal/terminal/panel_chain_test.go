@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/marketcalls/openalgo-cli/internal/desk"
 	"github.com/marketcalls/openalgo-cli/internal/market"
 	"github.com/marketcalls/openalgo-cli/internal/prefs"
@@ -236,11 +237,58 @@ func TestChainHeld(t *testing.T) {
 }
 
 // The price of a contract without one is not zero.
+// One quantity that nobody could read makes the sum unknown, and never the sum of the rest.
+func TestChainNets(t *testing.T) {
+	f := sampleFrame(76, 17, false)
+	position := func(product market.Product, quantity decimal.NullDecimal) desk.Position {
+		return desk.Position{Position: trade.Position{Ref: sampleCall, Product: product, Quantity: quantity}}
+	}
+	known, unknown := position(market.ProductNRML, null("65")), position(market.ProductMIS, decimal.NullDecimal{})
+	for _, test := range []struct {
+		rows  []desk.Position
+		valid bool
+		net   string
+	}{
+		{[]desk.Position{known, known}, true, "130"},
+		{[]desk.Position{known, unknown}, false, ""},
+		{[]desk.Position{unknown, known}, false, ""},
+		{[]desk.Position{unknown}, false, ""},
+	} {
+		f.Desk.Positions.Rows = test.rows
+		if got, held := chainNets(f)[sampleCall]; !held || got.Valid != test.valid || got.Valid && !got.Decimal.Equal(dec(test.net)) {
+			t.Errorf("%d rows add up to %+v, held %t", len(test.rows), got, held)
+		}
+	}
+	f.Desk.Positions.Rows = []desk.Position{position(market.ProductNRML, null("0"))}
+	if _, held := chainNets(f)[sampleCall]; held {
+		t.Error("a closed position is held")
+	}
+}
+
 func TestChainWithoutPrices(t *testing.T) {
 	h, _ := chainHand(t, 76, 17)
 	h.f.Desk.Prices = map[market.Ref]desk.Price{}
 	wants(t, h.view(), Unknown, "at the money: not known")
 	lacks(t, h.view(), "0.00")
+}
+
+func TestChainNeedsWhatIsOnScreen(t *testing.T) {
+	h, p := chainHand(t, 76, 12) // eight strikes fit
+	longChain(&h.f, 0, 214)
+	h.f.Prefs.Chain.All, h.f.Prefs.Chain.Strikes = true, 50
+	for _, key := range []string{"m", "pgdown", "home", "end", "pgup"} {
+		h.keys(key)
+		h.view()
+		needs := p.Needs(h.drawing())
+		if n := len(needs.Prices); n > 2*(8+6)+1 || !slices.Contains(needs.Prices, p.Selected(h.drawing())) || len(needs.Details) != 0 || !needs.Chain.All {
+			t.Errorf("after %s %d prices are needed, chain %+v: %v", key, n, needs.Chain, needs.Prices)
+		}
+	}
+	// The chart beside it is of the same chain, or the two would take turns.
+	chart := newHand(t, panelOf(t, PanelUnderlying), h.f).panel.Needs(h.f)
+	if chart.Chain == nil || *chart.Chain != *p.Needs(h.drawing()).Chain {
+		t.Errorf("the chart of the underlying needs %+v", chart.Chain)
+	}
 }
 
 func TestChainNeeds(t *testing.T) {
@@ -305,28 +353,32 @@ func TestChainExpiryAndUnderlying(t *testing.T) {
 		t.Errorf("another underlying needs %+v", need)
 	}
 	lacks(t, h.view(), "24,500")
+}
 
-	h.keys("]")
-	if n := h.host.frame.Prefs.Chain.Strikes; n != 15 {
-		t.Errorf("] reads %d strikes", n)
-	}
-	for _, end := range []struct {
-		key     string
-		strikes int
-		why     string
-	}{
-		{"]", 50, "50 strikes on each side is the most"},
-		{"[", 5, "5 strikes on each side is the least"},
-	} {
-		why := ""
-		for range 20 {
-			h.settle()
-			why = h.press(end.key)
+// The keys go from 5 on each side to 50 and then to all. What they save is good for a
+// version of this program that does not know "all": it shows 50.
+func TestChainStrikeKeys(t *testing.T) {
+	h, p := chainHand(t, 76, 17)
+	press := func(key string, strikes int, all bool, why string) {
+		t.Helper()
+		got := h.press(key)
+		h.settle()
+		if chain := h.f.Prefs.Chain; got != why || chain.Strikes != strikes || chain.All != all {
+			t.Errorf("%s says %q and leaves %d on each side, all %t; want %q, %d, %t", key, got, chain.Strikes, chain.All, why, strikes, all)
 		}
-		if n := h.host.frame.Prefs.Chain.Strikes; n != end.strikes || why != end.why {
-			t.Errorf("%s ends at %d strikes and says %q", end.key, n, why)
+		if need := p.Needs(h.drawing()).Chain; need.Strikes != strikes || need.All != all {
+			t.Errorf("after %s it needs %+v", key, need)
 		}
 	}
+	press("[", 5, false, "")
+	press("[", 5, false, "5 strikes on each side is the least")
+	for strikes := 10; strikes <= 50; strikes += 5 {
+		press("]", strikes, false, "")
+	}
+	press("]", 50, true, "")
+	press("]", 50, true, "all strikes are shown")
+	press("[", 50, false, "")
+	press("[", 45, false, "")
 }
 
 // The strike at the money is a block of its own color, whichever contract is selected and
@@ -422,6 +474,50 @@ func TestChainCaption(t *testing.T) {
 	chain.Rows, chain.Expiries = nil, nil
 	h.f.Desk.Chain = &chain
 	wants(t, h.view(), "no options here")
+}
+
+// The title says what is there, and never more than is known.
+func TestChainCaptions(t *testing.T) {
+	h, p := chainHand(t, 76, 17)
+	longChain(&h.f, 0, 214)
+	read, reason := desk.Read{At: sampleTime}, "The list is not there"
+	for _, test := range []struct {
+		names         desk.Read
+		listed, width int
+		incomplete    bool
+		plain, greeks string // what it says with bid and ask, and with Greeks
+	}{
+		{desk.Read{}, 0, 10, false, "all strikes, reading", "all strikes, reading"},
+		{desk.Read{Busy: true}, 0, 50, false, "all strikes, reading", "all strikes, reading"},
+		{read, 214, 50, false, "all 214 strikes", "all 214 strikes, Greeks for 50 each side"},
+		{read, 214, 10, false, "all 214 strikes", "all 214 strikes, Greeks for 10 each side"},
+		{read, 214, 0, false, "all 214 strikes", "all 214 strikes, no Greeks"},
+		{read, 200, 50, true, "214 strikes, maybe not all", "214 strikes, maybe not all, Greeks for 50 each side"},
+		{desk.Read{Problem: reason}, 0, 50, false, "no list of strikes: " + reason, "no list of strikes: " + reason},
+		{desk.Read{At: sampleTime.Add(-time.Hour), Problem: reason}, 214, 50, false, "all 214 strikes", "all 214 strikes, Greeks for 50 each side"},
+		{read, 0, 50, false, "the server lists no strikes", "the server lists no strikes"},
+	} {
+		for _, private := range []bool{false, true} {
+			f := h.drawing()
+			chain := *f.Desk.Chain
+			chain.Names, chain.Listed, chain.Width, chain.Incomplete = test.names, test.listed, test.width, test.incomplete
+			account := *f.Desk
+			account.Chain = &chain
+			f.Desk, f.Prefs.Chain.All, f.Prefs.Chain.Strikes = &account, true, 50
+			if f.Private, f.Prefs.Private = private, private; private {
+				f = redacted(f)
+			}
+			for greeks, want := range map[bool]string{false: test.plain, true: test.greeks} {
+				f.Prefs.Chain.Greeks = greeks
+				if private {
+					want = strings.ReplaceAll(want, reason, desk.Hidden)
+				}
+				if got := p.Caption(f); got != "NFO:NIFTY  29DEC26  5 days  "+want {
+					t.Errorf("private %t: %q, want %q", private, got, want)
+				}
+			}
+		}
+	}
 }
 
 func TestChainCharts(t *testing.T) {
@@ -610,5 +706,119 @@ func TestChainClickIsOnWhatWasDrawn(t *testing.T) {
 	p.Click(host, h.f, x, y)
 	if len(host.tickets) != 1 || !p.strike.IsZero() {
 		t.Errorf("a click on the expiry of before selects %v and opens %+v", p.strike, host.tickets[1:])
+	}
+}
+
+// farChain is a long chain of which only the 10 strikes on each side of the money were
+// read. The others are from the list.
+func farChain(f *Frame) {
+	longChain(f, 0, 214)
+	chain := f.Desk.Chain
+	chain.Width, chain.Listed, chain.Names = 10, 214, desk.Read{At: sampleTime}
+	for i := range chain.Rows {
+		for _, leg := range []*desk.ChainLeg{chain.Rows[i].Call, chain.Rows[i].Put} {
+			if leg.Far = i < 100 || i > 120; !leg.Far {
+				leg.Greeks = trade.Greeks{Delta: null("0.52"), OpenInterest: null("150000")}
+			}
+		}
+	}
+	f.Prefs.Chain.All, f.Prefs.Chain.Strikes = true, 50
+}
+
+// A strike far from the money has no Greeks, and says so. Its open interest came with its
+// own quote, and has the age of that.
+func TestChainFar(t *testing.T) {
+	f := sampleFrame(110, 17, false)
+	farChain(&f)
+	last := option(19000+50*213, market.Call)
+	price := desk.Price{Last: dec("1.15"), Bid: dec("1.10"), Ask: dec("1.20"), OpenInterest: null("4200"), InterestAt: sampleTime.Add(-40 * time.Second), Source: desk.SourceQuote, At: sampleTime}
+	f.Desk.Prices[last] = price
+	h := newHand(t, &chainPanel{right: market.Call}, f)
+	wants(t, h.view(), "OI from 0s ago")
+	lacks(t, h.view(), "no Greeks")
+
+	h.keys("end")
+	line := func() string { return strings.Split(h.view(), "\n")[lineOf(h.view(), "29,650")] }
+	wants(t, line(), "1.15", "1.10", "1.20", "4,200")
+	wants(t, h.view(), "OI from 40s ago")
+	lacks(t, h.view(), "no Greeks")
+	h.keys("up")
+	wants(t, h.view(), "OI not known") // nobody asked for this one yet
+	h.keys("down")
+
+	h.f.Prefs.Chain.Greeks = true
+	wants(t, h.view(), "no Greeks: read up to 10 strikes from the money", "OI from 40s ago")
+	lacks(t, h.view(), "Greeks and OI from")
+	wants(t, line(), "1.15", "4,200", Unknown)
+	h.f.Desk.Chain.Width = 0 // the chain itself could not be read
+	wants(t, h.view(), "ask 1.20  no Greeks ")
+	h.f.Desk.Chain.Width = 10
+	h.f.Prefs.Chain.Greeks = false
+
+	price.InterestAt = sampleTime.Add(-3 * time.Minute)
+	price.Stale, price.At = true, sampleTime.Add(-3*time.Minute)
+	h.f.Desk.Prices[last] = price
+	drawn := h.panel.View(h.drawing())
+	if !strings.Contains(drawn, h.f.Theme.Warn.Render("OI from 3m ago")) || !strings.Contains(ansi.Strip(drawn), "from 3m ago  ") {
+		t.Errorf("an old price and old open interest look new:\n%s", drawn)
+	}
+
+	// It can be traded like any other.
+	host := &reviewHost{scriptHost: h.host}
+	for _, action := range h.panel.Actions() {
+		if action.ID == "chain.leg-buy" {
+			if ok, why := action.Ready(h.f); !ok {
+				t.Errorf("a leg cannot be added: %s", why)
+			}
+			action.Run(host, h.f)
+		}
+	}
+	if leg := host.legs[0].(ticket.Place).Order; leg.Ref != last || !leg.Quantity.Equal(dec("65")) {
+		t.Errorf("the leg is %+v", leg)
+	}
+	if got := h.panel.(*chainPanel).Selected(h.f); got != last {
+		t.Errorf("b would be about %v", got)
+	}
+}
+
+// A strike can have only one of the two contracts.
+func TestChainEmptySide(t *testing.T) {
+	f := sampleFrame(76, 17, false)
+	farChain(&f)
+	f.Desk.Chain.Rows[111].Call = nil // 24,550
+	f.Desk.Prices[option(24550, market.Put)] = desk.Price{Last: dec("80"), Bid: dec("79.95"), Ask: dec("80.05"), Source: desk.SourceLive, At: sampleTime}
+	p := &chainPanel{right: market.Call}
+	h := newHand(t, p, f)
+	h.view()
+	h.keys("down")
+	if got := p.Selected(h.drawing()); got != (market.Ref{}) {
+		t.Errorf("the call that is not there is %v", got)
+	}
+	if why := h.press("l"); why != "choose a contract first" {
+		t.Errorf("a leg without a contract: %q", why)
+	}
+	wants(t, h.view(), "Nothing is selected")
+	h.keys("down")
+	if got := p.Selected(h.drawing()); got != option(24600, market.Call) {
+		t.Errorf("below it is %v", got)
+	}
+	h.keys("up", "right")
+	if got := p.Selected(h.drawing()); got != option(24550, market.Put) {
+		t.Errorf("the put is %v", got)
+	}
+	// Two clicks on the empty side open nothing.
+	host := &reviewHost{scriptHost: h.host}
+	y := lineOf(h.view(), "24,550")
+	for range 2 {
+		h.view()
+		for _, place := range p.drawn {
+			if place.title == chainAsk && place.right == market.Call {
+				p.Click(host, h.f, place.to-2, y)
+				break
+			}
+		}
+	}
+	if len(host.tickets) != 0 || p.Selected(h.drawing()) != (market.Ref{}) {
+		t.Errorf("clicks where nothing is open %v and select %v", host.tickets, p.Selected(h.drawing()))
 	}
 }

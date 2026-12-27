@@ -521,7 +521,7 @@ func TestThePriceBelowTheChain(t *testing.T) {
 				f.Desk.Instruments[future] = market.NewInstrument(market.Row{Symbol: future.Symbol, Exchange: future.Exchange, Type: "FUT", LotSize: dec("100"), TickSize: dec("1")})
 				f.Desk.Prices[future] = desk.Price{Last: dec("7123"), Source: desk.SourceLive, At: f.Now.Add(-7 * time.Second), Stale: stale}
 				f.Desk.Chain.At = f.Now.Add(-7 * time.Second)
-				line := ansi.Strip(chainMoney(f, *f.Desk.Chain))
+				line := ansi.Strip(chainMoney(f, *f.Desk.Chain, nil))
 				want := []string{"CRUDEOIL19JAN27FUT 7,123"}
 				if stale && width >= 48 {
 					want = append(want, "from 7s ago")

@@ -79,7 +79,7 @@ const (
 )
 
 // How many strikes the keys can show on each side of the money, and by how many they
-// change that.
+// change that. After the most come all that there are.
 const (
 	chainFewest = 5
 	chainMost   = 50
@@ -101,7 +101,12 @@ var chainQuotes = []chainColumn{
 	chainCount("VOLUME", func(f Frame, leg *desk.ChainLeg) decimal.NullDecimal { return f.Desk.Prices[leg.Instrument.Ref].Volume }),
 }
 
-var chainInterest = chainCount("OI", func(_ Frame, leg *desk.ChainLeg) decimal.NullDecimal { return leg.Greeks.OpenInterest })
+var chainInterest = chainCount("OI", func(f Frame, leg *desk.ChainLeg) decimal.NullDecimal {
+	if leg.Far {
+		return f.Desk.Prices[leg.Instrument.Ref].OpenInterest
+	}
+	return leg.Greeks.OpenInterest
+})
 
 func chainLast(f Frame, leg *desk.ChainLeg) string {
 	return Price(leg.Instrument, f.Desk.Prices[leg.Instrument.Ref].Last)
@@ -126,27 +131,28 @@ func chainCount(title string, of func(Frame, *desk.ChainLeg) decimal.NullDecimal
 	}
 }
 
-// chainNet adds up what is held of a contract in all products. Its own positions can add
-// up to zero: held tells that from having none.
-func chainNet(f Frame, ref market.Ref) (net decimal.NullDecimal, held bool) {
-	net.Valid = true
+// chainNets adds up what is held of each contract in all products. The positions in one can
+// add up to zero: that is not the same as having none, which has no entry.
+func chainNets(f Frame) map[market.Ref]decimal.NullDecimal {
+	nets := map[market.Ref]decimal.NullDecimal{}
 	for _, row := range f.Desk.Positions.Rows {
-		if row.Ref == ref && positionsOpen(row) {
-			held = true
-			net.Valid = net.Valid && row.Quantity.Valid
+		if positionsOpen(row) {
+			net, held := nets[row.Ref]
+			net.Valid = row.Quantity.Valid && (net.Valid || !held)
 			net.Decimal = net.Decimal.Add(row.Quantity.Decimal)
+			nets[row.Ref] = net
 		}
 	}
-	return net, held
+	return nets
 }
 
 // chainHeld writes how many lots are held of a contract, such as "+2" or "-1", and what
 // says so in one cell: L for long and S for short. Both are "" when none is held.
-func chainHeld(f Frame, leg *desk.ChainLeg) (lots, letter string) {
+func chainHeld(f Frame, nets map[market.Ref]decimal.NullDecimal, leg *desk.ChainLeg) (lots, letter string) {
 	if leg == nil {
 		return "", ""
 	}
-	net, held := chainNet(f, leg.Instrument.Ref)
+	net, held := nets[leg.Instrument.Ref]
 	if !held {
 		return "", ""
 	}
@@ -185,7 +191,7 @@ func chainGreek(places int32, of func(trade.Greeks) decimal.NullDecimal) func(Fr
 // chainNeed names the chain to read.
 func chainNeed(f Frame) desk.ChainNeed {
 	chain := f.Prefs.Chain
-	return desk.ChainNeed{Underlying: chain.Underlying, Expiry: chain.Expiry, Strikes: chain.Strikes}
+	return desk.ChainNeed{Underlying: chain.Underlying, Expiry: chain.Expiry, Strikes: chain.Strikes, All: chain.All}
 }
 
 // need is chainNeed. Another underlying or expiry begins at the money, and a click is not
@@ -290,13 +296,42 @@ func (p *chainPanel) Caption(f Frame) string {
 	return text
 }
 
-// chainShown says how many strikes there are, and how many are still missing.
+// chainShown says how many strikes there are, and what is still missing.
 func chainShown(f Frame, chain desk.Chain) string {
+	if f.Prefs.Chain.All {
+		return chainAll(f, chain)
+	}
 	each := f.Prefs.Chain.Strikes
 	if chain.Width > 0 && chain.Width < each {
 		return fmt.Sprintf("%d of %d each side", chain.Width, each)
 	}
 	return fmt.Sprintf("%d each side", each)
+}
+
+// chainAll is the same when all strikes are wanted. It never says "all" about a list that
+// may lack some, and never promises Greeks that are not read.
+func chainAll(f Frame, chain desk.Chain) string {
+	if chain.Listed == 0 {
+		switch {
+		case chain.Names.Problem != "":
+			return "no list of strikes: " + Flat(chain.Names.Problem)
+		case chain.Names.At.IsZero():
+			return "all strikes, reading"
+		}
+		return "the server lists no strikes"
+	}
+	text := fmt.Sprintf("all %d strikes", len(chain.Rows))
+	if chain.Incomplete {
+		text = fmt.Sprintf("%d strikes, maybe not all", len(chain.Rows))
+	}
+	switch {
+	case !f.Prefs.Chain.Greeks:
+	case chain.Width == 0:
+		text += ", no Greeks"
+	default:
+		text += fmt.Sprintf(", Greeks for %d each side", chain.Width)
+	}
+	return text
 }
 
 // chainDays counts the days from one date to another in words.
@@ -346,23 +381,28 @@ func (p *chainPanel) Actions() []Action {
 	strikes := func(by int) func(Host, Frame) {
 		return func(h Host, _ Frame) {
 			_ = h.Prefs().Update(func(p *prefs.Prefs) error {
-				p.Chain.Strikes = min(max(p.Chain.Strikes+by, chainFewest), chainMost)
+				switch chain := &p.Chain; {
+				case chain.All: // only "[" gets here
+					chain.All, chain.Strikes = false, chainMost
+				case by > 0 && chain.Strikes >= chainMost:
+					chain.All, chain.Strikes = true, chainMost
+				default:
+					chain.Strikes = min(max(chain.Strikes+by, chainFewest), chainMost)
+				}
 				return nil
 			})
 		}
 	}
 	fewer := func(f Frame) (bool, string) {
-		return f.Prefs.Chain.Strikes > chainFewest, fmt.Sprintf("%d strikes on each side is the least", chainFewest)
+		return f.Prefs.Chain.All || f.Prefs.Chain.Strikes > chainFewest, fmt.Sprintf("%d strikes on each side is the least", chainFewest)
 	}
-	more := func(f Frame) (bool, string) {
-		return f.Prefs.Chain.Strikes < chainMost, fmt.Sprintf("%d strikes on each side is the most", chainMost)
-	}
+	more := func(f Frame) (bool, string) { return !f.Prefs.Chain.All, "all strikes are shown" }
 	actions := []Action{
 		{ID: "chain.leg-buy", Name: "Add a leg to the basket that buys one lot", Short: "buy leg", Keys: []string{"l"}, Ready: tradable, Run: add(trade.Buy)},
 		{ID: "chain.leg-sell", Name: "Add a leg to the basket that sells one lot", Short: "sell leg", Keys: []string{"L"}, Ready: tradable, Run: add(trade.Sell)},
 		{ID: "chain.expiry-next", Name: "Go to the next expiry", Short: "expiry", Keys: []string{"e"}, Ready: expiries, Run: func(h Host, f Frame) { p.turn(h, f, 1) }},
 		{ID: "chain.fewer", Name: "Show fewer strikes on each side of the money", Keys: []string{"["}, Ready: fewer, Run: strikes(-chainStep)},
-		{ID: "chain.more", Name: "Show more strikes on each side of the money", Short: "strikes", Other: "[", Keys: []string{"]"}, Ready: more, Run: strikes(chainStep)},
+		{ID: "chain.more", Name: "Show more strikes on each side, up to all", Short: "strikes", Other: "[", Keys: []string{"]"}, Ready: more, Run: strikes(chainStep)},
 		{ID: "chain.expiry-previous", Name: "Go to the expiry before", Keys: []string{"E"}, Ready: expiries, Run: func(h Host, f Frame) { p.turn(h, f, -1) }},
 		{ID: "chain.expiry", Name: "Choose the expiry", Ready: expiries, Run: p.chooseExpiry},
 		{ID: "chain.greeks", Name: "Show Greeks, or bid and ask", Short: "Greeks", Keys: []string{"g"}, Run: func(h Host, _ Frame) {
@@ -506,7 +546,8 @@ func (p *chainPanel) View(f Frame) string {
 	rows := chain.Rows[p.top:min(p.top+room, len(chain.Rows))]
 	p.line, p.shown, p.first, p.count = at-p.top, rows, chain.Rows[0].Strike, len(chain.Rows)
 
-	sheet := p.write(f, chain, rows)
+	nets := chainNets(f)
+	sheet := p.write(f, chain, rows, nets)
 	lines := sheet.head(f)
 	for i := range rows {
 		lines = append(lines, sheet.line(f, i, p.top+i == picked, p.right))
@@ -515,20 +556,27 @@ func (p *chainPanel) View(f Frame) string {
 	for len(lines) < chainHead+room {
 		lines = append(lines, "")
 	}
-	return Block(append(lines, p.foot(f, chain)...), f.Width, f.Height)
+	return Block(append(lines, p.foot(f, chain, nets)...), f.Width, f.Height)
 }
 
 // foot says what is selected, and how old the figures are.
-func (p *chainPanel) foot(f Frame, chain desk.Chain) []string {
+func (p *chainPanel) foot(f Frame, chain desk.Chain, nets map[market.Ref]decimal.NullDecimal) []string {
 	contract := "Nothing is selected. Use up and down, or m for the money."
-	if leg := p.picked(f); leg != nil {
+	leg := p.picked(f)
+	if leg != nil {
 		price := f.Desk.Prices[leg.Instrument.Ref]
 		contract = fmt.Sprintf("%s  bid %s  ask %s", Flat(leg.Instrument.Symbol), Price(leg.Instrument, price.Bid), Price(leg.Instrument, price.Ask))
 		if age := f.ageOf(leg.Instrument.Ref, price.At, price.Stale); age != "" {
 			contract += "  " + age
 		}
-		if lots, _ := chainHeld(f, leg); lots != "" {
+		if lots, _ := chainHeld(f, nets, leg); lots != "" {
 			contract += "  held " + lots + " lots"
+		}
+		if leg.Far && f.Prefs.Chain.Greeks {
+			contract += "  no Greeks"
+			if chain.Width > 0 {
+				contract += fmt.Sprintf(": read up to %d strikes from the money", chain.Width)
+			}
 		}
 		if leg.Greeks.Note != "" && f.Prefs.Chain.Greeks && !f.Private {
 			contract += "  no Greeks: " + Flat(leg.Greeks.Note)
@@ -536,15 +584,16 @@ func (p *chainPanel) foot(f Frame, chain desk.Chain) []string {
 	}
 	return []string{
 		f.Theme.Bold.Render(Left("  "+contract, f.Width)),
-		chainMoney(f, chain),
+		chainMoney(f, chain, leg),
 	}
 }
 
 // chainMoney is the line with the price of the underlying and the age of the open
 // interest, in the color of a warning once it has been read long ago: while a ticket is
-// open, nothing beyond the money is read. Where there is no room for all of it, the words
-// give way and never the price.
-func chainMoney(f Frame, chain desk.Chain) string {
+// open, nothing beyond the money is read. That of a contract far from the money came with
+// its own quote. Where there is no room for all of it, the words give way and never the
+// price.
+func chainMoney(f Frame, chain desk.Chain, picked *desk.ChainLeg) string {
 	price, words := "at the money: not known", []string{""}
 	if last := f.Desk.Prices[chain.Reference]; chain.AtTheMoney.IsPositive() && last.Last.IsPositive() {
 		price = Flat(chain.Reference.Symbol) + " " + Price(sheetInstrument(f, chain.Reference), last.Last)
@@ -553,9 +602,13 @@ func chainMoney(f Frame, chain desk.Chain) string {
 		}
 		words = []string{"* at the money, ", "* money, ", "* "}
 	}
+	read, far := chain.At, picked != nil && picked.Far
+	if far {
+		read = f.Desk.Prices[picked.Instrument.Ref].InterestAt
+	}
 	ages, tone := []string{"OI not known"}, f.Theme.Dim
-	if !chain.At.IsZero() {
-		age := f.Now.Sub(chain.At)
+	if !read.IsZero() {
+		age := f.Now.Sub(read)
 		ages = []string{"OI from " + Age(age) + " ago", "OI " + Age(age)}
 		if age >= chainOld {
 			tone = f.Theme.Warn
@@ -565,7 +618,7 @@ func chainMoney(f Frame, chain desk.Chain) string {
 		return f.Theme.Dim.Render(Left(money, f.Width-lipgloss.Width(age))) + tone.Render(age)
 	}
 	money := func(words string) string { return strings.Repeat(" ", sheetMargin) + words + price }
-	if f.Prefs.Chain.Greeks {
+	if f.Prefs.Chain.Greeks && !far {
 		if all := "Greeks and " + ages[0]; lipgloss.Width(money(words[0])+all) < f.Width {
 			return between(money(words[0]), all)
 		}
@@ -597,11 +650,11 @@ type chainSheet struct {
 
 // write formats the rows, with what is held beside the strike. When there is no room for
 // the lots, a letter takes the place of the bar there, so that no column has to go.
-func (p *chainPanel) write(f Frame, chain desk.Chain, rows []desk.ChainRow) chainSheet {
+func (p *chainPanel) write(f Frame, chain desk.Chain, rows []desk.ChainRow, nets map[market.Ref]decimal.NullDecimal) chainSheet {
 	width := 0
 	for _, row := range chain.Rows { // all of them, so that no column moves with the rows
 		for _, leg := range []*desk.ChainLeg{row.Call, row.Put} {
-			lots, _ := chainHeld(f, leg)
+			lots, _ := chainHeld(f, nets, leg)
 			width = max(width, lipgloss.Width(lots))
 		}
 	}
@@ -615,7 +668,7 @@ func (p *chainPanel) write(f Frame, chain desk.Chain, rows []desk.ChainRow) chai
 	}
 	for i, row := range rows {
 		for side, leg := range []*desk.ChainLeg{row.Call, row.Put} {
-			lots, letter := chainHeld(f, leg)
+			lots, letter := chainHeld(f, nets, leg)
 			if s.mark == 0 {
 				lots = letter
 			}
