@@ -254,3 +254,35 @@ func TestSaleThatNobodyNamesWithALateWallet(t *testing.T) {
 		}
 	}
 }
+
+// A sale of the last session is found long after it has filled. The wallet has shown it by
+// then, so it does not explain why the wallet has less now than it would have with it: the
+// coins from before would be sold for coins of a later entry that bought none.
+func TestSaleOfTheLastSessionThatIsFoundLate(t *testing.T) {
+	for blind := 3.0; blind < 16; blind++ {
+		t.Run(fmt.Sprintf("the books come back after %v s", blind), func(t *testing.T) {
+			b := limitCoins(t)
+			b.press(coin, trade.Buy)
+			b.wait(8)
+			b.server.noOrders, b.server.badTrades = true, true
+			b.next(fate{unknown: true, noPush: true})
+			b.half(coin)
+			b.wait(0.3)
+			b.kill()
+			b.boot()
+			b.wait(blind)
+			b.server.emptyBook = true // the newest read that shows the coins is from before the sale is found
+			b.wait(2)
+			b.server.noOrders, b.server.badTrades = false, false
+			b.close(coin)
+			b.until("the rest is sold", func() bool { return b.server.account().held(coin).IsZero() })
+			b.server.emptyBook = false
+			b.until("it is closed", func() bool { return b.contract(coin) == nil || b.contract(coin).here.IsZero() })
+			b.turnOn()
+			b.next(fate{parts: []float64{}, noPush: true, zeroFilled: true})
+			b.press(coin, trade.Buy)
+			b.wait(15)
+			b.wantOwnCoins()
+		})
+	}
+}

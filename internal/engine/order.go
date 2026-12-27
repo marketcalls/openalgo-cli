@@ -911,11 +911,16 @@ func (c *core) ghostTraded(a *contract, side trade.Side) bool {
 func (c *core) walletGain(a *contract, o *order, others []*order) (change decimal.Decimal, ended time.Time) {
 	since := func(first *order) func(*order) bool {
 		return func(other *order) bool {
-			late := bookLate
-			if !other.wallet.Valid {
-				late = twoReads
+			if other.wallet.Valid {
+				return other.endedAt.Add(bookLate).After(first.walletAt)
 			}
-			return other.endedAt.Add(late).After(first.walletAt)
+			// It can have filled long before anybody said so. When that wallet may have shown
+			// it, a cancelled limit entry on the other side is not given the difference: its
+			// trades say that it bought nothing, and the coins from before would be sold.
+			if other.sentAt.Before(first.walletAt) && o.limited() && other.side != o.side {
+				return false
+			}
+			return other.endedAt.Add(twoReads).After(first.walletAt)
 		}
 	}
 	first := o
