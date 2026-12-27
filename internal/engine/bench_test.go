@@ -105,6 +105,7 @@ type bench struct {
 	written   map[*save]time.Time // when each write to disk is over
 	diskFree  time.Time           // when the last of them is
 	missed    []func()            // what arrived during a sleep
+	gaveUp    map[*order]bool     // limit entries the program has gone on without
 }
 
 // pressed is an entry the trader asked for. It allows one order.
@@ -129,7 +130,7 @@ func with(change func(*bench)) benchOption { return change }
 // newBench returns a program that has started, with the call and the put of
 // NIFTY 24500 on screen, a live price for both, and scalping off.
 func newBench(t testing.TB, options ...benchOption) *bench {
-	b := &bench{t: t, now: time.Date(2026, 12, 24, 10, 0, 0, 0, ist), ticking: true, saveTakes: 5 * time.Millisecond, written: map[*save]time.Time{}, calls: map[string]int{}}
+	b := &bench{t: t, now: time.Date(2026, 12, 24, 10, 0, 0, 0, ist), ticking: true, saveTakes: 5 * time.Millisecond, written: map[*save]time.Time{}, calls: map[string]int{}, gaveUp: map[*order]bool{}}
 	b.disk = newSimDisk()
 	b.server = newSimServer(b)
 	standard := protection("10", "20", "")
@@ -253,6 +254,11 @@ func (b *bench) step(run func()) {
 	}
 	b.core.step(b.now, "a test", run)
 	b.act()
+	for _, o := range b.core.ghosts {
+		if o.limited() {
+			b.gaveUp[o] = true
+		}
+	}
 }
 
 func (b *bench) act() {
@@ -1128,7 +1134,7 @@ func (s *simServer) take(name string, ref market.Ref, product market.Product, si
 			o.PriceType = trade.PriceStopMarket
 		case f.limit.IsPositive():
 			o.PriceType = trade.PriceLimit
-			if placedIn == mode && slices.ContainsFunc(account.orders, func(other *simOrder) bool {
+			if placedIn == mode && !s.gaveUp(o) && slices.ContainsFunc(account.orders, func(other *simOrder) bool {
 				return other.Ref == ref && other.mode == other.meant && !other.lost && other.fate.limit.IsPositive() && !other.Status.Ended() && !s.gaveUp(other)
 			}) {
 				s.b.breaks("the limit entry %s went out beside another one that is open", id)
@@ -1173,12 +1179,15 @@ func (s *simServer) take(name string, ref market.Ref, product market.Product, si
 	return r
 }
 
-// gaveUp reports whether the program looked for this order and went on without it, which it
-// does after two minutes or when the trader says so.
+// gaveUp reports whether the program has looked for this order and gone on without it, which
+// it does after two minutes or when the trader says so. A server can place it after that.
 func (s *simServer) gaveUp(o *simOrder) bool {
-	return slices.ContainsFunc(s.b.core.ghosts, func(g *order) bool {
-		return g.mode == o.mode && g.key.Ref() == o.Ref && g.side == o.Side && g.quantity.Equal(o.Quantity) && g.limit.Equal(o.fate.limit)
-	})
+	for g := range s.b.gaveUp {
+		if g.mode == o.mode && g.key.Ref() == o.Ref && g.side == o.Side && g.quantity.Equal(o.Quantity) && g.limit.Equal(o.fate.limit) {
+			return true
+		}
+	}
+	return false
 }
 
 // live lets an order fill, rest or be rejected.
