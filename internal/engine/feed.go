@@ -179,7 +179,7 @@ func (c *core) gotQuotes(found map[market.Ref]trade.Quote, sent time.Time, err e
 // connections send nothing while nothing changes, and quotes often leave them out. Stops
 // can need the quotes, so after a failure those come first.
 func (c *core) readDepth() {
-	if !c.entryCap.IsSet() || c.feed.Status != stream.Connected || c.readingDepth || c.now.Before(c.depthAt) ||
+	if c.watching() || !c.entryCap.IsSet() || c.feed.Status != stream.Connected || c.readingDepth || c.now.Before(c.depthAt) ||
 		!c.quotesFailed.IsZero() && c.now.Sub(c.quotesFailed) < depthAfter {
 		return
 	}

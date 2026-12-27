@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/marketcalls/openalgo-cli/internal/market"
+	"github.com/marketcalls/openalgo-cli/internal/store"
 	"github.com/marketcalls/openalgo-cli/internal/stream"
 )
 
@@ -90,6 +91,11 @@ func TestDepthIsNotRead(t *testing.T) {
 			b.step(func() { b.core.connection(stream.State{Status: stream.Connecting, At: b.now}) })
 		},
 		"after the quotes were not read": func(b *bench) { b.server.noQuotes = true },
+		"while another terminal trades": func(b *bench) {
+			b.kill()
+			b.disk.holder = &store.Holder{PID: 77}
+			b.boot()
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBench(t)

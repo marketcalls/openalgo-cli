@@ -452,7 +452,7 @@ func (c *core) reverse(a *contract, p *press) (result verdict, why string) {
 	}
 	limit, why := c.entryLimit(a.ref(), side)
 	if why != "" {
-		return pressRefused, why
+		return pressRefused, why + ". Press x to close it"
 	}
 	c.startExit(a, store.PurposeReverse, p.at, p.shown)
 	if a.exit != nil {
