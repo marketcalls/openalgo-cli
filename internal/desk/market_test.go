@@ -201,11 +201,53 @@ func TestIndexAfterHours(t *testing.T) {
 		s.SetHistory(fakeoa.Index, "5m", last)
 	}, func(b *bench) {
 		key := ChartKey{fakeoa.Index, "5m"}
+		b.after(time.Second) // the hours are read
 		b.Watch(Needs{Charts: []ChartKey{key}})
 		before := len(b.after(5 * time.Second).Charts[key].Series.Candles)
 		b.server.Move(fakeoa.Index, "24600")
 		if after := len(b.after(time.Second).Charts[key].Series.Candles); before != 1 || after != 1 {
 			t.Errorf("%d candles before a price at 09:07, %d after it", before, after)
+		}
+	})
+}
+
+// On a long weekend none of the days around now has a session. The market is closed all
+// the same. An exchange that the server never lists stays unknown, and is not looked for
+// again and again.
+func TestLongWeekend(t *testing.T) {
+	last := market.Date{Year: 2000, Month: time.January, Day: 6} // the Friday after it is a holiday
+	world := market.Ref{Exchange: "GLOBAL_INDEX", Symbol: "SOMEWHERE"}
+	onDesk(t, func(s *fakeoa.Server, _ *Config) {
+		usual := hoursOf(9*time.Hour, 15*time.Hour)
+		s.Behave(func(b *fakeoa.Behavior) {
+			b.Sessions = func(date market.Date) []market.Session {
+				if last.Before(date) {
+					return nil
+				}
+				return usual(date)
+			}
+		})
+		time.Sleep(time.Until(time.Date(2000, time.January, 9, 10, 0, 0, 0, time.UTC))) // Sunday, and Monday is one too
+	}, func(b *bench) {
+		b.Watch(prices(fakeoa.Call))
+		b.after(20 * time.Second)
+		if n := b.during(10*time.Minute, "/multiquotes"); n > 4 {
+			t.Errorf("quotes were read %d times in ten minutes of a long weekend", n)
+		}
+		s := b.Snapshot()
+		if got := s.Prices[fakeoa.Call]; s.Feed.Silent || got.Problem != "" || s.Markets["NFO"] != market.MarketClosed {
+			t.Errorf("got %+v, markets %v, silent %t", got, s.Markets, s.Feed.Silent)
+		}
+		if n := b.asked("/market/timings"); n > 5 {
+			t.Errorf("the hours of %d days were read, and the third day before lists them", n)
+		}
+
+		b.Watch(prices(fakeoa.Call, world))
+		if s := b.after(time.Minute); s.Markets["GLOBAL_INDEX"] != market.MarketUnknown {
+			t.Errorf("got %v", s.Markets)
+		}
+		if n := b.during(30*time.Minute, "/market/timings"); n > 3 {
+			t.Errorf("the hours were read %d times in half an hour", n)
 		}
 	})
 }

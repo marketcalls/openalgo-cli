@@ -23,6 +23,9 @@ const (
 	unknownRetry  = 5 * time.Minute // for one that the server does not know
 	hoursEvery    = time.Hour
 	hoursRetry    = 30 * time.Second
+	// hoursBack is how many days back the hours are read when they are missing on the
+	// days around now. It is longer than any exchange stays closed for its holidays.
+	hoursBack = 14
 )
 
 // library is what is known about instruments and exchanges.
@@ -48,6 +51,7 @@ type detail struct {
 // hours is what the server said about one date.
 type hours struct {
 	sessions []market.Session
+	known    bool // it has said something
 	next     time.Time
 }
 
@@ -148,41 +152,61 @@ func without[V any](m map[market.Ref]V, ref market.Ref) map[market.Ref]V {
 
 // readHours reads the sessions of yesterday, today and tomorrow, since a session
 // can go on over midnight and the server's date is not known.
+//
+// The server leaves out an exchange on its holidays, and also one that it has no hours
+// for. So on a long weekend the days before tell which of the two it is.
 func (c *core) readHours() {
-	j := c.jobs.hours
-	if !c.due(j) {
-		return
-	}
 	today := market.DateOf(c.now, time.UTC)
-	maps.DeleteFunc(c.library.days, func(date market.Date, _ *hours) bool { return date.Before(today.AddDays(-1)) })
+	maps.DeleteFunc(c.library.days, func(date market.Date, _ *hours) bool { return date.Before(today.AddDays(-hoursBack)) })
+	known := true
 	for _, day := range []int{0, -1, 1} {
-		date := today.AddDays(day)
-		h := c.library.days[date]
-		if h == nil {
-			h = &hours{}
-			c.library.days[date] = h
-		}
-		if c.now.Before(h.next) {
-			continue
-		}
-		var sessions []market.Session
-		c.ask(j, func(ctx context.Context) (err error) {
-			sessions, err = c.cfg.Gateway.Timings(ctx, date)
-			return err
-		}, func(_ time.Time, err error) bool {
-			if err != nil {
-				h.next = c.now.Add(hoursRetry)
-				return false
-			}
-			h.sessions, h.next = sessions, c.now.Add(hoursEvery)
-			c.library.sessions = nil
-			for _, known := range c.library.days {
-				c.library.sessions = append(c.library.sessions, known.sessions...)
-			}
-			return true
-		})
-		return
+		known = c.readHoursOf(c.jobs.hours, today.AddDays(day)) && known
 	}
+	for day := -2; known && day >= -hoursBack && c.hoursMissing(); day-- {
+		if date := today.AddDays(day); c.library.days[date] == nil || !c.library.days[date].known { // the past does not change
+			c.readHoursOf(c.jobs.pastHours, date)
+		}
+	}
+}
+
+// hoursMissing reports whether the hours of an exchange on screen are not known.
+func (c *core) hoursMissing() bool {
+	for ref := range c.refs {
+		if c.marketOf(ref.Exchange) == market.MarketUnknown {
+			return true
+		}
+	}
+	return false
+}
+
+// readHoursOf reads those of one date when it is time to, and reports whether the server
+// has said something about it before.
+func (c *core) readHoursOf(j *job, date market.Date) (known bool) {
+	h := c.library.days[date]
+	if h == nil {
+		h = &hours{}
+		c.library.days[date] = h
+	}
+	if c.now.Before(h.next) || !c.due(j) {
+		return h.known
+	}
+	var sessions []market.Session
+	c.ask(j, func(ctx context.Context) (err error) {
+		sessions, err = c.cfg.Gateway.Timings(ctx, date)
+		return err
+	}, func(_ time.Time, err error) bool {
+		if err != nil {
+			h.next = c.now.Add(hoursRetry)
+			return false
+		}
+		h.sessions, h.known, h.next = sessions, true, c.now.Add(hoursEvery)
+		c.library.sessions = nil
+		for _, known := range c.library.days {
+			c.library.sessions = append(c.library.sessions, known.sessions...)
+		}
+		return true
+	})
+	return h.known
 }
 
 func (c *core) readIntervals() {

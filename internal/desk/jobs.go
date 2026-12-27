@@ -82,7 +82,7 @@ type jobs struct {
 	orders, trades, holdings, funds, gtts         *job
 	strategies, runs, events, lastModes           *job
 	details, heldDetails, listDetails             *job
-	hours, intervals                              *job
+	hours, pastHours, intervals                   *job
 	quotes, depth, expiries, chain, history, find *job
 }
 
@@ -107,6 +107,7 @@ func newJobs(c *core) jobs {
 		heldDetails: &job{name: "details of what is held", lane: LaneScreen},
 		listDetails: &job{name: "details of a list", lane: LaneIdle},
 		hours:       &job{name: "market hours", lane: LaneScreen},
+		pastHours:   &job{name: "market hours of past days", lane: LaneIdle},
 		intervals:   &job{name: "chart intervals", lane: LaneScreen, every: time.Hour, read: &c.library.intervals.Read},
 
 		quotes:   &job{name: "quotes", lane: LaneScreen, every: QuotesEvery, heavy: true},
@@ -121,7 +122,7 @@ func newJobs(c *core) jobs {
 func (j *jobs) all() []*job {
 	return []*job{
 		j.positions, j.probe, j.broker, j.orders, j.trades, j.holdings, j.funds, j.gtts, j.strategies, j.runs, j.events, j.lastModes,
-		j.details, j.heldDetails, j.listDetails, j.hours, j.intervals, j.quotes, j.depth, j.expiries, j.chain, j.history, j.find,
+		j.details, j.heldDetails, j.listDetails, j.hours, j.pastHours, j.intervals, j.quotes, j.depth, j.expiries, j.chain, j.history, j.find,
 	}
 }
 
@@ -457,7 +458,7 @@ func (c *core) changeBroker() {
 	c.library.search = newSearch(searched, c.now)
 	c.chain.expiries = map[market.Ref]*expiryList{}
 	for _, j := range []*job{
-		c.jobs.gtts, c.jobs.details, c.jobs.heldDetails, c.jobs.listDetails, c.jobs.hours, c.jobs.intervals, c.jobs.expiries, c.jobs.find,
+		c.jobs.gtts, c.jobs.details, c.jobs.heldDetails, c.jobs.listDetails, c.jobs.hours, c.jobs.pastHours, c.jobs.intervals, c.jobs.expiries, c.jobs.find,
 	} {
 		c.drop(j) // what is on its way is from the last one
 	}
