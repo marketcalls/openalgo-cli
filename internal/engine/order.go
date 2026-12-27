@@ -118,12 +118,13 @@ type order struct {
 	cancelBy  time.Time // when what has not filled of a limit entry is cancelled
 	calledOff bool      // a limit entry nobody wants any more: it is cancelled as soon as it has an id
 
-	seenIDs  []string  // similar orders that existed before it, in both modes
-	blind    bool      // the orders of its own mode had not been read by then, so an old one could be taken for it
-	unsure   bool      // the order book has a row that can be this order or another one
-	everSeen bool      // the orders of the other mode had been read by then
-	looks    int       // good reads of the order book that did not show it
-	lookedAt time.Time // when the newest of them was sent
+	seenIDs   []string  // similar orders that existed before it, in both modes
+	blind     bool      // the orders of its own mode had not been read by then, so an old one could be taken for it
+	unsure    bool      // the order book has a row that can be this order or another one
+	alikeOpen bool      // and such a row is still open
+	everSeen  bool      // the orders of the other mode had been read by then
+	looks     int       // good reads of the order book that did not show it
+	lookedAt  time.Time // when the newest of them was sent
 
 	unsaid     bool // only the books show how much of a limit entry filled, and they can be late
 	untraded   bool // it ended without saying what it filled, and the trade book does not know it
@@ -1151,7 +1152,9 @@ func (c *core) gotOrders(book trade.OrderBook, sent time.Time) {
 			}
 			o.looks++
 			o.lookedAt = sent
-			c.lookedAlike(o, slices.ContainsFunc(book.Orders, func(row trade.Order) bool { return c.fits(o, book.Mode, row) }))
+			alike := func(row trade.Order) bool { return c.fits(o, book.Mode, row) }
+			c.lookedAlike(o, slices.ContainsFunc(book.Orders, alike))
+			o.alikeOpen = slices.ContainsFunc(book.Orders, func(row trade.Order) bool { return row.Status.Resting() && alike(row) })
 			continue
 		}
 		o.guessed = o.open

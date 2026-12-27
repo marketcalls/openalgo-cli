@@ -164,7 +164,10 @@ func (c *core) contractAlarms(a *contract, raise raiser) {
 		return
 	}
 
-	x := a.exit
+	x, covers := a.exit, "What fills has NO stop."
+	if a.stop != nil || a.want != nil {
+		covers = "A stop here covers what fills."
+	}
 	for _, o := range a.flying() {
 		switch {
 		case o.phase == phaseQueued && o.reduces():
@@ -177,13 +180,24 @@ func (c *core) contractAlarms(a *contract, raise raiser) {
 			}
 			raise(AlarmExitUnknown, a.mode, a.key, "NO ANSWER TO YOUR EXIT",
 				"There is no telling whether the order to close %s was placed. %s", name, hint)
+		case o.limited() && o.phase == phaseUnknown && o.cancelled.IsZero():
+			// It is cancelled when it is found. As long as nobody can look, it can rest there. A
+			// blank order book does not count: it can be one that could not be read.
+			// Nor can one be cancelled that another program may have placed.
+			const title = "A LIMIT ORDER MAY BE OPEN AT YOUR BROKER"
+			switch {
+			case c.now.Sub(later(o.repliedAt, c.orderBookAt)) >= unseenFor:
+				raise(AlarmNotCancelled, a.mode, a.key, title,
+					"There is no telling whether the %s order of %s was placed, and the order book does not say. If it was, it can fill %s %s. %s It is cancelled when it is found. Look for it at your broker and cancel it there.",
+					o.side, name, reach(o), a.in.FormatPrice(o.limit), covers)
+			case o.alikeOpen && c.now.Sub(o.repliedAt) >= unseenFor:
+				raise(AlarmNotCancelled, a.mode, a.key, title,
+					"There is no telling whether the %s order of %s was placed. The order book has an open one like it, which can be of another program, so it is not cancelled from here. If it is yours, it can fill %s %s. %s Look at your broker and cancel it there.",
+					o.side, name, reach(o), a.in.FormatPrice(o.limit), covers)
+			}
 		case o.limited():
 			// One of the last session can be from an earlier day, which the server does not know.
 			if !o.cancelled.IsZero() && c.now.Sub(o.cancelled) >= cancelWithin && (o.found || !o.restored) {
-				covers := "What fills has NO stop."
-				if a.stop != nil || a.want != nil {
-					covers = "A stop here covers what fills."
-				}
 				raise(AlarmNotCancelled, a.mode, a.key, notCancelled,
 					"The %s order%s of %s can still fill %s %s. It is cancelled again every 2 seconds. %s Cancel it at your broker.",
 					o.side, named(o), name, reach(o), a.in.FormatPrice(o.limit), covers)

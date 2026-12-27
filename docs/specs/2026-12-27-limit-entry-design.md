@@ -178,6 +178,8 @@ After 5 seconds without the end of the order the alarm comes, and stays until it
 
 It names a stop only when there is one. `x` works during the alarm. When the server is in the other mode, a live order cannot be cancelled through it: the same alarm says so at once. Semi-Auto mode refuses every cancel, so the alarm comes then too.
 
+An order whose answer was lost has no id, so it cannot be cancelled until the order book shows it. After 10 seconds the alarm `A LIMIT ORDER MAY BE OPEN AT YOUR BROKER` says so in two cases: the order book was not read since, or is blank; or it has an open order like it that can be of another program. That one is never cancelled on a guess.
+
 ### 10. Sandbox
 
 Read from the server: a limit order there is judged by the **last price**, never by bid and ask. It fills in full or not at all, and **at the limit price itself**, not at a better one. A buy fills when the last price is at or below the limit. So in a thin option the sandbox can fill where the real market would not, and the other way round, and its entry prices are worse than real ones by up to the cap. A partial fill cannot be tried there.

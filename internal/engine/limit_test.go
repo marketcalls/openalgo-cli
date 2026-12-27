@@ -223,6 +223,91 @@ func TestLimitEntryWithAnUnknownOutcome(t *testing.T) {
 	}
 }
 
+// While nobody can look for it, an entry whose answer was lost can rest at the broker and
+// fill at any moment. An alarm has to say so, as it does while the server is in the other
+// mode.
+func TestUnknownLimitEntryThatNobodyCanLookFor(t *testing.T) {
+	for name, set := range map[string]func(*simServer, bool){
+		"nothing answers":                 func(s *simServer, on bool) { s.down = on },
+		"the order book cannot be read":   func(s *simServer, on bool) { s.noOrders = on },
+		"the order book is blank instead": func(s *simServer, on bool) { s.blankBook = on },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.openLimit(fate{parts: []float64{}, unknown: true, noPush: true, placeAfter: 2 * time.Second})
+			b.wait(1)
+			set(b.server, true)
+			b.wait(20)
+			b.wantAlarm(AlarmNotCancelled)
+			said := ""
+			for _, alarm := range b.snapshot().Alarms {
+				if alarm.Kind == AlarmNotCancelled {
+					said = alarm.Text
+				}
+			}
+			for _, part := range []string{"no telling whether the BUY order", "up to 102.05", "at your broker"} {
+				if !strings.Contains(said, part) {
+					b.fail("the alarm does not say %q: %s", part, said)
+				}
+			}
+			set(b.server, false)
+			b.wait(12)
+			if b.openAtBroker() > 0 {
+				b.fail("the order is still open")
+			}
+			b.wantNoAlarm()
+			b.wantSent(limitBuy)
+		})
+	}
+}
+
+// The same when the order book has an open order like it that can be of another program: it
+// is not cancelled on a guess, so the trader has to know of it. Seed 63486 of the random
+// sessions found this.
+func TestUnknownLimitEntryThatLooksLikeAnotherOrder(t *testing.T) {
+	b := newBench(t)
+	b.server.blankBook = true // so nobody knows which orders were there before
+	b.wait(45)
+	b.openLimit(fate{parts: []float64{}, unknown: true, noPush: true})
+	b.wait(2)
+	b.server.blankBook = false
+	b.wait(12)
+	b.wantAlarm(AlarmNotCancelled)
+	if said := b.snapshot().Alarms[0].Text; !strings.Contains(said, "like it") || !strings.Contains(said, "up to 102.05") {
+		b.fail("the alarm says %q", said)
+	}
+	if b.server.cancels != 0 {
+		b.fail("%d cancels were sent", b.server.cancels)
+	}
+	b.server.account().orders[0].Status = trade.OrderCancelled // by the trader, at the broker
+	b.wait(35)
+	b.wantNoAlarm()
+	b.wantSent(limitBuy)
+}
+
+// The alarm about a cancel that did not work stays when nobody finds the order any more.
+// Seed 64744 of the random switches found this.
+func TestLimitEntryNotCancelledThatIsNotFoundAnyMore(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{parts: []float64{}, noPush: true})
+	b.until("it is accepted", func() bool { return len(b.core.history) == 1 && b.core.history[0].phase == phaseAccepted })
+	b.server.down = true
+	o := b.core.history[0]
+	b.until("its cancel is late", func() bool { return b.hasAlarm(AlarmNotCancelled) })
+	b.until("it is not found", func() bool {
+		if !b.hasAlarm(AlarmNotCancelled) {
+			b.fail("the alarm went away while the order is open")
+		}
+		return o.phase == phaseUnknown
+	})
+	for range 100 {
+		b.wait(0.2)
+		if !b.hasAlarm(AlarmNotCancelled) {
+			b.fail("the alarm went away while the order is open")
+		}
+	}
+}
+
 func TestLimitEntryWithOddAnswers(t *testing.T) {
 	for name, f := range map[string]fate{
 		"an id that means nothing": {parts: []float64{0.5}, junkID: "x"},
