@@ -3,9 +3,11 @@ package engine
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -456,6 +458,59 @@ func TestSlowDisk(t *testing.T) {
 			t.Errorf("the close waited for the disk: %d orders", n)
 		}
 	})
+}
+
+// An entry that could not be saved in time is over: it does not leave when the disk
+// answers after all.
+func TestDiskThatAnswersLateSendsNoEntry(t *testing.T) {
+	for _, takes := range []time.Duration{time.Second, 5 * time.Second, time.Minute} {
+		run(t, func(r *running) {
+			r.turnOn()
+			r.disk.takes.Store(int64(takes))
+			r.buy()
+			time.Sleep(entrySave + 100*time.Millisecond)
+			if s := r.Snapshot(); len(s.Orders) != 1 || s.Orders[0].State != OrderNotSent || !strings.Contains(s.Orders[0].Reason, "disk") {
+				t.Errorf("a disk that takes %v: the orders are %+v", takes, s.Orders)
+			}
+			time.Sleep(5 * takes)
+			if n := len(r.server.placed()); n != 0 {
+				t.Errorf("a disk that takes %v: %d orders were sent", takes, n)
+			}
+		})
+	}
+}
+
+// The timers stand still while the computer sleeps or the program is stopped. The disk
+// can then seem to have answered in time when the press is long ago.
+func TestEntryDoesNotLeaveAfterASleep(t *testing.T) {
+	for name, test := range map[string]struct {
+		ago   time.Duration
+		entry bool
+		sent  bool
+	}{
+		"an entry":              {0, true, true},
+		"an entry after a stop": {time.Hour, true, false},
+		"a close after a stop":  {time.Hour, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := &engine{cfg: Config{Log: slog.New(slog.DiscardHandler)}, results: newQueue[result]()}
+			written := newSave(trade.ModeLive, nil, nil)
+			written.finish(nil)
+			var sent bool
+			var why error
+			j := job{name: "a test", order: true, after: written, run: func(context.Context) func() { sent = true; return func() {} }}
+			if test.entry {
+				j.decided, j.unsaved = time.Now().Round(0).Add(-test.ago), func(err error) { why = err }
+			}
+			e.work(t.Context(), j)
+			for _, r := range e.results.take() {
+				r.apply()
+			}
+			if sent != test.sent || (why == nil) != test.sent {
+				t.Errorf("sent: %t, want %t; it says %v", sent, test.sent, why)
+			}
+		})
+	}
 }
 
 // Only the newest of several waiting states is written, and everybody who waits

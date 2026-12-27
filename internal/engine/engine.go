@@ -349,10 +349,18 @@ func (e *engine) waitForSave(j job) error {
 	defer timer.Stop()
 	select {
 	case <-j.after.written:
-		return j.after.err
+		if j.after.err != nil {
+			return j.after.err
+		}
 	case <-timer.C:
 		return errors.New("the disk did not answer in time")
 	}
+	// The timer stands still while the computer sleeps or this program is stopped. An
+	// entry must not leave then, at a price the trader has never seen.
+	if j.unsaved != nil && time.Now().Round(0).Sub(j.decided) > entrySave {
+		return errors.New("that took too long, press again")
+	}
+	return nil
 }
 
 // writeSaves writes to disk, one after the other, until the queue is closed. Of

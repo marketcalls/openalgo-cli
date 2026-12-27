@@ -202,6 +202,7 @@ func (c *core) place(a *contract, o *order, call func(ctx context.Context) trade
 		},
 	}
 	if !o.reduces() {
+		work.decided = c.now.Round(0)
 		work.unsaved = func(err error) {
 			c.replied(a, o, trade.OrderResult{
 				Outcome: trade.OutcomeNotSent, Message: "the order could not be saved first: " + err.Error(), EndedAt: c.now,

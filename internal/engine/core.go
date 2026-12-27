@@ -158,6 +158,8 @@ type job struct {
 	// unsaved is called instead of run, or the job runs anyway without one.
 	after   *save
 	unsaved func(error)
+	// decided is when the core wanted it, by the wall clock. It is set for an entry.
+	decided time.Time
 }
 
 // save is one write to disk. They are made in order.
