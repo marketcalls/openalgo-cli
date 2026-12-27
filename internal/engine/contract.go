@@ -94,6 +94,7 @@ type contract struct {
 
 	unseen []decimal.Decimal // sales of a coin that the wallet has not shown yet
 	peak   decimal.Decimal   // the most it has shown since before the first of them
+	listed bool              // the server listed the wallet before the first of them, so peak is known
 
 	dropped  []*dropped // what may still turn out to be there, the newest last
 	vanished vanished   // the last position opened here that was taken for closed without an order that did it
@@ -536,7 +537,7 @@ func (c *core) observe(a *contract, read trade.PositionRead) {
 		a.missing = read.At
 	}
 	if a.spot() {
-		a.seeSales(size, c.now)
+		a.seeSales(size, reported, c.now)
 		c.lateCoins(a)
 	}
 	if a.spot() || pending(a.in) || read.SentAt.Before(a.touched) {
@@ -830,17 +831,24 @@ func (c *core) doubt(a *contract, o *order, left decimal.Decimal) {
 
 // seeSales compares the wallet with the sales it has to show: each is in it once the balance
 // has gone down by as much. After a while any lower balance will do, because something can
-// have been bought at the same time.
-func (a *contract) seeSales(balance decimal.Decimal, now time.Time) {
+// have been bought at the same time. When the server did not list the wallet before the sale,
+// there is nothing to compare with, and one that was read long enough after it will do.
+func (a *contract) seeSales(balance decimal.Decimal, reported bool, now time.Time) {
 	if len(a.unseen) == 0 && len(a.orders) == 0 {
-		a.peak = balance
+		a.peak, a.listed = balance, reported
 		return
+	}
+	if reported && len(a.unseen) == 0 && !slices.ContainsFunc(a.orders, (*order).reduces) {
+		a.listed = true
 	}
 	a.peak = decimal.Max(a.peak, balance)
 	for len(a.unseen) > 0 && a.peak.Sub(balance).GreaterThanOrEqual(a.unseen[0]) {
 		a.peak, a.unseen = a.peak.Sub(a.unseen[0]), a.unseen[1:]
 	}
 	if len(a.orders) == 0 && balance.LessThan(a.peak) && now.Sub(a.touched) >= bookLate {
+		a.unseen = nil
+	}
+	if len(a.orders) == 0 && reported && !a.listed && a.seenBy.Sub(a.touched) >= bookLate {
 		a.unseen = nil
 	}
 }

@@ -441,3 +441,51 @@ func TestSaleBeforeTheWalletIsListed(t *testing.T) {
 		b.wantOwnCoins()
 	}
 }
+
+// The server does not list the wallet for a moment, and coins are sold just then. When it is
+// back it has the sale in it, but it is not lower than what was read before, which was nothing.
+// More that a cancelled limit entry has bought is found all the same, and coins from before are
+// never taken for it. Found by the random test, seed 986046 with coins and a loss limit.
+func TestCoinsSoldWhileTheWalletIsNotListed(t *testing.T) {
+	for _, late := range []float64{0, 1.5, 4} {
+		for _, away := range []float64{0.5, 3, 5, 7, 12} {
+			for _, more := range []string{"0", "0.0002"} {
+				t.Run(fmt.Sprintf("%v s late, back after %v s, %s more", late, away, more), func(t *testing.T) {
+					b := limitCoins(t)
+					b.next(fate{parts: []float64{0.3}, noFilled: true, noPush: true, zeroFilled: true, noPrice: true, ending: 20 * time.Second})
+					b.press(coin, trade.Buy)
+					b.wait(1)
+					orders := b.server.account().orders
+					entry := orders[len(orders)-1]
+					entry.Status = trade.OrderCancelled // the broker says so, and one more part has yet to arrive
+					b.wait(8)
+					b.wantOwnCoins()
+					b.server.lateWallet, b.server.emptyBook = secs(late), true
+					b.wait(3)
+					if more != "0" {
+						entry.Status = trade.OrderOpen
+						b.server.trade(entry, dec(more), dec("5000001"))
+						entry.Status = trade.OrderCancelled
+					}
+					b.close(coin)
+					b.wait(away)
+					b.server.emptyBook = false
+					b.wait(16)
+					b.wantOwnCoins()
+					if more != "0" {
+						b.wantMine(coin, 0.0002)
+						if s := b.stop(coin); s.State != StopWorking && s.State != StopProvisional {
+							b.fail("the stop is %+v", s)
+						}
+						b.close(coin)
+						b.wait(16)
+					}
+					b.wantOwnCoins()
+					if held := b.server.account().held(coin); !held.IsZero() {
+						b.fail("%s are still held", held)
+					}
+				})
+			}
+		}
+	}
+}
