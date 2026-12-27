@@ -107,8 +107,10 @@ func (p *chartPanel) Caption(f Frame) string {
 	case !c.At.IsZero() && !c.Series.Interval.Intraday(): // the desk puts no live price into it
 		text += "  not live, read " + f.Fresh(c.Read)
 	}
-	if last := f.Desk.Prices[key.Ref]; last.Stale && last.Last.IsPositive() {
-		text += "  price from " + Age(f.Now.Sub(last.At)) + " ago"
+	if last := f.Desk.Prices[key.Ref]; last.Last.IsPositive() {
+		if age := f.ageOf(key.Ref, last.At, last.Stale); age != "" {
+			text += "  price " + age
+		}
 	}
 	return text
 }

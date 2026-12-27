@@ -290,6 +290,10 @@ func (c *core) depthNow() map[market.Ref]Depth {
 
 // quoteAfter is how long after the last quote of an instrument the next is due.
 func (c *core) quoteAfter(ref market.Ref, p *price) time.Duration {
+	quiet := QuietEvery
+	if slices.Contains(c.needs.Details, ref) {
+		quiet = QuietDetails
+	}
 	switch {
 	case p.misses > 0:
 		return min(QuotesEvery<<min(p.misses, 10), QuietEvery) // the server may never have one
@@ -297,8 +301,8 @@ func (c *core) quoteAfter(ref market.Ref, p *price) time.Duration {
 		return QuotesEvery
 	case p.dayAt.IsZero(), p.dayAt.Before(c.openedAt(ref.Exchange)):
 		return QuotesEvery // what is known of the day is about the one before
-	case c.marketOf(ref.Exchange) != market.MarketClosed && c.now.Sub(p.At) >= QuietEvery:
-		return QuietEvery
+	case c.marketOf(ref.Exchange) != market.MarketClosed && c.now.Sub(p.At) >= quiet:
+		return quiet
 	}
 	return FullQuotesEvery
 }

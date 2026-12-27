@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/marketcalls/openalgo-cli/internal/desk"
+	"github.com/marketcalls/openalgo-cli/internal/market"
 	"github.com/marketcalls/openalgo-cli/internal/stream"
 	"github.com/marketcalls/openalgo-cli/internal/ticket"
 	"github.com/marketcalls/openalgo-cli/internal/trade"
@@ -104,6 +105,22 @@ func aged(f Frame) Frame {
 	}
 	f.Desk = &s
 	return f
+}
+
+// quietAfter is how long nothing may be heard of a price before its age is shown where
+// an order is decided. The desk asks for a quote of those sooner.
+const quietAfter = 15 * time.Second
+
+// ageOf says how old a price or an order book is when that matters: "from 40s ago", or
+// "". A price that is only quiet keeps its color. Its instrument may just not trade, and
+// nothing is broken then.
+func (f Frame) ageOf(ref market.Ref, at time.Time, stale bool) string {
+	age := f.Now.Sub(at)
+	quiet := !at.IsZero() && age >= quietAfter && f.Desk.Markets[ref.Exchange] == market.MarketOpen
+	if !stale && !quiet {
+		return ""
+	}
+	return "from " + Age(age) + " ago"
 }
 
 // draw returns the whole screen, one string for each line, each as wide as the

@@ -442,8 +442,8 @@ func (p *chainPanel) foot(f Frame, chain desk.Chain) []string {
 	if leg := p.picked(f); leg != nil {
 		price := f.Desk.Prices[leg.Instrument.Ref]
 		contract = fmt.Sprintf("%s  bid %s  ask %s", Flat(leg.Instrument.Symbol), Price(leg.Instrument, price.Bid), Price(leg.Instrument, price.Ask))
-		if price.Stale {
-			contract += "  from " + Age(f.Now.Sub(price.At)) + " ago"
+		if age := f.ageOf(leg.Instrument.Ref, price.At, price.Stale); age != "" {
+			contract += "  " + age
 		}
 		if leg.Greeks.Note != "" && f.Prefs.Chain.Greeks && !f.Private {
 			contract += "  no Greeks: " + Flat(leg.Greeks.Note)

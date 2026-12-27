@@ -117,8 +117,12 @@ const (
 	// more: at most trade.MaxQuotes in one request, the most important first.
 	StaleAfter  = 5 * time.Second
 	QuotesEvery = 2 * time.Second
-	// QuietEvery is for an instrument without a tick on a connection that works.
-	QuietEvery = time.Minute
+	// QuietEvery is for an instrument without a tick on a connection that works. Most
+	// of these have only not traded, and a quote says so. QuietDetails is for those in
+	// Needs.Details, which the next key can trade: the server may have stopped sending
+	// just this one, and nothing else would show that.
+	QuietEvery   = time.Minute
+	QuietDetails = 10 * time.Second
 	// FullQuotesEvery is for the prices of the day, such as the close before.
 	FullQuotesEvery = 5 * time.Minute
 	// UnreachableAfter is how long no reply may come before Server.Reach becomes Down.

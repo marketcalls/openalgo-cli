@@ -128,6 +128,28 @@ func TestQuietInstrument(t *testing.T) {
 	})
 }
 
+// The server can stop sending one instrument while the others go on. Nothing shows that,
+// so a quote is asked for soon when an order may be about it.
+func TestInstrumentThatStops(t *testing.T) {
+	onDesk(t, nil, func(b *bench) {
+		b.Watch(Needs{Prices: []market.Ref{fakeoa.Call, fakeoa.Put}, Details: []market.Ref{fakeoa.Call}})
+		b.after(2 * time.Second)
+		b.server.SetPrice(fakeoa.Call, fakeoa.Price{Last: dec("77"), Bid: dec("76"), Ask: dec("78")})
+		b.server.SendPrice(fakeoa.Call, fakeoa.Price{Last: dec("50")}) // the last that it sends, and not the price of now
+		before := b.asked("/multiquotes")
+		for i := range 60 {
+			b.server.Move(fakeoa.Put, decimal.NewFromInt(int64(100+i)).String())
+			s := b.after(time.Second)
+			if got := s.Prices[fakeoa.Call]; got.Stale || got.Problem != "" || i >= 13 && !got.Last.Equal(dec("77")) {
+				t.Fatalf("after %d seconds: %+v", i+1, got)
+			}
+		}
+		if n := b.asked("/multiquotes") - before; n > 7 {
+			t.Errorf("quotes were read %d times in a minute", n)
+		}
+	})
+}
+
 // A connection that carries nothing is not believed, and quotes take over.
 func TestSilentFeed(t *testing.T) {
 	onDesk(t, func(s *fakeoa.Server, _ *Config) {
