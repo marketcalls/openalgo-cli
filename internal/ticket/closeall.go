@@ -678,6 +678,7 @@ func (c *closeLine) next(now time.Time) (what verdict, l *sweepLine, at time.Tim
 			last = later(last, l.request.Result.SentAt)
 		}
 	}
+	c.blind = false
 	since := func(moment time.Time) time.Duration { return passed(now, moment) }
 	late := since(last) >= endFor
 	c.until = last.Add(endFor)
@@ -705,10 +706,11 @@ func (c *closeLine) next(now time.Time) (what verdict, l *sweepLine, at time.Tim
 		return waitForOrders, nil, at
 	}
 	for _, l := range waiting {
+		// One that was seen as open some time ago and not since is like one that was never seen.
 		switch accepted := l.request.State == Accepted; {
-		case accepted && l.worked():
+		case accepted && l.workedNow(now):
 			return leave(SweepKept, "OpenAlgo accepted the cancel of its order, and it may still arrive. Look at the order", false)
-		case l.worked():
+		case l.workedNow(now):
 			return leave(SweepKept, "it is not known whether the cancel of its order arrives, and it may still do so. Look at the order", false)
 		case !accepted:
 			return leave(SweepUnknown, "it is not known whether its order was cancelled, so it was not closed. Look at both", false)
@@ -837,16 +839,21 @@ func between(from, size, to decimal.Decimal) bool {
 // sendClose sends the full close of a line. Its orders are gone by now, so it does not wait
 // for the answers of others for long. It returns false when it is not the time for it any more.
 func (e *engine) sendClose(s *sweep, c *closeLine) (sent bool) {
-	since := time.Now()
+	since, away := time.Now(), false
 	for {
 		var wait time.Duration
+		look := false
 		e.look(s, func(view *desk.Snapshot, now time.Time) {
 			if what, _, _ := c.next(now); what != closeIt {
 				return
 			}
 			bare := slices.ContainsFunc(c.orders, func(l *sweepLine) bool { return l.request != nil })
 			if c.lost = bare && errors.Is(sameMode(view.Server, s.parent.Mode), ErrModeUnknown); c.lost {
-				wait = tick
+				wait, away = tick, true
+				return
+			}
+			if look = away && c.blind; look { // the order book can be read again too, and may show its orders
+				away = false
 				return
 			}
 			if wait = s.closePace(now, now.Sub(since) >= answerWait); wait > 0 {
@@ -863,10 +870,14 @@ func (e *engine) sendClose(s *sweep, c *closeLine) (sent bool) {
 			e.work.Go(func() { e.deliver(child) })
 			sent = true
 		})
-		if wait <= 0 {
+		switch {
+		case look:
+			e.readNow(s, orderBook, answerWait)
+		case wait <= 0:
 			return sent
+		default:
+			s.pause(wait)
 		}
-		s.pause(wait)
 	}
 }
 
@@ -916,41 +927,35 @@ func (c *closeLine) late() (late, even bool) {
 
 // risky reports whether the position may have lost its stop: one was cancelled or may have
 // been, and none is known to work.
-func (c *closeLine) risky() bool {
-	risky := false
-	for _, l := range c.orders {
-		switch r := l.request; {
-		case !isStop(l.row) || l.row.Status.Ended() && l.row.Status != trade.OrderCancelled:
-		case !l.row.Status.Ended() && (r == nil || l.stillOpen()):
-			return false
-		default:
-			risky = true
-		}
-	}
-	return risky
+func (c *closeLine) risky(now time.Time) bool {
+	return !c.stopWorks(now) && slices.ContainsFunc(c.orders, func(l *sweepLine) bool {
+		return isStop(l.row) && (!l.row.Status.Ended() || l.row.Status == trade.OrderCancelled)
+	})
 }
 
 // bare reports whether an order of the position was cancelled and none is left. stop is true
-// when no stop is left of those that it had.
-func (c *closeLine) bare() (bare, stop bool) {
+// when no stop is left of those that it had. unseen is true when nobody knows of an order
+// whether it was cancelled.
+func (c *closeLine) bare(now time.Time) (bare, stop, unseen bool) {
 	gone, left := false, false
-	stopGone, stopLeft := false, false
+	stopGone, stopLeft := false, false // the second also when one may be left
 	for _, l := range c.orders {
-		switch r := l.request; {
-		case l.row.Status == trade.OrderCancelled && r != nil, !l.row.Status.Ended() && c.blind:
+		switch {
+		case l.row.Status == trade.OrderCancelled && l.request != nil:
 			gone, stopGone = true, stopGone || isStop(l.row)
 		case !l.row.Status.Ended():
 			left, stopLeft = true, stopLeft || isStop(l.row)
+			unseen = unseen || !l.works(now)
 		}
 	}
 	stop = stopGone && !stopLeft
-	return gone && !left || stop, stop
+	return gone && !left || stop, stop, unseen
 }
 
 // stopWorks reports whether a stop of the position still works, as far as the order book said
 // after the last thing that was done to it.
-func (c *closeLine) stopWorks() bool {
-	return slices.ContainsFunc(c.open(), func(l *sweepLine) bool { return isStop(l.row) && (l.request == nil || l.stillOpen()) })
+func (c *closeLine) stopWorks(now time.Time) bool {
+	return slices.ContainsFunc(c.orders, func(l *sweepLine) bool { return isStop(l.row) && l.works(now) })
 }
 
 // closed reports whether nothing more has to be found out about a line that was closed.
@@ -959,29 +964,29 @@ func (c *closeLine) closed() bool {
 	return r != nil && r.State == Accepted && r.orders[0].row.Status == trade.OrderComplete
 }
 
-// end works out what became of the position. last is true when nothing more is sent, and the
-// books have been read for long enough.
-func (c *closeLine) end(last bool, whole Report) SweepLine {
-	bare, stopGone := c.bare()
+// end works out what became of the position as it is known now. last is true when nothing more
+// is sent, and the books have been read for long enough.
+func (c *closeLine) end(now time.Time, last bool, whole Report) SweepLine {
+	bare, stopGone, unseen := c.bare(now)
 	is := func(end SweepEnd, reason string, private bool) SweepLine {
 		return SweepLine{Position: c.position, End: end, Reason: strings.TrimPrefix(because(reason), ": "), Private: private}
 	}
 	unknown := func(reason string, private bool) SweepLine {
 		line := is(SweepUnknown, reason, private)
-		line.Stop = c.risky()
+		line.Stop = c.risky(now)
 		return line
 	}
 	// open is for a position that was not closed.
 	open := func(end SweepEnd, reason string, private bool) SweepLine {
 		line := is(end, reason, private)
-		unseen := bare && c.blind && len(c.open()) > 0 // the order may as well have been filled
-		switch line.Stop = c.stopWorks(); {
-		case unseen && last:
-			return unknown(reason, private)
-		case unseen:
-			return is(SweepChecking, "", false)
+		switch line.Stop = c.stopWorks(now); {
 		case bare:
 			line.End, line.Stop = SweepBare, stopGone
+		case line.Stop || !unseen:
+		case last: // the order may as well have been filled
+			return unknown(reason, private)
+		default:
+			return is(SweepChecking, "", false)
 		}
 		return line
 	}
@@ -1088,10 +1093,13 @@ func (c *closeLine) end(last bool, whole Report) SweepLine {
 
 // found reports whether reading again can say nothing more about a line, or has gone on for
 // long enough.
-func (c *closeLine) found(now time.Time, limit time.Duration, whole Report) bool {
+func (c *closeLine) found(s *sweep, now time.Time, limit time.Duration) bool {
 	r := c.request
 	if r == nil {
-		return true
+		// The cancel of an order that stayed may have arrived while others were closed.
+		return now.Sub(s.sentAll) >= limit || !slices.ContainsFunc(c.open(), func(l *sweepLine) bool {
+			return l.request != nil && l.request.State != NotSent && l.readAt.Before(s.sentAll)
+		})
 	}
 	since := r.since
 	if at, closed := r.closedAt(); closed {
@@ -1100,7 +1108,7 @@ func (c *closeLine) found(now time.Time, limit time.Duration, whole Report) bool
 	if unsure(r.State) && r.orders[0].refused && limit == endFor {
 		limit += 2 * sweepEvery // only then it can be told that it was not placed
 	}
-	over := c.end(false, whole).End.Over() && (!c.closed() || r.leftOrders != nil)
+	over := c.end(now, false, s.parent.Report).End.Over() && (!c.closed() || r.leftOrders != nil)
 	return over || now.Sub(since) >= limit
 }
 

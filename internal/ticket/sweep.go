@@ -312,6 +312,7 @@ type sweep struct {
 	strayed  bool      // an answer came in the other mode
 	other    bool      // the server was seen in the other mode
 	silent   time.Time // since when nothing new was heard of the mode
+	sentAll  time.Time // when nothing more was to be sent
 }
 
 // sweepLine is one order of it.
@@ -410,6 +411,7 @@ func (e *engine) runSweep(s *sweep) {
 	} else {
 		e.runCancels(s)
 	}
+	e.hold(func() { s.sentAll = time.Now() })
 	for !e.settled(s) {
 		e.readOrders(s)
 		if slices.ContainsFunc(s.closes, (*closeLine).asksPosition) {
@@ -667,16 +669,16 @@ func (e *engine) settled(s *sweep) (done bool) {
 		gone := view.Server.Mode != trade.ModeUnknown && view.Server.Mode != s.parent.Mode
 		done = true
 		for _, c := range s.closes {
-			done = done && (gone || c.found(now, limit, s.parent.Report))
+			done = done && (gone || c.found(s, now, limit))
 		}
 		if s.closes != nil {
 			return
 		}
 		for _, l := range s.lines {
-			if l.request == nil || l.end(false, s.parent.Report).End != SweepChecking {
+			if l.request == nil || l.end(now, false, s.parent.Report).End != SweepChecking {
 				continue
 			}
-			refused := l.request.State == NotSent && l.stillOpen()
+			refused := l.request.State == NotSent && l.stillOpen(now)
 			done = done && (gone || refused || now.Sub(l.request.since) >= limit)
 		}
 	})
@@ -730,14 +732,37 @@ func (e *engine) endSweep(s *sweep) {
 // The report
 // ---------------------------------------------------------------------------
 
-// stillOpen reports whether an order book from after the answer shows the order as open.
-func (l *sweepLine) stillOpen() bool { return !l.openAt.IsZero() && !l.openAt.Before(l.request.since) }
+// stillOpen reports whether the newest order book, from after the answer and from the last
+// seconds, shows the order as open. An older one says nothing about a cancel that is on its way.
+func (l *sweepLine) stillOpen(now time.Time) bool {
+	return !l.openAt.IsZero() && !l.openAt.Before(l.request.since) && passed(now, l.openAt) <= bookTime
+}
 
 // worked reports whether any order book from after the answer to its cancel shows it as open.
 func (l *sweepLine) worked() bool { return !l.workedAt.IsZero() && !l.workedAt.Before(l.request.since) }
 
-// end works out what became of the order. last is true when nothing more is read.
-func (l *sweepLine) end(last bool, whole Report) SweepLine {
+// workedNow is worked by a book from the last seconds.
+func (l *sweepLine) workedNow(now time.Time) bool {
+	return l.worked() && passed(now, l.workedAt) <= bookTime
+}
+
+// works reports whether the order is still there as far as anyone can know: nothing was done
+// to it, OpenAlgo has refused to cancel it, or the newest order book shows it.
+func (l *sweepLine) works(now time.Time) bool {
+	switch r := l.request; {
+	case l.row.Status.Ended():
+		return false
+	case r == nil:
+		return true
+	case r.State == NotSent:
+		return l.worked()
+	}
+	return l.stillOpen(now)
+}
+
+// end works out what became of the order as it is known now. last is true when nothing more
+// is read.
+func (l *sweepLine) end(now time.Time, last bool, whole Report) SweepLine {
 	is := func(end SweepEnd, reason string, private bool) SweepLine {
 		return SweepLine{Order: l.row, End: end, Reason: strings.TrimPrefix(because(reason), ": "), Private: private}
 	}
@@ -763,7 +788,7 @@ func (l *sweepLine) end(last bool, whole Report) SweepLine {
 	case !last:
 		return is(SweepChecking, "", false)
 	}
-	switch open := l.stillOpen(); {
+	switch open := l.stillOpen(now); {
 	case r.State == NotSent && open:
 		return is(SweepStillOpen, r.Result.Message, true)
 	case r.State == NotSent:
@@ -772,6 +797,8 @@ func (l *sweepLine) end(last bool, whole Report) SweepLine {
 		return is(SweepStillOpen, "OpenAlgo accepted the cancel, and it may still arrive. Look at the order", false)
 	case open:
 		return is(SweepStillOpen, "it is not known whether the cancel arrived, and it may still do so. Look at the order", false)
+	case !l.openAt.IsZero() && !l.openAt.Before(r.since):
+		return is(SweepUnknown, "the order book could not be read again after the cancel. Look at the order book of your broker", false)
 	case l.readAt.Before(r.since):
 		return is(SweepUnknown, "the order book could not be read. Look at the order book of your broker", false)
 	}
@@ -783,16 +810,18 @@ func (s *sweep) sum(last bool) {
 	if s.over && s.closes == nil {
 		return
 	}
-	last = last || s.over
-	r := &s.parent.Report
+	r, now := &s.parent.Report, time.Now()
+	if s.over {
+		last, now = true, r.Result.EndedAt
+	}
 	r.Lines = make([]SweepLine, 0, len(s.lines))
 	if s.closes == nil {
 		for _, l := range s.lines {
-			r.Lines = append(r.Lines, l.end(last, *r))
+			r.Lines = append(r.Lines, l.end(now, last, *r))
 		}
 	}
 	for _, c := range s.closes {
-		r.Lines = append(r.Lines, c.end(last, *r))
+		r.Lines = append(r.Lines, c.end(now, last, *r))
 	}
 	count, good := map[SweepEnd]int{}, 0
 	for _, l := range r.Lines {

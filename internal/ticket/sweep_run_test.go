@@ -100,6 +100,10 @@ func TestCancelAllGoesByTheOrderBook(t *testing.T) {
 			b.server.Inject("/cancelorder", fakeoa.Slow(6*time.Second), fakeoa.Slow(6*time.Second))
 			time.AfterFunc(5*time.Second, func() { b.server.Refuse("/orderbook", 500, "no") })
 		}, SweepUnknown, "the order book could not be read", Unknown, 2},
+		"the order book cannot be read some time after the answer": {func(b *bench, _ []string) {
+			b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 3 * time.Second })
+			time.AfterFunc(2*time.Second, func() { b.server.Refuse("/orderbook", 500, "no") })
+		}, SweepUnknown, "the order book could not be read again after the cancel", Unknown, 2},
 		"the order book is empty from now on": {func(b *bench, _ []string) {
 			b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = true })
 		}, SweepUnknown, "the order book does not list it any more", Unknown, 2},
@@ -614,7 +618,7 @@ func TestAnOldOrderBookComesLast(t *testing.T) {
 		s.parent = &sentRequest{Report: Report{ID: 1, Mode: trade.ModeLive, Request: CancelAll{}}, sweep: s}
 		e.sent = []*sentRequest{s.parent}
 		e.sawOrders(read(2*time.Second, trade.OrderOpen))
-		if !line.stillOpen() {
+		if !line.stillOpen(time.Now()) {
 			t.Error("the order is not seen as open")
 		}
 		e.sawOrders(read(time.Second, trade.OrderCancelled))

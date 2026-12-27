@@ -271,11 +271,12 @@ func TestCloseAllKeepsWhatCannotBeCancelled(t *testing.T) {
 		"the cancel is ignored": {func(b *bench) {
 			b.server.Behave(func(h *fakeoa.Behavior) { h.IgnoreCancels = true })
 		}, "OpenAlgo accepted the cancel of its order, and it may still arrive. Look at the order", SweepKept, true},
-		// Its stop was seen after the answer, and one empty answer does not take that back.
+		// Its stop was seen a moment ago, so nothing is closed. But nobody knows any more
+		// whether it still works.
 		"the cancel is ignored and the order book is empty at the end": {func(b *bench) {
 			b.server.Behave(func(h *fakeoa.Behavior) { h.IgnoreCancels = true })
 			time.AfterFunc(8*time.Second, func() { b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = true }) })
-		}, "OpenAlgo accepted the cancel of its order, and it may still arrive. Look at the order", SweepKept, true},
+		}, "OpenAlgo accepted the cancel of its order, and it may still arrive. Look at the order", SweepUnknown, true},
 		"the request is lost": {func(b *bench) { b.server.Inject("/cancelorder", fakeoa.LostRequest()) },
 			"it is not known whether the cancel of its order arrives, and it may still do so. Look at the order", SweepKept, true},
 		"nothing is known at all": {func(b *bench) {
@@ -292,8 +293,8 @@ func TestCloseAllKeepsWhatCannotBeCancelled(t *testing.T) {
 				b.confirm(id)
 				tt.setUp(b)
 				r := b.over(id, time.Minute)
-				if l := b.line(r, contract); l.End != tt.end || !strings.Contains(l.Reason, tt.reason) || l.Stop == strings.Contains(name, "empty at the end") {
-					t.Errorf("got %+v", l)
+				if l := b.line(r, contract); l.End != tt.end || !strings.Contains(l.Reason, tt.reason) || !l.Stop {
+					t.Error(told(l))
 				}
 				if got := b.closes(); !slices.Equal(got, namesFor(stock)) {
 					t.Errorf("closed were %v", got)
@@ -414,7 +415,7 @@ func (b *bench) cancelsAndFails(outage time.Duration) {
 // OpenAlgo is out of reach for some seconds when the stop is gone. Nobody knows its mode for a
 // while then, and that is no reason to leave the position open.
 func TestCloseAllAfterAnOutage(t *testing.T) {
-	for _, outage := range []time.Duration{3 * time.Second, 5 * time.Second, 6 * time.Second, 7 * time.Second, 8 * time.Second, 9 * time.Second} {
+	for _, outage := range []time.Duration{3 * time.Second, 5 * time.Second, 6 * time.Second, 7 * time.Second, 8 * time.Second, 9 * time.Second, 10 * time.Second, 12 * time.Second, 20 * time.Second} {
 		t.Run(fmt.Sprint(outage), func(t *testing.T) {
 			onTwoExchanges(t, options{}, func(b *bench) {
 				b.hold(longCall, longTwin)
@@ -434,6 +435,115 @@ func TestCloseAllAfterAnOutage(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestCloseAllWhenAnOutageHidesTheMode(t *testing.T) {
+	for name, tt := range map[string]struct {
+		outage time.Duration
+		mode   trade.Mode
+		reason string
+	}{
+		"it comes back in the other mode": {8 * time.Second, trade.ModeSandbox, "OpenAlgo changed its mode, so nothing was sent"},
+		"it does not come back in time":   {50 * time.Second, trade.ModeLive, "it is not known whether OpenAlgo is in live or sandbox mode, so nothing was sent"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBench(t, options{}, func(b *bench) {
+				b.hold(longCall)
+				b.leave(callStop)
+				id := b.readyToClose()
+				b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 500 * time.Millisecond })
+				b.confirm(id)
+				time.AfterFunc(tt.outage/2, func() { b.server.SetMode(tt.mode) })
+				b.cancelsAndFails(tt.outage)
+				r := b.over(id, time.Minute)
+				if l := b.line(r, contract); l.End != SweepUnknown || !l.Stop || !strings.HasPrefix(l.Reason, tt.reason) {
+					t.Error(told(l))
+				}
+				b.wait(LookFor)
+				b.requests("/placesmartorder", 0)
+			})
+		})
+	}
+}
+
+// The cancel is accepted and has done nothing, which shows only after the outage.
+func TestCloseAllLooksAgainAfterAnOutage(t *testing.T) {
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall)
+		stop := b.leave(callStop)[0]
+		id := b.readyToClose()
+		b.server.Behave(func(h *fakeoa.Behavior) { h.IgnoreCancels = true })
+		b.confirm(id)
+		b.cancelsAndFails(12 * time.Second)
+		r := b.over(id, time.Minute)
+		if l := b.line(r, contract); l.End != SweepKept || !l.Stop || !b.working(stop) {
+			t.Error(told(l))
+		}
+		b.requests("/placesmartorder", 0)
+	})
+}
+
+// The first order book after the answer still shows the stop, and then none can be read. That
+// look is no proof that the stop is there ten seconds later.
+func TestCloseAllWhenTheStopWasSeenOnce(t *testing.T) {
+	for name, silent := range map[string]func(b *bench){
+		"the order book cannot be read": func(b *bench) { b.server.Refuse("/orderbook", 500, "no") },
+		"the order book is empty":       func(b *bench) { b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = true }) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBench(t, options{}, func(b *bench) {
+				b.hold(longCall)
+				b.leave(callStop)
+				id := b.readyToClose()
+				b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 500 * time.Millisecond })
+				b.confirm(id)
+				b.wait(400 * time.Millisecond)
+				silent(b)
+				r := b.over(id, time.Minute)
+				if l := b.line(r, contract); l.End != SweepLook || l.Reason != "it could not be seen whether its order has ended: look at it" {
+					t.Error(told(l))
+				}
+				b.holds(contract, market.ProductNRML, "0")
+			})
+		})
+	}
+	// The same when the cancel itself has no answer. Nothing is closed then, and nobody says
+	// that the stop is still there.
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall)
+		b.leave(callStop)
+		id := b.readyToClose()
+		b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 1500 * time.Millisecond })
+		b.server.Inject("/cancelorder", fakeoa.LostReply())
+		b.confirm(id)
+		b.wait(1200 * time.Millisecond)
+		b.server.Refuse("/orderbook", 500, "no")
+		r := b.over(id, time.Minute)
+		if l := b.line(r, contract); l.End != SweepUnknown || !l.Stop || !strings.HasPrefix(r.Text, "1 MAY BE OPEN WITHOUT ITS STOP: ") {
+			t.Errorf("%s in %q", told(l), r.Text)
+		}
+		b.requests("/placesmartorder", 0)
+	})
+}
+
+// A line is left because its stop still works, and the cancel arrives while others are closed.
+func TestCloseAllLooksOnceMoreAtAStopThatStayed(t *testing.T) {
+	onTwoExchanges(t, options{}, func(b *bench) {
+		b.hold(longCall, longShare)
+		b.leave(callStop, shareStop)
+		id := b.readyToClose()
+		b.server.Inject("/cancelorder", fakeoa.LostReply(), fakeoa.Slow(time.Second))
+		b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 10200 * time.Millisecond })
+		b.confirm(id)
+		b.wait(2 * time.Second)
+		b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 0 })
+		r := b.over(id, time.Minute)
+		if l := b.line(r, contract); l.End != SweepBare || !l.Stop || !strings.HasPrefix(r.Text, "1 IS OPEN WITHOUT ITS STOP: ") {
+			t.Errorf("%s in %q", told(l), r.Text)
+		}
+		b.holds(contract, market.ProductNRML, "130")
+		b.holds(stock, market.ProductMIS, "0")
+	})
 }
 
 // Its stop was filled after all, and only the position book says what is held then.
@@ -1296,6 +1406,12 @@ func randomCloses(t *testing.T, seed uint64) {
 		if truth[stranger[0]].Status.Ended() {
 			t.Error("an order on another contract was cancelled")
 		}
+		var lastBook time.Time // of the run, that said something about its account
+		for _, request := range b.server.Requests("/orderbook") {
+			if request.Mode == mode && !request.Handled.After(got.Result.EndedAt) {
+				lastBook = later(lastBook, request.Handled)
+			}
+		}
 		if len(got.Lines) != len(listed) {
 			t.Errorf("%d lines for %d positions", len(got.Lines), len(listed))
 		}
@@ -1336,22 +1452,29 @@ func randomCloses(t *testing.T, seed uint64) {
 				t.Errorf("%v is not closed, %s is held: %+v", key, now, l)
 			}
 			// A close can still fill when nobody looks at the order book any more.
-			later := strings.Contains(l.Reason, "has not filled yet") && (quit || len(b.server.Modes()) > 1)
-			if (l.End == SweepStillOpen || l.End == SweepBare) && now.IsZero() && !moved[key] && !later {
+			stillFills := strings.Contains(l.Reason, "has not filled yet") && (quit || len(b.server.Modes()) > 1)
+			if (l.End == SweepStillOpen || l.End == SweepBare) && now.IsZero() && !moved[key] && !stillFills {
 				t.Errorf("%v is not open, and the report says %+v", key, l)
 			}
-			stopGone, stopLeft := false, false
+			stopGone, stopLeft, ended := false, false, time.Time{}
 			for i, id := range ids {
 				if market.NewKey(own[i].Ref, own[i].Product) != key || own[i].PriceType != trade.PriceStopMarket && own[i].PriceType != trade.PriceStopLimit {
 					continue
 				}
 				stopLeft = stopLeft || !truth[id].Status.Ended()
-				stopGone = stopGone || truth[id].Status == trade.OrderCancelled && seen[id] > 0
+				if truth[id].Status == trade.OrderCancelled && seen[id] > 0 {
+					stopGone, ended = true, later(ended, truth[id].EndedAt)
+				}
 			}
 			if now.IsPositive() && stopGone && !stopLeft && !moved[key] {
-				named := l.End == SweepBare || l.End == SweepUnknown || l.End == SweepWrongMode || l.End == SweepKept && strings.Contains(l.Reason, "arrive")
+				// The cancel can arrive after the last order book of the run.
+				after := l.End == SweepKept && ended.After(lastBook)
+				named := l.End == SweepBare || l.End == SweepUnknown || l.End == SweepWrongMode || after
 				if !named || !strings.Contains(got.Text, l.Position.Symbol) {
-					t.Errorf("%v is open without its stop, and the report says %+v in %q", key, l, got.Text)
+					t.Errorf("%v is open without its stop, and the report says %s in %q", key, told(l), got.Text)
+				}
+				if l.Stop == (l.End == SweepKept || l.End == SweepStillOpen) && !after && l.End != SweepWrongMode {
+					t.Errorf("%v has lost its stop, and the report says %s", key, told(l))
 				}
 			}
 		}
