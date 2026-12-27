@@ -1852,3 +1852,72 @@ func TestPositionFromElsewhereAfterARestartRaisesNoAlarm(t *testing.T) {
 	b.wait(10)
 	b.wantNoAlarm()
 }
+
+// The program ends after an entry was accepted and before there was a price to work out its
+// stop from. It is not known at the next start that a stop is owed, so the order says so.
+// Seed 74345 of the random sessions found this.
+func TestRestartBeforeAnEntryHasItsStop(t *testing.T) {
+	for _, test := range []struct {
+		name, cap, stop string // without a stop nothing fills
+		fate            fate
+	}{
+		{"market", "", "90", fate{fillsAt: 2 * time.Second}},
+		{"limit", "2%", "90.05", fate{fillsAt: 2 * time.Second}},
+		{"limit, nothing filled", "2%", "", fate{parts: []float64{}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			b := newBench(t)
+			if test.cap != "" {
+				b.limits(test.cap)
+			}
+			b.turnOn()
+			test.fate.reply, test.fate.noPush = time.Second, true
+			b.next(test.fate)
+			b.buy()
+			b.server.silent[call], b.server.noQuotes = true, true
+			delete(b.core.prices, call)
+			b.until("it is accepted", func() bool { return len(b.core.history) == 1 && b.core.history[0].phase == phaseAccepted })
+			if a := b.contract(call); a.stop != nil || a.want == nil {
+				b.fail("there was a price: stop %+v", a.stop)
+			}
+			b.wait(0.2)
+			b.kill()
+			b.server.silent[call], b.server.noQuotes = false, false
+			b.wait(4)
+			b.boot()
+			b.wait(6)
+			b.wantNoAlarm()
+			if test.stop != "" {
+				b.wantMine(call, 65)
+				b.wantStop(call, StopWorking, test.stop)
+				return
+			}
+			b.wait(70)
+			b.wantHeld(call, 0)
+			if a := b.contract(call); a != nil && (a.stop != nil || a.want != nil || a.verify) {
+				b.fail("it still has a stop: %+v", *a)
+			}
+		})
+	}
+}
+
+// Such a stop works like any other of an entry, also when the price has passed it by then.
+func TestRestartBeforeAnEntryHasItsStopAndThePricePassedIt(t *testing.T) {
+	b := newBench(t)
+	b.turnOn()
+	b.next(fate{reply: time.Second, noPush: true})
+	b.buy()
+	b.server.silent[call], b.server.noQuotes = true, true
+	delete(b.core.prices, call)
+	b.until("it is accepted", func() bool { return len(b.core.history) == 1 && b.core.history[0].phase == phaseAccepted })
+	b.wait(0.2)
+	b.kill()
+	b.server.silent[call], b.server.noQuotes = false, false
+	b.server.setPrice(call, dec("80"))
+	b.wait(4)
+	b.boot()
+	b.wait(6)
+	b.wantSent("entry BUY 65", "stop CLOSE")
+	b.wantHeld(call, 0)
+	b.wantNoAlarm()
+}

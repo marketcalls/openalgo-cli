@@ -193,6 +193,11 @@ func (c *core) restore(mode trade.Mode) {
 		case saved.OrderID != "":
 			o.phase, o.orderID, o.acceptedAt, o.pollGap, o.pollAt = phaseAccepted, saved.OrderID, c.now, firstPoll, c.now
 			c.byID[orderKey{mode, o.orderID}] = o
+			if !o.reduces() && a.stop == nil {
+				// It was not saved that a stop is owed: there was no price yet to work it out
+				// from. An order that is only found now gets it in the same way.
+				a.want = &wanted{o.protection, o.side == trade.Buy}
+			}
 		case saved.Queued:
 			o.phase = phaseQueued
 		default:
