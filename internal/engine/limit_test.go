@@ -843,6 +843,22 @@ func TestPartThatNoBookShowedAtFirst(t *testing.T) {
 	}
 }
 
+// The minute stands still while the computer sleeps, because nobody read the books. A
+// position is there at once afterwards. Seed 421285 of the random sessions found this.
+func TestPartThatAppearsAfterASleep(t *testing.T) {
+	b := newBench(t)
+	b.server.noFlatRows = true
+	b.openLimit(fate{parts: []float64{0.5}, noPush: true, noFilled: true, zeroFilled: true, noPrice: true, bookLag: 30 * time.Second})
+	b.wait(8)
+	b.wantTold(1, "nothing filled up to 102.05 as far as the books show")
+	b.sleep(600)
+	b.wait(5)
+	b.wantMine(call, 65)
+	b.wantStop(call, StopWorking, "90.05")
+	b.wantNoAlarm()
+	b.wantSent(limitBuy)
+}
+
 func TestPartThatAppearsBesideAPosition(t *testing.T) {
 	b := newBench(t)
 	b.openLimit(fate{}, fate{parts: []float64{0.5}, noPush: true, noFilled: true, zeroFilled: true, noPrice: true, bookLag: 20 * time.Second})

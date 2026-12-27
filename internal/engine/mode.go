@@ -325,6 +325,11 @@ func (c *core) woke(gap time.Duration) {
 		if a.stop != nil {
 			a.verify = true
 		}
+		for _, d := range a.dropped {
+			if d.entry != nil && c.now.Add(-gap).Sub(d.at) <= restoreFor {
+				d.at = c.now // the books were not read meanwhile, so what it filled can show up now
+			}
+		}
 		for _, o := range a.flying() {
 			if o.open {
 				o.gap = true
