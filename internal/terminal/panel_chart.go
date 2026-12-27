@@ -104,6 +104,8 @@ func (p *chartPanel) Caption(f Frame) string {
 		text += "  stepped back, end goes on"
 	case c.Problem != "":
 		text += "  " + f.Fresh(c.Read)
+	case !c.At.IsZero() && !c.Series.Interval.Intraday(): // the desk puts no live price into it
+		text += "  not live, read " + f.Fresh(c.Read)
 	}
 	if last := f.Desk.Prices[key.Ref]; last.Stale && last.Last.IsPositive() {
 		text += "  price from " + Age(f.Now.Sub(last.At)) + " ago"
