@@ -54,8 +54,8 @@ type SweepLine struct {
 	// Position is the row from before it was closed, and empty for a CancelAll.
 	Position trade.Position
 	End      SweepEnd
-	// Stop is about a stop among the orders of a position that is not closed. For SweepKept
-	// it still works, for SweepUnknown it may be gone, and otherwise it was cancelled.
+	// Stop is about the stops among the orders of a position that is not closed. For SweepKept
+	// all of them still work, for SweepUnknown one may be gone, and otherwise it was cancelled.
 	Stop bool
 	// Reason says more about End, without a full stop. Private is true when it is a text
 	// of the server.
