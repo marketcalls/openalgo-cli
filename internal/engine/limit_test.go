@@ -430,6 +430,31 @@ func TestLimitEntryThatIsNotAnsweredForLong(t *testing.T) {
 	}
 }
 
+// The position grew by just as much for another reason, so the entry whose answer was lost
+// counts as filled. The server places it only then, and it rests. Seed 602838 of the random
+// sessions found this.
+func TestLostLimitEntryThatWasTakenForFilled(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{parts: []float64{}, unknown: true, noPush: true, placeAfter: 15 * time.Second})
+	b.wait(1)
+	b.server.elsewhere(call, 130)
+	b.until("it counts as filled", func() bool { return b.core.history[0].final == OrderFilled })
+	if len(b.server.account().orders) != 0 {
+		b.fail("it was placed already")
+	}
+	b.until("it is placed", func() bool { return len(b.server.account().orders) == 1 })
+	b.wait(8)
+	if status := b.server.account().orders[0].Status; status != trade.OrderCancelled {
+		b.fail("the order is %v at the broker", status)
+	}
+	b.wait(10)
+	b.wantSent(limitBuy)
+	b.wantHeld(call, 130)
+	if p, _ := b.snapshot().Position(b.key(call)); !p.Quantity.Equal(dec("130")) || p.Stop.State != StopWorking {
+		b.fail("the position is %+v", p)
+	}
+}
+
 func TestLimitEntryWithOddAnswers(t *testing.T) {
 	for name, f := range map[string]fate{
 		"an id that means nothing": {parts: []float64{0.5}, junkID: "x"},

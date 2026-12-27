@@ -1085,7 +1085,7 @@ func (c *core) readOrders() {
 	switch {
 	case len(urgent) > 0, c.orderBookAt.IsZero(), slices.ContainsFunc(c.history, func(o *order) bool { return c.unnamed(o) && o.looks < namelessLooks }):
 		gap = time.Second
-	case len(patient) > 0, len(c.astray()) > 0:
+	case len(patient) > 0, len(c.astray()) > 0, slices.ContainsFunc(c.history, func(o *order) bool { return c.unnamed(o) && o.limited() }):
 		gap = 5 * time.Second
 	case !c.on && c.turning == nil && !slices.ContainsFunc(c.contracts, func(a *contract) bool { return a.mode == c.mode && (a.exposed() || a.guarded()) }):
 		return
@@ -1246,6 +1246,15 @@ func (c *core) nameOrders(book trade.OrderBook, sent time.Time) {
 			o.looks++
 			continue
 		}
+		if row := book.Orders[index]; row.Status.Resting() {
+			// A limit entry counted as filled because the position had just that size. It
+			// has not: it is followed again and cancelled, once the position is settled.
+			if a := c.find(o.mode, o.key); a == nil || !slices.Contains(a.booked, o) {
+				o.calledOff = true
+				c.foundOrder(o, row)
+			}
+			continue
+		}
 		o.orderID, o.found = book.Orders[index].ID, true
 		c.byID[orderKey{o.mode, o.orderID}] = o
 	}
@@ -1283,7 +1292,7 @@ func (c *core) fits(o *order, mode trade.Mode, row trade.Order) bool {
 	switch {
 	case row.ID == "" || slices.Contains(o.seenIDs, row.ID) || owner != nil && owner != o:
 		return false
-	case (o.final == OrderFilled || o.final == OrderUnknown) && row.Status.Resting():
+	case (o.final == OrderFilled || o.final == OrderUnknown) && row.Status.Resting() && !o.limited():
 		return false // that one still waits, and this one is in the position already
 	case row.PriceType != "" && isStop(row.PriceType) != (o.purpose == store.PurposeBrokerStop):
 		return false
