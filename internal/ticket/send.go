@@ -2,6 +2,7 @@ package ticket
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime/debug"
 	"time"
@@ -113,14 +114,48 @@ func (e *engine) lastLook(r *sentRequest) string {
 	if split, ok := r.Request.(PlaceSplit); ok && r.closing && !e.stillFits(split, r.Result.SentAt.Add(leaveTime)) {
 		return "the position is not what these pieces were made for any more, or it could not be read"
 	}
-	if err := otherModeNow(e.cfg.Desk.Snapshot().Server, r.changes); err != nil {
+	if err := e.otherModeFor(r); err != nil {
 		return err.Error()
 	}
-	// By the clock on the wall, since the other one stands still while a computer sleeps.
-	if time.Now().Round(0).Sub(r.Result.SentAt.Round(0)) > leaveTime {
+	if passed(time.Now(), r.Result.SentAt) > leaveTime {
 		return "it could not leave within a few seconds, and the market may be somewhere else by now; review it again"
 	}
 	return ""
+}
+
+// otherModeFor returns why the mode of the server speaks against a confirmed request, or nil.
+// The close of a position whose orders were cancelled has nothing to do with what was reviewed
+// under which mode any more: it leaves as long as the server is in the mode of the run, and
+// waits when nobody knows that at this moment.
+func (e *engine) otherModeFor(r *sentRequest) (err error) {
+	if r.parent == nil {
+		return otherModeNow(e.cfg.Desk.Snapshot().Server, r.changes)
+	}
+	if !r.bare {
+		e.hold(func() { err = r.parent.sweep.otherMode(e.cfg.Desk.Snapshot().Server) })
+		return err
+	}
+	for {
+		if err = sameMode(e.cfg.Desk.Snapshot().Server, r.Mode); err == nil || errors.Is(err, ErrModeChanged) || passed(time.Now(), r.Result.SentAt) >= leaveTime {
+			return err
+		}
+		time.Sleep(tick)
+	}
+}
+
+// sameMode returns why nobody can say that the server is in a mode now, or nil.
+func sameMode(server desk.Server, mode trade.Mode) error {
+	if err := otherModeNow(server, server.ModeChanges); err != nil || server.Mode == mode {
+		return err
+	}
+	return ErrModeChanged
+}
+
+// passed is how much time has passed since a moment, by the clock on the wall or by the one
+// that only runs, whichever says more. The first can be set back, and the second stands still
+// while the computer sleeps.
+func passed(now, since time.Time) time.Duration {
+	return max(now.Round(0).Sub(since.Round(0)), now.Sub(since))
 }
 
 // stillFits reads the position directly before it is closed in pieces. These are plain

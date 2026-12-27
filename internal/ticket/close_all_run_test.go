@@ -46,6 +46,11 @@ func (b *bench) holds(ref market.Ref, product market.Product, want string) {
 	}
 }
 
+// told is a line without the row of its position, for the text of a failure.
+func told(l SweepLine) string {
+	return fmt.Sprintf("%s: end %d, stop %t, %q", l.Position.Symbol, l.End, l.Stop, l.Reason)
+}
+
 func (b *bench) confirm(id uint64) {
 	b.Helper()
 	if err := b.tickets.Confirm(id); err != nil {
@@ -384,6 +389,47 @@ func TestCloseAllGoesOnBlind(t *testing.T) {
 				}
 				if l := b.line(r, contract); l.End != tt.end || !strings.Contains(l.Reason, tt.text) {
 					t.Errorf("got %+v", l)
+				}
+			})
+		})
+	}
+}
+
+// cancelsAndFails waits until the cancel of the first order was answered, and then nothing of
+// OpenAlgo can be reached for some time.
+func (b *bench) cancelsAndFails(outage time.Duration) {
+	b.Helper()
+	for range 100 {
+		if len(b.cancels()) > 0 {
+			break
+		}
+		b.wait(10 * time.Millisecond)
+	}
+	b.wait(20 * time.Millisecond)
+	b.server.Behave(func(h *fakeoa.Behavior) { h.Unreachable = true })
+	b.wait(outage)
+	b.server.Behave(func(h *fakeoa.Behavior) { h.Unreachable = false })
+}
+
+// OpenAlgo is out of reach for some seconds when the stop is gone. Nobody knows its mode for a
+// while then, and that is no reason to leave the position open.
+func TestCloseAllAfterAnOutage(t *testing.T) {
+	for _, outage := range []time.Duration{3 * time.Second, 5 * time.Second, 6 * time.Second, 7 * time.Second, 8 * time.Second, 9 * time.Second} {
+		t.Run(fmt.Sprint(outage), func(t *testing.T) {
+			onTwoExchanges(t, options{}, func(b *bench) {
+				b.hold(longCall, longTwin)
+				b.leave(callStop, buying(selling, on(twin, market.ProductMIS, "10"), priced(trade.PriceStopMarket, "0", "1400")))
+				b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 500 * time.Millisecond })
+				b.confirm(b.readyToClose())
+				b.cancelsAndFails(outage)
+				r := b.over(b.tickets.Snapshot().Reports[0].ID, time.Minute)
+				if l := b.line(r, contract); l.End != SweepClosed {
+					t.Error(told(l))
+				}
+				b.holds(contract, market.ProductNRML, "0")
+				// The next one has not begun, and keeps its stop.
+				if l := b.line(r, twin); outage > desk.UnreachableAfter && (l.End != SweepNotSent || !strings.Contains(l.Reason, "whether OpenAlgo is in live or sandbox mode")) {
+					t.Error(told(l))
 				}
 			})
 		})

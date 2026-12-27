@@ -17,15 +17,16 @@ import (
 	"github.com/marketcalls/openalgo-cli/internal/trade"
 )
 
-// fakeDesk reads the server in memory twice a second, as the real desk does with
-// what is on screen. A test can change what it shows.
+// fakeDesk reads the server in memory once a second, as the real desk does with what is on
+// screen. It loses the mode as that one does. A test can change what it shows.
 type fakeDesk struct {
 	server *trade.Client
 	mu     sync.Mutex
 	now    *desk.Snapshot
 	change func(*desk.Snapshot) // done to every snapshot
 	topics []desk.Topic
-	blind  bool // the order book, the standing orders and the strategies are not read
+	blind  bool       // the order book, the standing orders and the strategies are not read
+	mode   trade.Mode // the last one that was known
 }
 
 func (f *fakeDesk) Run(ctx context.Context) error {
@@ -41,6 +42,11 @@ func (f *fakeDesk) Run(ctx context.Context) error {
 
 func (f *fakeDesk) read(ctx context.Context) {
 	positions := f.server.Positions(ctx)
+	mode, told, unknown := positions.Mode, positions.SentAt, positions.Err
+	if positions.Err != nil {
+		told = time.Now()
+		mode, unknown = f.server.Mode(ctx)
+	}
 	f.mu.Lock()
 	blind := f.blind
 	f.mu.Unlock()
@@ -57,13 +63,22 @@ func (f *fakeDesk) read(ctx context.Context) {
 	next := *f.now
 	next.Seq++
 	next.At = time.Now()
-	if positions.Err == nil {
-		if next.Server.Mode != positions.Mode {
-			next.Server.Mode = positions.Mode
+	switch {
+	case unknown == nil:
+		if next.Server.Mode != mode {
+			next.Server.Mode = mode
 			next.Server.ModeChanges++
-			next.Orders, next.GTTs = desk.Orders{}, desk.GTTs{}
+			if f.mode != mode {
+				next.Orders, next.GTTs = desk.Orders{}, desk.GTTs{}
+			}
+			f.mode = mode
 		}
-		next.Server.ModeAt, next.Server.Reach = positions.SentAt, desk.Up
+		next.Server.ModeAt, next.Server.Reach = told, desk.Up
+	case next.Server.Mode != trade.ModeUnknown && time.Since(next.Server.ModeAt) >= desk.UnreachableAfter:
+		next.Server.Mode = trade.ModeUnknown
+		next.Server.ModeChanges++
+	}
+	if positions.Err == nil {
 		next.Positions = desk.Positions{Read: desk.Read{At: positions.At, SentAt: positions.SentAt}, Mode: positions.Mode}
 		for _, row := range positions.Rows {
 			next.Positions.Rows = append(next.Positions.Rows, desk.Position{Position: row, Instrument: next.Instruments[row.Ref]})
@@ -358,7 +373,8 @@ func TestConfirmRefuses(t *testing.T) {
 		}, want: ErrModeChanged},
 		"when the mode is old news": {request: market130(), before: func(b *bench, _ uint64) {
 			b.server.Refuse("/positionbook", 500, "no")
-			b.wait(ModeTime + time.Second)
+			b.server.Refuse("/analyzer", 500, "no")
+			b.wait(ModeTime + 500*time.Millisecond)
 		}, want: ErrModeUnknown},
 		"when the mode is not known": {request: market130(), before: func(b *bench, _ uint64) {
 			b.desk.show(func(s *desk.Snapshot) { s.Server.Mode = trade.ModeUnknown; s.Server.ModeChanges++ })

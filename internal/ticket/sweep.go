@@ -310,6 +310,7 @@ type sweep struct {
 	refused  int       // how many it has refused in a row, and why the last one
 	refusal  string
 	strayed  bool      // an answer came in the other mode
+	other    bool      // the server was seen in the other mode
 	silent   time.Time // since when nothing new was heard of the mode
 }
 
@@ -445,21 +446,25 @@ func (e *engine) runCancels(s *sweep) {
 
 // ends returns why no further cancel may leave, or "".
 func (s *sweep) ends(server desk.Server, now time.Time) (why string, private bool) {
-	mode := otherModeNow(server, s.parent.changes)
+	mode := s.otherMode(server)
 	switch {
 	case s.halted:
 		return "stopped by you", false
 	case s.life.Err() != nil:
 		return "the program ended", false
-	case now.Round(0).Sub(s.parent.Result.SentAt.Round(0)) > sweepFor && s.closes != nil:
+	case passed(now, s.parent.Result.SentAt) > sweepFor && s.closes != nil:
 		return "it took too long, and the prices may be somewhere else by now", false
-	case now.Round(0).Sub(s.parent.Result.SentAt.Round(0)) > sweepFor:
+	case passed(now, s.parent.Result.SentAt) > sweepFor:
 		return "it took too long, and the orders may be others by now", false
 	case s.queued != "":
 		return "the close of " + s.queued + " waits for approval in OpenAlgo, so expect the same for these", false
+	case s.strayed:
+		return "OpenAlgo changed its mode", false
 	case errors.Is(mode, ErrModeUnknown):
 		return "it is not known any more whether OpenAlgo is in live or sandbox mode", false
-	case mode != nil, s.strayed:
+	case errors.Is(mode, ErrModeLost):
+		return "it was not known for a while whether OpenAlgo is in live or sandbox mode", false
+	case mode != nil:
 		return "OpenAlgo changed its mode", false
 	case s.refused >= maxRefused:
 		return s.refusal, true
@@ -467,6 +472,16 @@ func (s *sweep) ends(server desk.Server, now time.Time) (why string, private boo
 		return "OpenAlgo does not answer", false
 	}
 	return "", false
+}
+
+// otherMode is otherModeNow for the requests of a run. It does not say that the mode has
+// changed when that was never seen.
+func (s *sweep) otherMode(server desk.Server) error {
+	err := otherModeNow(server, s.parent.changes)
+	if errors.Is(err, ErrModeChanged) && server.Mode == s.parent.Mode && !s.other {
+		return ErrModeLost
+	}
+	return err
 }
 
 // wait returns how long the next line has to wait. closes is the position of a CloseAll that
@@ -602,6 +617,7 @@ func (s *sweep) sawPositions(b trade.PositionBook) {
 // know takes the orders that the desk already shows as ended: an update can be faster than
 // a read.
 func (s *sweep) know(view *desk.Snapshot) {
+	s.other = s.other || view.Server.Mode == OtherMode(s.parent.Mode)
 	if view.Orders.Mode != s.parent.Mode {
 		return
 	}

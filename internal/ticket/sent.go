@@ -206,6 +206,7 @@ type sentRequest struct {
 	sweep  *sweep       // of a CancelAll or a CloseAll, whose own report this is
 	parent *sentRequest // the one of these that this was sent for, or nil
 	cut    bool         // one of these that the last program did not finish
+	bare   bool         // the close of a position whose orders were cancelled before
 
 	// What was open on the contract when a book was first read after the position was
 	// closed, and still is. nil until then.

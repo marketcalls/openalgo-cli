@@ -104,8 +104,11 @@ var (
 	ErrNotAccepted = errors.New("read the warning and press y first")
 	ErrModeChanged = errors.New("OpenAlgo changed its mode, so nothing was sent; review the order again")
 	ErrModeUnknown = errors.New("it is not known whether OpenAlgo is in live or sandbox mode, so nothing was sent")
-	ErrHeld        = errors.New("another window on this computer trades this account")
-	ErrSweeping    = errors.New("the last cancel all or close all is not over yet: look at its report first")
+	// ErrModeLost is about a run that began before: nobody can say whether the mode has
+	// changed there and back meanwhile.
+	ErrModeLost = errors.New("it was not known for a while whether OpenAlgo is in live or sandbox mode, so nothing was sent")
+	ErrHeld     = errors.New("another window on this computer trades this account")
+	ErrSweeping = errors.New("the last cancel all or close all is not over yet: look at its report first")
 )
 
 const (

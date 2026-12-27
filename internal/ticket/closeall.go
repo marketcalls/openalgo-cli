@@ -2,6 +2,7 @@ package ticket
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -388,9 +389,10 @@ const (
 	// probeWait is how long a position with orders of its own waits for the last close on the
 	// same exchange and product, and how long the run waits for an order book.
 	probeWait = 5 * time.Second
-	// lineFor is how long after it began, or after its last cancel, a position may still be
-	// closed, by the clock on the wall. A computer that slept is not to go on with it.
-	lineFor = endFor + probeWait
+	// lineFor is how long after its last cancel, or after its orders were seen as ended, a
+	// position may still be closed. That is longer than its books are waited for, since the
+	// server can be out of reach just then. A computer that slept is not to go on with it.
+	lineFor = 30 * time.Second
 )
 
 // closeLine is one position of a CloseAll that is being closed.
@@ -409,6 +411,8 @@ type closeLine struct {
 	// flat is true once a position book proves that nothing is open, and blind when it was
 	// closed although no order book showed whether its orders have ended.
 	flat, blind bool
+	// lost is true while the close waits for the server to name its mode again.
+	lost bool
 
 	// What the position book says after one of its orders was filled. endedAt is when all of
 	// them were seen as ended.
@@ -664,14 +668,17 @@ func (c *closeLine) next(now time.Time) (what verdict, l *sweepLine, at time.Tim
 		c.leave(end, why, private)
 		return leaveIt, nil, time.Time{}
 	}
-	const tooLong = "it took too long, and the market may be somewhere else by now"
+	tooLong := "it took too long, and the market may be somewhere else by now"
+	if c.lost {
+		tooLong = ErrModeUnknown.Error()
+	}
 	last := c.beganAt
 	for _, l := range c.orders {
 		if l.request != nil {
 			last = later(last, l.request.Result.SentAt)
 		}
 	}
-	since := func(moment time.Time) time.Duration { return now.Round(0).Sub(moment.Round(0)) } // also while the computer slept
+	since := func(moment time.Time) time.Duration { return passed(now, moment) }
 	late := since(last) >= endFor
 	c.until = last.Add(endFor)
 	if c.endedAt.IsZero() && since(last) > lineFor {
@@ -837,6 +844,11 @@ func (e *engine) sendClose(s *sweep, c *closeLine) (sent bool) {
 			if what, _, _ := c.next(now); what != closeIt {
 				return
 			}
+			bare := slices.ContainsFunc(c.orders, func(l *sweepLine) bool { return l.request != nil })
+			if c.lost = bare && errors.Is(sameMode(view.Server, s.parent.Mode), ErrModeUnknown); c.lost {
+				wait = tick
+				return
+			}
 			if wait = s.closePace(now, now.Sub(since) >= answerWait); wait > 0 {
 				return
 			}
@@ -846,7 +858,7 @@ func (e *engine) sendClose(s *sweep, c *closeLine) (sent bool) {
 			}
 			e.lastID++
 			child := e.requestFor(e.lastID, Close{position}, s.parent.Mode, s.parent.changes, false, s.parent.Result.SentAt, view, now)
-			child.parent, c.request = s.parent, child
+			child.parent, child.bare, c.request = s.parent, bare, child
 			e.sent = slices.Insert(e.sent, 0, child)
 			e.work.Go(func() { e.deliver(child) })
 			sent = true

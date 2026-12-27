@@ -588,6 +588,34 @@ func TestCloseAllOnAServer(t *testing.T) {
 	})
 }
 
+// OpenAlgo is out of reach right after it has taken the cancel of the stop. The desk does not
+// know its mode after some seconds, and the position is closed all the same.
+func TestCloseAllDuringAnOutageOnAServer(t *testing.T) {
+	for _, outage := range []time.Duration{3 * time.Second, 5 * time.Second, 7 * time.Second, 8 * time.Second} {
+		t.Run(fmt.Sprint(outage), func(t *testing.T) {
+			onServer(t, 120, 40, func(l *live) {
+				l.resting(0)
+				l.server.Behave(func(b *fakeoa.Behavior) { b.CancelDelay = 500 * time.Millisecond })
+				l.closeAll("Close the ONE open position at the market?")
+				for range 100 {
+					if len(l.server.Requests("/cancelorder")) > 0 {
+						break
+					}
+					l.wait(20 * time.Millisecond)
+				}
+				l.server.Behave(func(b *fakeoa.Behavior) { b.Unreachable = true })
+				l.wait(outage)
+				l.server.Behave(func(b *fakeoa.Behavior) { b.Unreachable = false })
+				l.wait(time.Minute)
+				l.held(fakeoa.Call, market.ProductNRML, "0")
+				if cancels, closes := len(l.server.Requests("/cancelorder")), len(l.server.Requests("/placesmartorder")); cancels != 1 || closes != 1 {
+					t.Errorf("%d cancels and %d closes", cancels, closes)
+				}
+			})
+		})
+	}
+}
+
 // The broker takes the cancel and refuses the close, and the trader cannot overlook it.
 func TestAPositionWithoutItsStopOnAServer(t *testing.T) {
 	onServer(t, 80, 24, func(l *live) {
