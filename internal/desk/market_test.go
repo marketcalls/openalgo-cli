@@ -668,7 +668,7 @@ func TestDetails(t *testing.T) {
 		s.TradeElsewhere(trade.ModeLive, fakeoa.Put, market.ProductNRML, trade.Buy, "65")
 		zone := market.Lookup(fakeoa.Stock.Exchange).Location
 		tomorrow := market.DateOf(time.Now(), zone).AddDays(1)
-		time.Sleep(time.Until(time.Date(tomorrow.Year, tomorrow.Month, tomorrow.Day, 0, 0, 0, 0, zone)) - 3*time.Minute)
+		time.Sleep(time.Until(time.Date(tomorrow.Year, tomorrow.Month, tomorrow.Day, 0, 0, 0, 0, zone)) - 3*time.Minute - listLoads)
 	}, func(b *bench) {
 		b.Watch(Needs{Details: []market.Ref{fakeoa.Call, missing}, Prices: []market.Ref{fakeoa.Stock, fakeoa.Perpetual}})
 		s := b.after(2 * time.Second)
@@ -678,6 +678,7 @@ func TestDetails(t *testing.T) {
 		if s = b.after(3 * time.Second); s.Instruments[fakeoa.Stock].Symbol == "" || s.Instruments[fakeoa.Perpetual].Symbol == "" {
 			t.Errorf("the rest is not read: %v", s.Instruments)
 		}
+		b.after(listLoads) // the server may still load its list when the terminal starts
 		before := b.asked("/symbol")
 		b.Watch(Needs{Details: []market.Ref{fakeoa.Call}, Prices: []market.Ref{fakeoa.Stock}})
 		b.after(2 * time.Minute)
@@ -851,6 +852,92 @@ func TestPanic(t *testing.T) {
 		}
 		if s.Orders.At.IsZero() || s.Server.Mode != trade.ModeLive || s.At.Sub(s.Positions.At) > 4*time.Second {
 			t.Errorf("the rest stands still: orders %+v, server %+v", s.Orders, s.Server)
+		}
+	})
+}
+
+// relisted is a server whose list of contracts changes.
+type relisted struct {
+	*trade.Client
+	lot  atomic.Int32 // of every contract
+	gone atomic.Bool  // the list is being loaded
+}
+
+func (r *relisted) Instrument(ctx context.Context, ref market.Ref) (market.Instrument, error) {
+	in, err := r.Client.Instrument(ctx, ref)
+	if r.gone.Load() {
+		return market.Instrument{}, &trade.ReadError{Failure: trade.FailureNotFound, Message: "Symbol not found"}
+	}
+	in.LotSize = decimal.NewFromInt32(r.lot.Load())
+	return in, err //nolint:wrapcheck // it stands for the client
+}
+
+// A lot size changes with the list of contracts that the server loads in the morning. A
+// terminal that was open all night must not trade by the old one.
+func TestDetailsOfANewList(t *testing.T) {
+	list := &relisted{}
+	list.lot.Store(65)
+	onList := func(t *testing.T, at time.Duration, test func(b *bench)) {
+		t.Helper()
+		onDesk(t, func(s *fakeoa.Server, cfg *Config) {
+			s.Behave(func(b *fakeoa.Behavior) { b.Sessions = hoursOf(9*time.Hour, 15*time.Hour) })
+			list.Client = cfg.Gateway.(*trade.Client)
+			cfg.Gateway = list
+			time.Sleep(at)
+		}, func(b *bench) {
+			b.Watch(Needs{Details: []market.Ref{fakeoa.Call}})
+			test(b)
+		})
+	}
+	lot := func(b *bench, after time.Duration, want int64) {
+		t.Helper()
+		s := b.after(after)
+		if got := s.Instruments[fakeoa.Call].LotSize; !got.Equal(decimal.NewFromInt(want)) || s.Unknown[fakeoa.Call] != "" {
+			t.Errorf("at %s a lot is %v, want %d, unknown %q", s.At.UTC().Format(time.TimeOnly), got, want, s.Unknown[fakeoa.Call])
+		}
+	}
+
+	onList(t, 8*time.Hour+35*time.Minute, func(b *bench) {
+		lot(b, 5*time.Minute, 65)
+		list.lot.Store(75)
+		lot(b, 4*time.Minute, 65)
+		lot(b, 2*time.Minute, 75) // some minutes before the market opens
+		if n := b.during(30*time.Minute, "/symbol"); n != 0 {
+			t.Errorf("they were read %d times more on the same day", n)
+		}
+	})
+
+	// Who logs in to the broker and starts the terminal at once is before the server.
+	onList(t, 10*time.Hour, func(b *bench) {
+		lot(b, time.Second, 75)
+		list.lot.Store(20)
+		lot(b, listLoads+time.Second, 20)
+	})
+
+	// The broker ends every login in the night, and a new one makes the server load.
+	onList(t, 10*time.Hour, func(b *bench) {
+		lot(b, 5*time.Minute, 20)
+		b.server.Refuse("/positionbook", http.StatusForbidden, invalidKey)
+		b.server.Refuse("/analyzer", http.StatusForbidden, invalidKey)
+		b.server.Refuse("/ping", http.StatusForbidden, invalidKey)
+		if s := b.after(2 * time.Minute); s.Server.Reach != Refused {
+			t.Fatalf("got %+v", s.Server)
+		}
+		for _, path := range []string{"/positionbook", "/analyzer", "/ping"} {
+			b.server.Refuse(path, 0, "")
+		}
+		b.Refresh(TopicPositions)
+		list.lot.Store(30)
+		list.gone.Store(true)
+		lot(b, listLoads+20*time.Second, 20) // the old one stays while the server knows none
+		list.gone.Store(false)
+		lot(b, loadingRetry, 30)
+
+		// One that has gone for good does not stay for long.
+		list.gone.Store(true)
+		b.Desk.(*desk).call(func(c *calls) { c.change = append(c.change, func(c *core) { c.loginAt = c.now }) })
+		if s := b.after(listLoads + (loadingTries+1)*loadingRetry); s.Unknown[fakeoa.Call] == "" || len(s.Instruments) != 0 {
+			t.Errorf("a contract that is not listed any more is still %v", s.Instruments)
 		}
 	})
 }

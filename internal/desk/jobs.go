@@ -323,6 +323,9 @@ func (c *core) reach(to Reach, message string) {
 	if to == c.server.Reach {
 		return
 	}
+	if to == Up && c.server.Reach != Down {
+		c.loginAt = c.now
+	}
 	c.server.Reach, c.server.Since = to, c.now
 	c.urgent = true
 	if to != Up {

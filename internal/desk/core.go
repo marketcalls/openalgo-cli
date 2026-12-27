@@ -173,6 +173,10 @@ type core struct {
 	dirty            bool   // there is something to show with the next pulse
 	urgent           bool   // there is something to show at once
 	fault            string // the last fault that was logged
+	// loginAt is when the server first took the key, or took it again after it had refused
+	// it: the trader has just logged in to the broker, or may have before this program was
+	// started.
+	loginAt time.Time
 
 	needs Needs
 
@@ -238,6 +242,7 @@ func (c *core) startAgain() {
 	c.account, c.tape, c.library = newAccount(), newTape(), newLibrary()
 	c.graphs, c.loading, c.chain = map[ChartKey]*graph{}, nil, chainState{expiries: map[market.Ref]*expiryList{}}
 	c.jobs = newJobs(c)
+	c.loginAt = time.Time{}
 
 	c.server = Server{Reach: server.Reach, Since: c.now, Message: server.Message, Broker: server.Broker, Mode: server.Mode, ModeChanges: server.ModeChanges, Switching: server.Switching}
 	c.setMode(trade.ModeUnknown)
