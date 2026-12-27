@@ -463,9 +463,13 @@ func (a *contract) exposed() bool {
 }
 
 // idle reports whether nothing is left to remember about the contract.
-func (a *contract) idle(now time.Time) bool {
+func (a *contract) idle(now time.Time) bool { return a.unused(now) && now.After(a.ownUntil) }
+
+// unused reports whether nothing is left of the contract but that an order of the last
+// session was for it.
+func (a *contract) unused(now time.Time) bool {
 	return !a.exposed() && a.stop == nil && a.exit == nil && a.atBroker == nil && a.doubted == nil && a.here.IsZero() && !a.unclaimed &&
-		len(a.orders) == 0 && len(a.waiting) == 0 && a.settling.IsZero() && now.After(a.closeAfter) && now.After(a.pastUntil) && now.After(a.ownUntil) &&
+		len(a.orders) == 0 && len(a.waiting) == 0 && a.settling.IsZero() && now.After(a.closeAfter) && now.After(a.pastUntil) &&
 		!a.mayAppear(now)
 }
 
@@ -695,6 +699,7 @@ func (c *core) caughtUp(a *contract) {
 // firstSize takes in the first size after a start, when it is not known what the
 // position was before.
 func (c *core) firstSize(a *contract, size decimal.Decimal, reported, twice bool, at time.Time) {
+	twice = twice || size.IsZero() && a.unused(c.now) // nothing was open here, and nothing can be late
 	switch {
 	case !reported:
 		// Nothing was held and nothing has filled, so there is nothing to report.

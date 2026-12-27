@@ -1269,6 +1269,30 @@ func TestCloseSentBeforeTheOrdersWereReadIsRememberedAsSuch(t *testing.T) {
 	b.wantMine(call, 0)
 }
 
+// The last session closed its position well before it ended, and the server listed nothing
+// then. What it did a minute ago is remembered, but that is no reason to refuse the first
+// press: the first book shows that nothing is open. Seeds 40960, 41437 and 42984 of the
+// random sessions found this.
+func TestFirstPressAfterARestartWithNothingOpen(t *testing.T) {
+	b := newBench(t)
+	b.open()
+	b.close(call)
+	b.wait(0.05)
+	b.server.emptyBook = true
+	b.wait(6)
+	b.wantFlat()
+	b.kill()
+	b.server.emptyBook = false
+	b.wait(10)
+	b.boot()
+	b.until("scalping can be turned on", func() bool { return b.core.blocked() == "" })
+	b.turnOn()
+	b.buy()
+	b.wait(1)
+	b.wantSent("entry BUY 65", "close CLOSE", "entry BUY 65")
+	b.wantStop(call, StopWorking, "90")
+}
+
 // A position is closed, the program is started again at once, and the server
 // still shows it. Nothing may be built on that.
 func TestOldBookAfterARestartIsNotANewPosition(t *testing.T) {
