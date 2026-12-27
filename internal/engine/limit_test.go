@@ -1080,6 +1080,44 @@ func TestPriceOfAPartIsApproximateUntilATradeSaysIt(t *testing.T) {
 	}
 }
 
+// A coin takes no limit entry, and no market order in its place. The reason is on the screen
+// before a press, and what is open can be closed as ever.
+func TestNoLimitEntryInACoin(t *testing.T) {
+	b := newBench(t, withStart(Start{Symbol: coin.Symbol, Exchange: coin.Exchange, Lots: 4}), with(func(b *bench) { b.cfg.coinLimits = false }))
+	b.server.wallet[coin] = dec("1")
+	b.wait(6)
+	if b.snapshot().Setup.Panels[0].NoLimits != true {
+		b.fail("the panel does not say that a coin takes no limits")
+	}
+	b.turnOn()
+	b.press(coin, trade.Buy)
+	b.wait(3)
+	bought := b.server.account().held(coin)
+	if !bought.IsPositive() {
+		b.fail("a market order is refused as well")
+	}
+	b.send(TurnOff{})
+	b.wait(0.2)
+	b.limits("2%")
+	b.turnOn()
+	if p := b.snapshot().Setup.Panels[0]; !p.BuyLimit.IsZero() || !p.SellLimit.IsZero() || !p.SellCloses || p.BuyCloses {
+		b.fail("the panel is %+v", p)
+	}
+	orders := len(b.server.account().orders)
+	b.press(coin, trade.Buy)
+	b.wait(3)
+	b.wantTold(1, "limit entries are not possible in a coin yet")
+	if n := len(b.server.account().orders); n != orders {
+		b.fail("%d orders more were sent", n-orders)
+	}
+	b.close(coin)
+	b.wait(5)
+	if held := b.server.account().held(coin); !held.IsZero() {
+		b.fail("%s are left", held)
+	}
+	b.wantNothingBroken()
+}
+
 func TestCancelledEntryInACoin(t *testing.T) {
 	for name, late := range map[string]time.Duration{"the wallet is current": 0, "the wallet is late": 15 * time.Second} {
 		t.Run(name, func(t *testing.T) {

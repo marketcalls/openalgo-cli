@@ -321,6 +321,9 @@ func withCap(s engine.Snapshot, text string) engine.Snapshot {
 		p.SellLimit, _ = p.Instrument.LimitFrom(p.Price.Bid, limit, false)
 		held, _ := s.Position(market.NewKey(p.Instrument.Ref, s.Setup.Product))
 		p.BuyCloses, p.SellCloses = held.Quantity.IsNegative(), held.Quantity.IsPositive()
+		if p.Instrument.Kind == market.KindSpot {
+			p.BuyLimit, p.SellLimit, p.NoLimits = decimal.Decimal{}, decimal.Decimal{}, true
+		}
 	}
 	return s
 }

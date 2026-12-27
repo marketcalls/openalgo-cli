@@ -143,6 +143,9 @@ func (f *entryOrders) now(p engine.Panel) string {
 	if p.Instrument.Symbol == "" {
 		return "no such contract"
 	}
+	if f.limit && p.NoLimits {
+		return "not possible in a coin yet, use MARKET"
+	}
 	if !f.limit {
 		return "ask " + price(p.Instrument, p.Price.Ask) + ", bid " + price(p.Instrument, p.Price.Bid)
 	}
@@ -179,8 +182,8 @@ func entryKind(s *engine.Snapshot) string {
 }
 
 // limitWords says how far an entry can fill, such as "max 114.60" for a buy, or that none
-// would be sent: nobody offers a price, or the one on screen is old or has just jumped. A
-// closing arrow is a market order.
+// would be sent: nobody offers a price, the one on screen is old or has just jumped, or it is
+// a coin. A closing arrow is a market order.
 func limitWords(p engine.Panel, side trade.Side) (words string, usable bool) {
 	closes, limit, best, bound, missing := p.BuyCloses, p.BuyLimit, p.Price.Ask, "max ", "no ask"
 	if side == trade.Sell {
@@ -189,6 +192,8 @@ func limitWords(p engine.Panel, side trade.Side) (words string, usable bool) {
 	switch {
 	case closes:
 		return "MARKET", true
+	case p.NoLimits:
+		return "not for coins", false
 	case !limit.IsPositive() && best.IsPositive():
 		return "not now", false
 	case !limit.IsPositive():

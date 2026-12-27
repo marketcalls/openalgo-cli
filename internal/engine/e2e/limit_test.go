@@ -50,7 +50,7 @@ func (r *rig) lastOrder() trade.Order {
 }
 
 func TestLimitEntryThatFills(t *testing.T) {
-	play(t, everywhere, func(r *rig) {
+	play(t, []kase{option, sandbox, stock, perpetual}, func(r *rig) {
 		r.limits("2%")
 		r.buy()
 		r.wait(5)
@@ -63,6 +63,18 @@ func TestLimitEntryThatFills(t *testing.T) {
 		r.wait(12)
 		r.wantHeld("0")
 		r.wantNoAlarm()
+	})
+}
+
+func TestNoLimitEntryInACoin(t *testing.T) {
+	play(t, []kase{coin}, func(r *rig) {
+		r.limits("2%")
+		r.buy()
+		r.wait(5)
+		r.wantMessage("limit entries are not possible in a coin yet")
+		if n := len(r.server.Orders(r.kase.mode)); n != 0 {
+			r.fail("%d orders were sent", n)
+		}
 	})
 }
 

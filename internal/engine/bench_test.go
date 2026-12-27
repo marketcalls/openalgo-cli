@@ -136,7 +136,7 @@ func newBench(t testing.TB, options ...benchOption) *bench {
 	b.server = newSimServer(b)
 	standard := protection("10", "20", "")
 	b.cfg = Config{
-		Gateway: b.server, Store: b.disk, MaxLots: DefaultMaxLots, HideChart: true,
+		Gateway: b.server, Store: b.disk, MaxLots: DefaultMaxLots, HideChart: true, coinLimits: true,
 		Log:   slog.New(slog.NewTextHandler((*benchLog)(b), &slog.HandlerOptions{Level: slog.LevelInfo})),
 		Start: Start{Symbol: "NIFTY", Exchange: "NFO", Product: market.ProductNRML, Protection: &standard},
 	}

@@ -8,6 +8,8 @@ In a thin option a market order can fill far from the price on screen. With this
 
 MARKET stays the default. Closing, halving, stops, targets, F6 and an arrow against an open position stay market orders. Nothing changes for a trader who never opens the new window.
 
+**A coin of a spot market has no limit entries yet.** Every one is refused, and no market order goes out in its place (`entryLimit`). What a cancelled order filled can often be read there only from the wallet, and long random sessions still find rare cases, about 1 in 4000, in which a late wallet makes it too much or too little. What is written below about coins is built, and tested with the switch `coinLimits` that only the tests set.
+
 ## What the trader sees
 
 ### The choice: key `n`

@@ -57,6 +57,7 @@ func TestEntryOrdersWindow(t *testing.T) {
 		{"with Caps Lock", offScene(), join("N", pause), nil, ""},
 		{"in the search box", offScene(), join("/", pause, typed("nif"), pause), []string{"search NIF"}, "> NIF"},
 		{"held", offScene(), join(times(20, "n", 33*ms), pause), nil, entryTitle},
+		{"for a coin", withCap(edited(coinScene(), func(s *engine.Snapshot) { s.Activation = engine.Activation{} }), "2%"), join("n", pause), nil, "not possible in a coin yet, use MARKET"},
 
 		{"x closes meanwhile", withPosition(limited), join("n", pause, "x", pause), []string{"close NIFTY29DEC2624500CE"}, entryTitle},
 		{"F6 closes meanwhile", withPosition(limited), join("n", pause, f6, pause), []string{"close all"}, entryTitle},
@@ -196,6 +197,8 @@ func TestLimitsInThePanels(t *testing.T) {
 		"no room":            {with("2%", huge), size{80, 24}, []string{"Up BUY LIMIT ", "Down SELL LIMIT "}},
 		"a long one":         {withCap(optionsScene(), "2%"), size{80, 24}, []string{"Up BUY max 114.60 ", "Down SELL MARKET "}},
 		"a short one":        {withCap(singleScene(), "2%"), size{80, 24}, []string{"Up BUY 100 MARKET ", "Down SELL 100 min 1,258.85 "}},
+		"a coin":             {withCap(coinScene(), "2%"), size{80, 24}, []string{"Up BUY not for coins ", "Down SELL 0.0125 MARKET "}},
+		"chart, a coin":      {withCap(coinScene(), "2%"), size{140, 30}, []string{"Up BUY not for coins Down SELL 0.0125 MARKET"}},
 		"market orders":      {optionsScene(), size{80, 24}, []string{"Up BUY 130 ", "Down SELL 130 "}},
 		"off":                {withCap(offScene(), "2%"), size{80, 24}, []string{"Up buy (off) ", "Down sell (off) "}},
 		"chart":              {with("2%", nil), size{80, 25}, []string{"Up BUY Down SELL", "Right BUY Left SELL"}},

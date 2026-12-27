@@ -144,9 +144,16 @@ func (c *core) setEntryCap(limit market.Offset) {
 // entryLimit works out the limit of an entry from the newest price on the other side of
 // the book. It returns zero for a market order. When there is no price to go by it says
 // why: neither the last price nor a market order takes its place.
+//
+// A coin has none. What a cancelled order filled can often be read only from the wallet,
+// and a wallet that is late can make it too much or too little: then coins would have no
+// stop, or coins that the trader had before would be sold.
 func (c *core) entryLimit(ref market.Ref, side trade.Side) (limit decimal.Decimal, why string) {
-	if !c.entryCap.IsSet() {
+	switch {
+	case !c.entryCap.IsSet():
 		return decimal.Zero, ""
+	case c.noLimits(ref):
+		return decimal.Zero, "limit entries are not possible in a coin yet. For market orders press Esc and then n"
 	}
 	best, name := c.bestFor(ref, side)
 	switch {
@@ -161,6 +168,11 @@ func (c *core) entryLimit(ref market.Ref, side trade.Side) (limit decimal.Decima
 		return decimal.Zero, err.Error()
 	}
 	return limit, ""
+}
+
+// noLimits reports whether an entry in this contract cannot be a limit order.
+func (c *core) noLimits(ref market.Ref) bool {
+	return c.instrument(ref).Kind == market.KindSpot && !c.cfg.coinLimits
 }
 
 // bestFor returns the price that an entry on this side trades at, and its name.

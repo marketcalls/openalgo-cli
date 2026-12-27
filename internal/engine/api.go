@@ -84,6 +84,10 @@ type Config struct {
 	// engine listen to the operating system itself: SIGTERM, an interrupt, and a
 	// closed window. Tests that run in a testing/synctest bubble must set it.
 	Signals <-chan os.Signal
+
+	// coinLimits allows limit entries in a coin. Only the tests of this package set it, see
+	// entryLimit.
+	coinLimits bool
 }
 
 // Start is what the command line asked for. Every field may be left at its zero
@@ -595,6 +599,9 @@ type Panel struct {
 	// not current: such an entry is refused.
 	BuyLimit  decimal.Decimal
 	SellLimit decimal.Decimal
+	// NoLimits is true for a contract in which limit entries are not possible: all are
+	// refused while Snapshot.EntryCap is set.
+	NoLimits bool
 	// BuyCloses and SellCloses are true when that arrow is against what is open here, or
 	// against what an open order may have filled by now. Then it opens nothing: it closes
 	// or reduces, at the market.

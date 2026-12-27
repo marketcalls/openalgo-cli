@@ -554,6 +554,7 @@ The second line of the screen always says `MARKET`, or `LIMIT` with the cap. Bes
 
 - **You can get a part or nothing.** What has not filled after 2 seconds is cancelled, and a message says what filled. `LAST ORDERS` shows `65 FILLED`, `NOT FILLED`, or `CANCELLED ?` as long as it is not known. A `?` behind the first two means that your broker has not named the quantity and more can still show up, for up to a minute. Your stop covers it when it does.
 - **Only entries are limit orders.** `x`, `h`, F6, stops, targets and an arrow against an open position always go to the market. Such an arrow shows `MARKET`.
+- **Not in a coin yet.** In a coin of a spot market the scalper refuses every entry while LIMIT is chosen, sends no market order in its place, and shows `not for coins` beside the key. Choose MARKET to trade one. Perpetual futures work.
 - **The cap does not limit the spread.** It counts from the ask for a buy and from the bid for a sell, however far apart the two are.
 - **Without a fresh price nothing is sent.** `no ask` or `no bid` means that nobody offers one, `not now` that the one on the screen is older than 5 seconds or has just jumped.
 - **A close waits a moment for the cancel.** When you press `x` or F6, or a stop is reached, while such an order is open, its cancel goes out first and the close follows after the answer, or after half a second at most. Otherwise your own order could be the one your close trades with.
