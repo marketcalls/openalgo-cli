@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/marketcalls/openalgo-cli/internal/config"
+	"github.com/marketcalls/openalgo-cli/internal/market"
 	"github.com/marketcalls/openalgo-cli/internal/trade"
 )
 
@@ -235,10 +236,25 @@ func (s *fileStore) Save(state State) error {
 }
 
 func (s *fileStore) Settings() Settings {
-	var settings Settings
-	if !read(s.path("-settings.json"), &settings) {
+	data, err := readFile(s.path("-settings.json"))
+	if errors.Is(err, fs.ErrNotExist) {
 		return Settings{}
 	}
+	// The cap is read by itself, so that a wrong one does not cost the rest.
+	var saved struct {
+		Settings
+		EntryCap json.RawMessage `json:"entry_cap"`
+	}
+	if err != nil || json.Unmarshal(data, &saved) != nil {
+		return Settings{CapUnread: true}
+	}
+	settings := saved.Settings
+	var limit market.Offset
+	if len(saved.EntryCap) > 0 && json.Unmarshal(saved.EntryCap, &limit) != nil || limit.IsSet() && limit.ValidateCap() != nil {
+		settings.CapUnread = true
+		return settings
+	}
+	settings.EntryCap = limit
 	return settings
 }
 

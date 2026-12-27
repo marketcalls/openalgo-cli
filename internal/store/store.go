@@ -51,7 +51,8 @@ type Store interface {
 	Save(state State) error
 
 	// Settings reads what the trader chose last. Damaged or missing settings are
-	// returned as zero Settings, since nothing depends on them.
+	// returned as zero Settings. Only the cap of the entries matters beyond comfort, so
+	// CapUnread says when that could not be read.
 	Settings() Settings
 	// UpdateSettings changes the settings, also while another terminal holds the
 	// account. The change is applied to the newest content, so two callers do not
@@ -146,10 +147,13 @@ type Order struct {
 	Side    trade.Side     `json:"side"`
 	// Quantity is zero for a full close, where the server decides.
 	Quantity decimal.Decimal `json:"quantity"`
-	Purpose  Purpose         `json:"purpose"`
-	SentAt   time.Time       `json:"sent_at"`
-	OrderID  string          `json:"order_id,omitempty"`
-	Queued   bool            `json:"queued,omitempty"`
+	// Limit is the worst price of an entry that is a limit order, or zero for one at
+	// the market. A limit order rests at the broker until it is cancelled.
+	Limit   decimal.Decimal `json:"limit,omitzero"`
+	Purpose Purpose         `json:"purpose"`
+	SentAt  time.Time       `json:"sent_at"`
+	OrderID string          `json:"order_id,omitempty"`
+	Queued  bool            `json:"queued,omitempty"`
 	// Held is the signed position before the order, from which the expected size
 	// after it is worked out. It is not Valid when it was not known.
 	Held decimal.NullDecimal `json:"held"`
@@ -229,6 +233,12 @@ type Settings struct {
 	Lots   int      `json:"lots"`
 	// Protection is the standard stop, target and trail for new entries.
 	Protection market.Protection `json:"protection"`
+	// EntryCap is how far the limit of an entry may be from the best price. Entries are
+	// market orders when it is not set.
+	EntryCap market.Offset `json:"entry_cap"`
+	// CapUnread is true when a cap may have been saved, but the file or the cap in it
+	// could not be read. EntryCap is not set then.
+	CapUnread bool `json:"-"`
 	// Interval is the code of the chart interval.
 	Interval string `json:"interval"`
 }
