@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -151,5 +152,45 @@ func TestARepeatedBidIsNotFresh(t *testing.T) {
 	p.quote(trade.Quote{Last: dec("100"), Bid: dec("99"), At: now}, now, now)
 	if got := p.freshAt(market.StopOnBook, true); !got.Equal(now) {
 		t.Errorf("after a quote the bid is fresh since %v, want %v", got, now)
+	}
+}
+
+// The last order update is lost, and the one before it was about a part of the order. Its
+// average is not that of the whole order: the trade book has that.
+func TestAverageOfAPartOfAnOrder(t *testing.T) {
+	for name, limit := range map[string]string{"an entry": "", "an entry and its close with a loss limit": "50000", "nobody says how much had filled": ""} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.send(ChangeLots{By: 1})
+			b.send(SetProtection{Protection: protection("60", "", "")})
+			if limit != "" {
+				b.limited(limit)
+			}
+			trades := func(run func(), second string) {
+				b.next(fate{parts: []float64{0.5, 0.5}, fillsAt: time.Second, noPush: true})
+				run()
+				b.wait(1.2) // half of it has filled
+				o := b.server.account().orders[len(b.server.account().orders)-1]
+				half := stream.OrderUpdate{Order: o.Order, Mode: o.mode, ReceivedAt: b.now}
+				if strings.HasPrefix(name, "nobody") {
+					half.Filled = decimal.NullDecimal{}
+				}
+				b.step(func() { b.core.update(half) })
+				b.price(call, second)
+				b.wait(4)
+			}
+			b.turnOn()
+			trades(b.buy, "104") // 65 at 100 and 65 at 104
+			b.wantHeld(call, 130)
+			if p := b.position(b.key(call)); !p.Entry.Equal(dec("102")) || p.Approximate {
+				b.fail("the entry price is %s, approximate %v", p.Entry, p.Approximate)
+			}
+			if limit == "" {
+				return
+			}
+			trades(func() { b.close(call) }, "100") // 65 at 104 and 65 at 100
+			b.wantHeld(call, 0)
+			b.wantLost("0")
+		})
 	}
 }

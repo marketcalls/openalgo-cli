@@ -92,8 +92,10 @@ type order struct {
 	least   decimal.Decimal // how much had filled for certain when it ended without saying how much
 	sold    decimal.Decimal // how much of filled was there when the coins were last sold
 	average decimal.Decimal // from an order update, or added up from the trades
-	rough   decimal.Decimal // from a status call, where it can be one trade of several
-	reason  string
+	// averageOf is how much the update said had filled, or zero.
+	averageOf decimal.Decimal
+	rough     decimal.Decimal // from a status call, where it can be one trade of several
+	reason    string
 
 	held       decimal.Decimal     // the position before it
 	shows      []decimal.Decimal   // the sizes the position book showed until it ended
@@ -444,8 +446,8 @@ func (c *core) update(u stream.OrderUpdate) {
 	if o := c.byID[orderKey{u.Mode, u.ID}]; o != nil {
 		if a := c.find(o.mode, o.key); a != nil {
 			c.learn(a, o, u.Order, true)
-		} else if u.Order.AveragePrice.IsPositive() {
-			o.average = u.Order.AveragePrice // its contract is forgotten, but its price still counts
+		} else {
+			o.priced(u.Order, true) // its contract is forgotten, but its price still counts
 		}
 		return
 	}
@@ -466,13 +468,7 @@ func (c *core) learn(a *contract, o *order, row trade.Order, pushed bool) {
 	if row.Reason != "" {
 		o.reason = row.Reason
 	}
-	if row.AveragePrice.IsPositive() {
-		if pushed {
-			o.average = row.AveragePrice
-		} else {
-			o.rough = row.AveragePrice
-		}
-	}
+	o.priced(row, pushed)
 	filled := a.reportedFill(o, row, pushed)
 	if o.phase == phaseEnded {
 		if row.Status.Ended() && !o.filled.Valid && filled.Valid && slices.Contains(a.orders, o) {
@@ -503,6 +499,26 @@ func (c *core) learn(a *contract, o *order, row trade.Order, pushed bool) {
 			}
 		}
 	}
+}
+
+// priced notes the average that the server names. One in an order update is exact, but only
+// for what had filled by then: the updates after it can be lost. While the order works, one
+// that does not say how much that was is not taken for the whole.
+func (o *order) priced(row trade.Order, pushed bool) {
+	switch {
+	case !row.AveragePrice.IsPositive():
+	case pushed && row.Status.Ended():
+		o.average, o.averageOf = row.AveragePrice, decimal.Zero
+	case pushed && row.Filled.Decimal.IsPositive() && !o.beyond(row.Filled.Decimal):
+		o.average, o.averageOf = row.AveragePrice, row.Filled.Decimal
+	default:
+		o.rough = row.AveragePrice
+	}
+}
+
+// beyond reports whether more has filled than this, where zero means that nobody said.
+func (o *order) beyond(filled decimal.Decimal) bool {
+	return filled.IsPositive() && o.filled.Decimal.GreaterThan(filled)
 }
 
 // reportedFill reads the filled quantity. It is not Valid when the server did
@@ -632,6 +648,9 @@ func (c *core) count(a *contract, o *order) {
 	a.orders = slices.DeleteFunc(a.orders, func(other *order) bool { return other == o })
 	a.booked = append(a.booked, o)
 	o.inBook = false // the book may have shown a part of it only
+	if o.beyond(o.averageOf) {
+		o.rough, o.average, o.averageOf = o.average, decimal.Zero, decimal.Zero
+	}
 	c.sayFilled(a, o)
 	fill := o.signedFill()
 	a.fills = a.fills.Add(fill)
