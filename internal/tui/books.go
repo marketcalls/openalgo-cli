@@ -466,7 +466,7 @@ func (m *model) messageLines(width, height int) []string {
 		add(t.alarm, " ALARM  "+flat(a.Title+". "+a.Text))
 	}
 	if m.gate.pasting() && m.now.Sub(m.gate.pasteSince) > pasteLimit {
-		add(t.warn, " A paste has not ended, so most keys are ignored. Paste again to end it. F6 still closes all.")
+		add(t.warn, " A paste has not ended. Paste again, or wait a second and press Esc. F6 still closes all.")
 	}
 	if m.refused.count > 0 {
 		add(t.warn, " "+m.refused.String())

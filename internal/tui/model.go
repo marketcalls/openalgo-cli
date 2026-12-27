@@ -120,9 +120,10 @@ type model struct {
 	started time.Time
 	ready   time.Time // when the last message was dealt with
 
-	gate    *gate
-	popup   popup
-	skipped bool // the trader did not want to measure the held key
+	gate     *gate
+	pasteCut func() bool // whether the end of the newest paste never came
+	popup    popup
+	skipped  bool // the trader did not want to measure the held key
 	// allKeys asks the terminal to report letters the way it reports arrows.
 	allKeys bool
 	// turnedOn is when scalping was asked to turn on, until the engine has

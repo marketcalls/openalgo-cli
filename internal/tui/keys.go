@@ -600,6 +600,11 @@ func (m *model) charted() (ref market.Ref, ok bool) {
 
 // paste goes into a text field and nowhere else.
 func (m *model) paste(content string) tea.Cmd {
+	if m.pasteCut != nil && m.pasteCut() {
+		m.gate.garbled(m.now) // should more of the text come after all, it presses no keys
+		m.say("The end of the pasted text never came, so nothing was pasted.")
+		return nil
+	}
 	if content == "" {
 		return nil
 	}
