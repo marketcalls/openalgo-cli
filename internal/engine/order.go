@@ -740,7 +740,12 @@ func (c *core) readTrades() {
 func (c *core) gotTrades(book trade.TradeBook) {
 	c.readingTrades = false
 	good := book.Err == nil && !book.At.IsZero() && book.Mode == c.mode
-	for _, o := range slices.Clone(c.pricing) {
+	// Orders with trades come first. What the wallet says about another one is only what
+	// these leave of it.
+	untraded := func(o *order) bool { _, _, ok := book.Fill(o.mode, o.orderID); return !ok }
+	traded, others := slices.DeleteFunc(slices.Clone(c.pricing), untraded), slices.Clone(c.pricing)
+	others = slices.DeleteFunc(others, func(o *order) bool { return !untraded(o) })
+	for _, o := range slices.Concat(traded, others) {
 		a := c.find(o.mode, o.key)
 		if o.mode != c.mode {
 			continue
@@ -808,7 +813,8 @@ func (c *core) wallet(a *contract) decimal.NullDecimal {
 
 // walletChange works out from the wallet how much of a coin an order filled, by
 // taking away what the other orders since then are known to have filled. It is
-// not known before the wallet was read again, or while another order is at work.
+// not known before the wallet was read again, while another order is at work, or
+// while the trades can still say what another one filled.
 func (c *core) walletChange(a *contract, o *order) (filled decimal.Decimal, known bool) {
 	if !o.wallet.Valid {
 		return decimal.Zero, true
@@ -818,15 +824,53 @@ func (c *core) walletChange(a *contract, o *order) (filled decimal.Decimal, know
 		if other == o || other.mode != o.mode || other.key != o.key {
 			continue
 		}
-		if other.phase != phaseEnded {
+		if other.phase != phaseEnded || !other.filled.Valid && other.priceTries < 3 && slices.Contains(c.pricing, other) {
 			return decimal.Zero, false // it may have filled as well
 		}
 		others = append(others, other)
 	}
-	// An order that was at work before this one may or may not have been in the
-	// wallet by then, so count from the wallet before that one.
+	change, ended := c.walletGain(a, o, others)
+	change, ended = o.side.Signed(change), later(o.endedAt, ended)
+	if change.IsPositive() && slices.ContainsFunc(c.ghosts, func(ghost *order) bool {
+		return ghost.mode == o.mode && ghost.key == o.key && ghost.side == o.side
+	}) {
+		return decimal.Zero, false // it may have been the one that was given up
+	}
+	room := decimal.Zero // what others may have bought as well
+	if !o.reduces() {
+		for _, other := range others {
+			if !other.reduces() && !other.filled.Valid {
+				room = room.Add(other.rest())
+			}
+		}
+		for _, d := range a.doubts(c.now) {
+			room = room.Add(d.here)
+		}
+	}
+	now, vanished := c.wallet(a), c.book.Find(a.mode, a.ref(), a.product).Reading != trade.Reported
+	switch known = now.Valid && c.book.SentAt.After(ended.Add(twoReads)); {
+	case vanished && change.IsPositive(), o.reduces() && change.GreaterThan(o.quantity):
+		return decimal.Zero, false // it was filled, or the wallet is not reported just now
+	case !change.GreaterThan(o.quantity.Add(room)):
+		return decimal.Max(decimal.Zero, decimal.Min(change, o.quantity)), known
+	default:
+		return decimal.Zero, known // more than was bought, so it says nothing
+	}
+}
+
+// walletGain returns by how much the wallet has changed since before an order, without what
+// the others have filled since then, and when the last of these ended. An order that was at
+// work a moment before may or may not have been in the wallet by then, so it counts from
+// the wallet before that one. Of an order of the last session that wallet is not known.
+func (c *core) walletGain(a *contract, o *order, others []*order) (change decimal.Decimal, ended time.Time) {
 	since := func(first *order) func(*order) bool {
-		return func(other *order) bool { return other.endedAt.Add(twoReads).After(first.walletAt) }
+		return func(other *order) bool {
+			late := bookLate
+			if !other.wallet.Valid {
+				late = twoReads
+			}
+			return other.endedAt.Add(late).After(first.walletAt)
+		}
 	}
 	first := o
 	for {
@@ -838,27 +882,13 @@ func (c *core) walletChange(a *contract, o *order) (filled decimal.Decimal, know
 		}
 		first = others[index]
 	}
-	now, vanished := c.wallet(a), c.book.Find(a.mode, a.ref(), a.product).Reading != trade.Reported
-	change, ended := now.Decimal.Sub(first.wallet.Decimal), o.endedAt
+	change = c.wallet(a).Decimal.Sub(first.wallet.Decimal)
 	for _, other := range others {
 		if since(first)(other) {
 			change, ended = change.Sub(other.signedFill()), later(ended, other.endedAt)
 		}
 	}
-	change = o.side.Signed(change)
-	if change.IsPositive() && slices.ContainsFunc(c.ghosts, func(ghost *order) bool {
-		return ghost.mode == o.mode && ghost.key == o.key && ghost.side == o.side
-	}) {
-		return decimal.Zero, false // it may have been the one that was given up
-	}
-	switch known = now.Valid && c.book.SentAt.After(ended.Add(twoReads)); {
-	case vanished && change.IsPositive(), o.reduces() && change.GreaterThan(o.quantity):
-		return decimal.Zero, false // it was filled, or the wallet is not reported just now
-	case !change.GreaterThan(o.quantity):
-		return decimal.Max(decimal.Zero, change), known
-	default:
-		return decimal.Zero, known // more than was bought, so it says nothing
-	}
+	return change, ended
 }
 
 func (c *core) donePricing(o *order) {

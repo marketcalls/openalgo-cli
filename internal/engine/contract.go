@@ -138,6 +138,14 @@ func (a *contract) mayAppear(now time.Time) bool {
 	return slices.ContainsFunc(a.dropped, func(d *dropped) bool { return now.Sub(d.at) <= restoreFor })
 }
 
+// doubts lists the limit entries that may have filled more than was seen so far, the oldest
+// first.
+func (a *contract) doubts(now time.Time) []*dropped {
+	return slices.DeleteFunc(slices.Clone(a.dropped), func(d *dropped) bool {
+		return d.entry == nil || d.here.IsZero() || now.Sub(d.at) > restoreFor
+	})
+}
+
 // sighting is a run of reads that all showed the same.
 type sighting struct {
 	size     decimal.Decimal
@@ -824,35 +832,61 @@ func (a *contract) seeSales(balance decimal.Decimal, now time.Time) {
 	}
 }
 
-// lateCoins looks in the wallet for coins that a cancelled limit entry has bought after
+// lateCoins looks in the wallet for coins that cancelled limit entries have bought after
 // all. No row of the position book would show them. While the wallet does not show a sale
 // yet, the coins that were sold look just like that.
 func (c *core) lateCoins(a *contract) {
-	for _, d := range slices.Clone(a.dropped) {
-		if d.entry == nil || c.now.Sub(d.at) > restoreFor || len(a.orders) > 0 {
-			continue
+	doubts := a.doubts(c.now)
+	if len(doubts) == 0 || len(a.orders) > 0 {
+		return
+	}
+	if len(a.unseen) > 0 {
+		if last := doubts[len(doubts)-1]; c.now.Sub(last.at) > restoreFor-bookLate && !last.told {
+			last.told = true
+			c.warn("%s: the wallet does not show your last sale, so it is not known whether the limit order before it bought more. Look at your broker", c.name(a.ref()))
 		}
-		if len(a.unseen) > 0 {
-			if c.now.Sub(d.at) > restoreFor-bookLate && !d.told {
-				d.told = true
-				c.warn("%s: the wallet does not show your last sale, so it is not known whether the limit order before it bought more. Look at your broker", c.name(a.ref()))
-			}
+		return
+	}
+	more, room := c.moreCoins(a, doubts[0].entry), decimal.Zero
+	was := make([]decimal.Decimal, len(doubts))
+	for i, d := range doubts {
+		was[i], room = d.here, room.Add(d.here)
+	}
+	if !more.IsPositive() || more.GreaterThan(room) {
+		return
+	}
+	c.appeared(a, more)
+	a.base, a.ours = a.base.Add(more), a.here
+	for i, d := range doubts {
+		bought := was[i].Sub(d.here)
+		if !bought.IsPositive() {
 			continue
 		}
 		o := d.entry
-		bought, known := c.walletChange(a, o)
-		more := bought.Sub(o.filled.Decimal)
-		if !known || !more.IsPositive() {
-			continue
-		}
-		c.appeared(a, more)
-		o.filled = decimal.NewNullDecimal(bought)
+		o.filled = decimal.NewNullDecimal(o.filled.Decimal.Add(bought))
 		o.quote = c.reference(a, false)
-		a.base, a.ours = a.base.Add(more), a.here
-		a.legs = append(a.legs, leg{order: o, quantity: more})
+		a.legs = append(a.legs, leg{order: o, quantity: bought})
 		c.reprice(a, o)
-		c.save(a.mode)
 	}
+	c.save(a.mode)
+}
+
+// moreCoins returns how much more of a coin the wallet holds than the orders since then
+// explain, that one included. It is zero when that cannot be told now.
+func (c *core) moreCoins(a *contract, first *order) decimal.Decimal {
+	var others []*order
+	for _, other := range c.history {
+		if other != first && other.mode == first.mode && other.key == first.key {
+			others = append(others, other)
+		}
+	}
+	change, ended := c.walletGain(a, first, others)
+	read := c.book.Find(a.mode, a.ref(), a.product)
+	if !first.wallet.Valid || read.Reading != trade.Reported || !c.book.SentAt.After(later(first.endedAt, ended).Add(twoReads)) ||
+		slices.ContainsFunc(c.ghosts, func(o *order) bool { return o.mode == a.mode && o.key == a.key && !o.reduces() }) {
+		return decimal.Zero // nor when an order that was given up can have bought it
+	}
+	return change.Sub(first.signedFill())
 }
 
 // attribute gives a change of the position to the ended orders that did not say

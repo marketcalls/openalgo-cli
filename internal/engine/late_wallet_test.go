@@ -109,3 +109,90 @@ func TestCoinsBoughtWhileTheSaleIsNotShown(t *testing.T) {
 	b.wantOwnCoins()
 	b.wantTold(1, "the wallet does not show your last sale")
 }
+
+// Two entries in a row: the first fills nothing, the second a part, and only the trades say
+// so, late. The wallet must not give the coins of the second to the first as well.
+func TestTwoEntriesInACoinWithLateTrades(t *testing.T) {
+	for _, kind := range []string{"limit", "market"} {
+		for _, times := range [][2]float64{{0, 0}, {1.5, 0}, {0, 2}, {0, 3}, {0, 3.5}, {0, 4}, {0, 5}, {0, 8}} {
+			t.Run(fmt.Sprintf("%s, answer after %v s, listed after %v s", kind, times[0], times[1]), func(t *testing.T) {
+				for gap := 1.0; gap < 5; gap += 0.2 {
+					b := limitCoins(t)
+					if kind == "market" {
+						b.send(TurnOff{Reason: OffByTrader})
+						b.limits("")
+						b.turnOn()
+					}
+					b.server.slowTrades, b.server.lateTrades = secs(times[0]), secs(times[1])
+					b.next(fate{parts: []float64{}, noFilled: true}, fate{parts: []float64{0.5}, noFilled: true})
+					b.press(coin, trade.Buy)
+					b.wait(min(gap, 2))
+					if kind == "market" && gap > 2 {
+						b.send(CancelAll{PressedAt: b.now})
+					}
+					b.wait(max(gap-2, 0))
+					b.press(coin, trade.Buy)
+					b.wait(2)
+					if kind == "market" {
+						b.send(CancelAll{PressedAt: b.now})
+					}
+					b.wait(12)
+					b.wantOwnCoins()
+					b.close(coin)
+					b.wait(10)
+					b.wantOwnCoins()
+				}
+			})
+		}
+	}
+}
+
+// Two limit entries, and a wallet that shows everything late: what it shows after the second
+// one has ended can still be of the first. Nobody lists a trade.
+func TestTwoEntriesInACoinWithALateWallet(t *testing.T) {
+	part := func(share float64, told bool) fate {
+		f := fate{parts: []float64{share}, noPrice: true, noFilled: !told, zeroFilled: !told}
+		if share == 0 {
+			f.parts = []float64{}
+		}
+		return f
+	}
+	for name, fates := range map[string][2]fate{
+		"all, nothing":              {part(1, true), part(0, false)},
+		"all, a part":               {part(1, true), part(0.5, false)},
+		"a part, nothing":           {part(0.5, false), part(0, false)},
+		"nothing, a part":           {part(0, false), part(0.5, false)},
+		"a part, a part":            {part(0.5, false), part(0.3, false)},
+		"most of it, most of it":    {part(0.9, false), part(0.8, false)},
+		"a part known, most of it":  {part(0.5, true), part(0.9, false)},
+		"most of it, a part known":  {part(0.9, false), part(0.5, true)},
+		"nothing at all, all known": {part(0, false), part(1, true)},
+	} {
+		for _, late := range []float64{0.5, 1.5, 3, 4.5} {
+			t.Run(fmt.Sprintf("%s, %v s late", name, late), func(t *testing.T) {
+				for gap := 0.8; gap < 9; gap += 0.6 {
+					b := limitCoins(t)
+					b.server.lateWallet = secs(late)
+					next := fates[:]
+					b.server.fates = func(kind string) (f fate) {
+						if isOrder(kind) && !isExit(kind) && len(next) > 0 {
+							f, next = next[0], next[1:]
+						}
+						return f
+					}
+					b.press(coin, trade.Buy)
+					b.wait(gap)
+					b.press(coin, trade.Buy)
+					b.wait(20)
+					b.wantOwnCoins()
+					b.close(coin)
+					b.wait(20)
+					b.close(coin)
+					b.wait(15)
+					b.wantOwnCoins()
+					b.wantHeld(coin, 0)
+				}
+			})
+		}
+	}
+}
