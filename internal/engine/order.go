@@ -89,6 +89,7 @@ type order struct {
 	orderID string
 	status  trade.OrderStatus
 	filled  decimal.NullDecimal
+	least   decimal.Decimal // how much had filled for certain when it ended without saying how much
 	sold    decimal.Decimal // how much of filled was there when the coins were last sold
 	average decimal.Decimal // from an order update, or added up from the trades
 	rough   decimal.Decimal // from a status call, where it can be one trade of several
@@ -114,9 +115,8 @@ type order struct {
 	cancelAt  time.Time // when it may be asked again
 	answered  bool      // one of these requests has had an answer, whatever it said
 
-	cancelBy  time.Time       // when what has not filled of a limit entry is cancelled
-	calledOff bool            // a limit entry nobody wants any more: it is cancelled as soon as it has an id
-	least     decimal.Decimal // how much of a limit entry had filled for certain when it ended without saying how much
+	cancelBy  time.Time // when what has not filled of a limit entry is cancelled
+	calledOff bool      // a limit entry nobody wants any more: it is cancelled as soon as it has an id
 
 	seenIDs  []string  // similar orders that existed before it, in both modes
 	blind    bool      // the orders of its own mode had not been read by then, so an old one could be taken for it
@@ -466,7 +466,7 @@ func (c *core) learn(a *contract, o *order, row trade.Order, pushed bool) {
 			o.rough = row.AveragePrice
 		}
 	}
-	filled := o.reportedFill(row, pushed)
+	filled := a.reportedFill(o, row, pushed)
 	if o.phase == phaseEnded {
 		if row.Status.Ended() && !o.filled.Valid && filled.Valid && slices.Contains(a.orders, o) {
 			o.filled = decimal.NewNullDecimal(decimal.Max(filled.Decimal, o.least))
@@ -500,13 +500,15 @@ func (c *core) learn(a *contract, o *order, row trade.Order, pushed bool) {
 
 // reportedFill reads the filled quantity. It is not Valid when the server did
 // not say, which must never be read as zero: brokers report a cancelled order
-// that filled in part as cancelled, and an update without the figure as 0. Of a
-// limit entry the status says 0 as well at some brokers, so for a live one that
-// was cancelled this counts as not said. The sandbox knows it.
-func (o *order) reportedFill(row trade.Order, pushed bool) decimal.NullDecimal {
+// that filled in part as cancelled, and an update without the figure as 0. At some
+// brokers the status of a cancelled order says 0 as well, whatever it filled. So a
+// 0 counts as not said for a live limit entry, which is cancelled all the time, and
+// for a coin that was bought, since no position would ever show it. The sandbox
+// knows it.
+func (a *contract) reportedFill(o *order, row trade.Order, pushed bool) decimal.NullDecimal {
 	filled, quantity := row.Filled, o.quantity
 	unsaid := pushed || row.Status == trade.OrderComplete ||
-		o.limited() && o.mode != trade.ModeSandbox && row.Status == trade.OrderCancelled
+		(o.limited() || a.spot() && !o.reduces()) && o.mode != trade.ModeSandbox && row.Status == trade.OrderCancelled
 	if filled.Valid && filled.Decimal.IsZero() && unsaid {
 		filled = decimal.NullDecimal{}
 	}
@@ -531,10 +533,8 @@ func (c *core) finish(a *contract, o *order, final OrderState, filled decimal.Nu
 	o.phase, o.final, o.endedAt, o.looks = phaseEnded, final, c.now, 0
 	switch {
 	case !filled.Valid:
-		if o.limited() {
-			o.least = o.filled.Decimal
-		}
-		o.filled = decimal.NullDecimal{} // a part may be known to have filled, but not whether that was all
+		// A part may be known to have filled, but not whether that was all.
+		o.least, o.filled = o.filled.Decimal, decimal.NullDecimal{}
 	case !o.filled.Valid || filled.Decimal.GreaterThan(o.filled.Decimal):
 		o.filled = filled
 	}
