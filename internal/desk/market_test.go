@@ -421,6 +421,27 @@ func TestChartsInOrder(t *testing.T) {
 	}
 }
 
+// After a short loss of the price connection the candles that were missed are read at
+// once, and not with the next correction.
+func TestChartAfterReconnect(t *testing.T) {
+	onDesk(t, nil, func(b *bench) {
+		b.Watch(Needs{Charts: []ChartKey{{fakeoa.Call, "1h"}, {fakeoa.Call, "D"}}})
+		b.after(3 * time.Second)
+		if n := b.during(10*time.Second, "/history"); n != 0 {
+			t.Fatalf("history was read %d times while nothing was missed", n)
+		}
+		b.server.DropFeed(1006)
+		for range 50 {
+			if b.after(100*time.Millisecond).Feed.Status == stream.Connected {
+				break
+			}
+		}
+		if n := b.during(time.Second, "/history"); n != 1 {
+			t.Errorf("history was read %d times after the connection came back, want once, for the chart that takes live prices", n)
+		}
+	})
+}
+
 // counted counts the reads of each lane.
 type counted struct {
 	Pacer

@@ -367,6 +367,9 @@ func (c *core) feedChanged(state stream.State) {
 		for _, g := range c.graphs {
 			if g.builder != nil {
 				g.builder.Gap() // prices were missed, or are about to be
+				if state.Status == stream.Connected {
+					g.next = c.now // the server has the candles that are missing here
+				}
 			}
 		}
 	}
