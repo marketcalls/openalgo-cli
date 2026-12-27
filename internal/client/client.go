@@ -34,6 +34,14 @@ const (
 
 const maxRetries = 3
 
+// The longest wait before a request is repeated after a 429. A trader who sent an
+// order looked at the price of this moment, so an order waits for no longer than a
+// breath. When the server asks for more, the command ends and says so.
+const (
+	longestWriteWait = 2 * time.Second
+	longestReadWait  = 10 * time.Second
+)
+
 type Client struct {
 	HTTP      *http.Client
 	BaseURL   string
@@ -114,7 +122,7 @@ func (e *APIError) Hint() string {
 	case 404:
 		return "Not found. Check the symbol, order ID, or strategy ID, and that the broker session is logged in."
 	case 429:
-		return "Rate limited. Reduce request frequency or add delays between calls."
+		return rateLimitHint(e, readRequest)
 	case 500, 502, 503:
 		return "Server or broker error. Check that OpenAlgo is running and the broker session is active (`openalgo doctor`)."
 	case 504:
@@ -170,13 +178,13 @@ func (c *Client) Do(method, path string, params url.Values, body any) (json.RawM
 // DoWrite sends a request for an operation with side effects (placing,
 // modifying or canceling orders, starting strategies, ...). OpenAlgo has no
 // idempotency key, so a 5xx after the broker accepted an order must not be
-// replayed. Only 429 (rejected by the rate limiter before the handler runs)
-// is retried.
+// replayed. Only a 429 of OpenAlgo's own rate limiter, which answers before the
+// handler runs, is retried, and only after a short wait.
 func (c *Client) DoWrite(method, path string, params url.Values, body any) (json.RawMessage, error) {
 	return c.request(method, c.BaseURL+path, params, body, writeRequest)
 }
 
-// DoNotify sends a message to a chat channel. Like DoWrite it retries only
+// DoNotify sends a message to a chat channel. Like DoWrite it retries only that
 // 429, so a message is never sent twice, but it trusts an OpenAlgo error body
 // on a 5xx: the handler answered, and nothing is at risk as with an order.
 func (c *Client) DoNotify(method, path string, params url.Values, body any) (json.RawMessage, error) {
@@ -229,9 +237,18 @@ func (c *Client) request(method, reqURL string, params url.Values, body any, kin
 		lastErr = err
 
 		apiErr, ok := err.(*APIError)
-		retry := ok && isRetryable(apiErr, kind == readRequest)
+		retry := ok && isRetryable(apiErr, kind)
 		if retry && c.SlowOp && apiErr.StatusCode == 504 {
 			retry = false
+		}
+		var delay time.Duration
+		if retry {
+			longest := longestReadWait
+			if kind == writeRequest || kind == notifyRequest {
+				longest = longestWriteWait
+			}
+			delay = retryDelay(apiErr, attempt)
+			retry = delay <= longest
 		}
 		if !retry || attempt == maxRetries-1 {
 			switch {
@@ -243,10 +260,12 @@ func (c *Client) request(method, reqURL string, params url.Values, body any, kin
 			case ok && kind == notifyRequest:
 				markNotifyFailure(apiErr)
 			}
+			if ok && apiErr.StatusCode == http.StatusTooManyRequests {
+				apiErr.hint = rateLimitHint(apiErr, kind)
+			}
 			return nil, err
 		}
 
-		delay := retryDelay(apiErr, attempt)
 		if c.Verbose {
 			fmt.Fprintf(os.Stderr, "  retrying in %s (attempt %d/%d)\n", delay, attempt+1, maxRetries)
 		} else if !c.Quiet && apiErr.StatusCode == 429 {
@@ -323,12 +342,16 @@ func toObject(body any) (map[string]any, error) {
 // that carries an OpenAlgo {"status":"error"} body is a definite answer from
 // the handler (OpenAlgo uses 500 for some input errors, such as a bad option
 // symbol), so only 500s without one are retried, along with 502/503/504.
-func isRetryable(apiErr *APIError, idempotent bool) bool {
+//
+// A 429 can also come from the broker, or from OpenAlgo in the middle of an
+// operation that sends several orders. A write is therefore repeated only after the
+// words of the rate limiter in front of OpenAlgo's handlers.
+func isRetryable(apiErr *APIError, kind requestKind) bool {
 	status := apiErr.StatusCode
 	if status == 429 {
-		return true
+		return kind == readRequest || kind == rawReadRequest || apiErr.neverHandled()
 	}
-	if !idempotent {
+	if kind != readRequest {
 		return false
 	}
 	switch status {
@@ -338,6 +361,38 @@ func isRetryable(apiErr *APIError, idempotent bool) bool {
 		return !apiErr.envelope
 	}
 	return false
+}
+
+// limiterText is the bare limit, such as "10 per 1 second".
+var limiterText = regexp.MustCompile(`^\d+ per \d+ (?:second|minute|hour|day|month|year)$`)
+
+// neverHandled reports whether OpenAlgo's rate limiter refused the request before
+// anything else saw it. The limiter answers in the server's own words, or with the
+// bare limit in a reply without a status.
+func (e *APIError) neverHandled() bool {
+	switch {
+	case e.StatusCode != http.StatusTooManyRequests:
+		return false
+	case e.envelope:
+		return e.Message == "Rate limit exceeded. Please slow down your requests."
+	}
+	return limiterText.MatchString(e.Message)
+}
+
+// rateLimitHint says after a 429 how long to wait, and of a write whether it was
+// sent.
+func rateLimitHint(e *APIError, kind requestKind) string {
+	hint := "Rate limited. Reduce request frequency or add delays between calls."
+	if e.retryAfter > 0 {
+		hint = fmt.Sprintf("Rate limited. The server asks to wait %g seconds before the next request.", e.retryAfter.Seconds())
+	}
+	switch {
+	case kind == readRequest || kind == rawReadRequest:
+		return hint
+	case e.neverHandled():
+		return hint + " Nothing was sent, so this can be sent again."
+	}
+	return hint + " This was not repeated. Unless the message says that nothing was sent, look at the order book before sending it again."
 }
 
 // readTimeoutHint is shown when a read was too slow. The server was reached, so
@@ -463,6 +518,19 @@ func retryDelay(apiErr *APIError, attempt int) time.Duration {
 	return base + jitter
 }
 
+// parseRetryAfter reads the wait a server asks for, in seconds or as a time of day. It
+// is 0 when the header is missing or unreadable.
+func parseRetryAfter(header string) time.Duration {
+	header = strings.TrimSpace(header)
+	if secs, err := strconv.Atoi(header); err == nil {
+		return time.Duration(min(max(secs, 0), 24*60*60)) * time.Second
+	}
+	if at, err := http.ParseTime(header); err == nil {
+		return max(time.Until(at), 0).Round(time.Second)
+	}
+	return 0
+}
+
 func (c *Client) do(method, reqURL string, payload []byte, kind requestKind) (json.RawMessage, error) {
 	start := time.Now()
 
@@ -567,11 +635,7 @@ func (c *Client) do(method, reqURL string, payload []byte, kind requestKind) (js
 			}
 		}
 		if resp.StatusCode == 429 {
-			if ra := resp.Header.Get("Retry-After"); ra != "" {
-				if secs, err := strconv.Atoi(ra); err == nil {
-					apiErr.retryAfter = time.Duration(secs) * time.Second
-				}
-			}
+			apiErr.retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
 		}
 		return nil, apiErr
 	}

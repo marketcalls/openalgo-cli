@@ -550,22 +550,84 @@ func TestWriteDialErrorCouldNotReach(t *testing.T) {
 	}
 }
 
+// limiterReply is what OpenAlgo's rate limiter answers before any handler runs.
+const limiterReply = `{"status":"error","message":"Rate limit exceeded. Please slow down your requests.","retry_after":60}`
+
 func TestWriteRetriesOn429(t *testing.T) {
-	var attempts atomic.Int32
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if attempts.Add(1) == 1 {
-			w.Header().Set("Retry-After", "0")
-			w.WriteHeader(429)
-			return
+	for _, limited := range []string{limiterReply, `{"message":"10 per 1 second"}`} {
+		var attempts atomic.Int32
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if attempts.Add(1) == 1 {
+				w.Header().Set("Retry-After", "0")
+				w.WriteHeader(429)
+				_, _ = w.Write([]byte(limited))
+				return
+			}
+			_, _ = w.Write([]byte(`{"status":"success"}`))
+		})
+		c.Quiet = true
+		if _, err := c.DoWrite("POST", "/placeorder", nil, nil); err != nil {
+			t.Fatalf("%s: expected success after 429 retry, got %v", limited, err)
 		}
-		_, _ = w.Write([]byte(`{"status":"success"}`))
-	})
-	c.Quiet = true
-	if _, err := c.DoWrite("POST", "/placeorder", nil, nil); err != nil {
-		t.Fatalf("expected success after 429 retry, got %v", err)
+		if got := attempts.Load(); got != 2 {
+			t.Errorf("%s: attempts = %d, want 2", limited, got)
+		}
 	}
-	if got := attempts.Load(); got != 2 {
-		t.Errorf("attempts = %d, want 2", got)
+}
+
+// A MARKET order must not be placed a minute later at a price nobody looked at, and
+// nothing that may have been sent is ever sent again.
+func TestWait429(t *testing.T) {
+	write := func(c *Client) error { _, err := c.DoWrite("POST", "/placeorder", nil, nil); return err }
+	message := func(c *Client) error { _, err := c.DoNotify("POST", "/slack/notify", nil, nil); return err }
+	read := func(c *Client) error { _, err := c.Post("/quotes", nil); return err }
+	tests := []struct {
+		name, body, retryAfter string
+		send                   func(*Client) error
+		hint                   []string
+	}{
+		{"a write and a long wait", limiterReply, "60", write, []string{"60 seconds", "Nothing was sent"}},
+		{"a message and a long wait", limiterReply, "60", message, []string{"60 seconds", "Nothing was sent"}},
+		{"a read and a long wait", limiterReply, "60", read, []string{"60 seconds"}},
+		{"a wait beyond all numbers", limiterReply, "99999999999999", read, []string{"86400 seconds"}},
+		{"a wait until tomorrow", limiterReply, time.Now().Add(24 * time.Hour).UTC().Format(http.TimeFormat), write, []string{"seconds", "Nothing was sent"}},
+		{"the broker's limit", `{"status":"error","message":"Too many requests"}`, "", write, []string{"order book"}},
+		{"after some of several orders", `{"status":"error","message":"OpenAlgo is pacing requests to stay within your broker's rate limit, and this one would have had to wait too long for its turn."}`, "", write, []string{"order book"}},
+		{"a proxy", "", "", write, []string{"order book"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if attempts.Add(1) > 1 {
+					_, _ = w.Write([]byte(`{"status":"success"}`))
+					return
+				}
+				if tt.retryAfter != "" {
+					w.Header().Set("Retry-After", tt.retryAfter)
+				}
+				w.WriteHeader(429)
+				_, _ = w.Write([]byte(tt.body))
+			})
+			c.Quiet = true
+			done := make(chan error, 1)
+			go func() { done <- tt.send(c) }()
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("still waiting after 2 seconds, want the 429 at once")
+			}
+			apiErr, ok := err.(*APIError)
+			if !ok || apiErr.StatusCode != 429 || attempts.Load() != 1 {
+				t.Fatalf("got %T %v after %d requests, want the 429 at once", err, err, attempts.Load())
+			}
+			for _, want := range tt.hint {
+				if !strings.Contains(apiErr.Hint(), want) {
+					t.Errorf("hint = %q, want %q in it", apiErr.Hint(), want)
+				}
+			}
+		})
 	}
 }
 
@@ -877,6 +939,7 @@ func TestNotifyRetriesOn429(t *testing.T) {
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if attempts.Add(1) == 1 {
 			w.WriteHeader(429)
+			_, _ = w.Write([]byte(limiterReply))
 			return
 		}
 		_ = json.NewDecoder(r.Body).Decode(&gotBody)
