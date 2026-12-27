@@ -316,20 +316,29 @@ func (b *bench) launch(j job) {
 		patience = entrySave
 	}
 	takes := b.written[j.after].Sub(b.now)
-	b.after(min(takes, patience), func() {
+	var saved func()
+	saved = func() {
 		if run != b.run {
+			return
+		}
+		if b.asleep {
+			b.after(60*time.Millisecond, saved) // nothing runs now
 			return
 		}
 		err := j.after.err
 		if takes > patience {
 			err = fmt.Errorf("the disk did not answer in time")
 		}
+		if err == nil && j.unsaved != nil && b.now.Sub(j.decided) > entrySave {
+			err = fmt.Errorf("that took too long, press again")
+		}
 		if err != nil && j.unsaved != nil {
 			b.step(func() { j.unsaved(err) })
 			return
 		}
 		start()
-	})
+	}
+	b.after(min(takes, patience), saved)
 }
 
 // ---------------------------------------------------------------------------

@@ -511,13 +511,12 @@ func TestDetailsDoNotChangeUnderAnOrder(t *testing.T) {
 	t.Run("one that is sent while they are read", func(t *testing.T) {
 		b := newBench(t)
 		b.turnOn()
-		b.wait(500)
+		b.wait(560)
 		b.server.newList(largerLots)
 		quick := b.server.delay
 		b.server.delay = func() time.Duration { return 2 * time.Second } // there and back
-		for n := b.calls["instrument"]; b.calls["instrument"] == n; {
-			b.wait(0.1)
-		}
+		n := b.calls["instrument"]
+		b.until("the details are read again", func() bool { return b.calls["instrument"] > n })
 		b.server.delay = quick
 		b.next(fate{fillsAt: 8 * time.Second})
 		b.buy()

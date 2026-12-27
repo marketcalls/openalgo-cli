@@ -113,6 +113,7 @@ type core struct {
 	readingTimings bool
 	timingsAt      time.Time
 	timingsFor     market.Date
+	emptyTimings   int      // how often in a row that day had no hours at all
 	timingsOf      []string // the exchanges the newest reading looked for
 
 	setup       setup

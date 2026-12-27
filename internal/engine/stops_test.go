@@ -285,7 +285,7 @@ func TestNoAlarmOnTheLastDayOfAWeekend(t *testing.T) {
 			if n := b.calls["quotes"]; n > 5 {
 				b.fail("%d requests for quotes of a closed market", n)
 			}
-			if n := len(b.server.hoursAsked); n > 40 {
+			if n := len(b.server.hoursAsked); n > 80 {
 				b.fail("%d requests for the hours", n)
 			}
 		})
@@ -308,6 +308,40 @@ func TestUnknownHoursStillRaiseTheAlarm(t *testing.T) {
 			b.wantAlarm(AlarmNoPrice)
 		})
 	}
+}
+
+// The server also answers with no hours at all when it fails to read its calendar. After a
+// weekend that looks like one more holiday, so it is asked again soon.
+func TestOneEmptyListIsNoHoliday(t *testing.T) {
+	asked := 0
+	b := carried(t, 4, func(s *simServer) {
+		s.closedOn = func(date market.Date) bool {
+			if date.Day == 28 {
+				asked++
+			}
+			return date.Day == 26 || date.Day == 27 || date.Day == 28 && asked == 1
+		}
+	})
+	b.wait(60)
+	b.wantAlarm(AlarmNoPrice)
+}
+
+// The entry never left, so the next one must not wait for news of it.
+func TestAnEntryDroppedAfterASleepIsNotUnknown(t *testing.T) {
+	b := newBench(t)
+	b.turnOn()
+	b.saveTakes = 300 * time.Millisecond
+	b.buy()
+	b.sleep(30)
+	b.wait(3)
+	b.wantSent()
+	b.wantMessage("took too long, press again")
+	b.saveTakes = 5 * time.Millisecond
+	b.turnOn()
+	b.buy()
+	b.wait(3)
+	b.wantSent("entry BUY 65")
+	b.wantHeld(call, 65)
 }
 
 // Yesterday's hours do not say that an exchange is closed today.
