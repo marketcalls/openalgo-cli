@@ -200,6 +200,11 @@ func TestCloseAllWhenAFillIsNotTold(t *testing.T) {
 			end: SweepClosed, left: "0", from: 2 * settleTime, to: 2*settleTime + time.Second},
 		"a part now, without a trade book": {during: "65", late: 1800 * time.Millisecond, setUp: func(b *bench) { b.server.Refuse("/tradebook", 500, "no") },
 			end: SweepClosed, left: "0", from: 2 * settleTime, to: 5 * time.Second},
+		// The trade book of the list is missing, so nobody knows that this part is an old one.
+		"a part long before, and no trade book for the list": {before: "65", setUp: func(b *bench) { b.server.Inject("/tradebook", fakeoa.ErrorBefore()) },
+			end: SweepClosed, left: "0", from: 2 * settleTime, to: 2*settleTime + time.Second},
+		"nothing, and the trade book fails once": {setUp: func(b *bench) { b.server.Inject("/tradebook", fakeoa.Fault{}, fakeoa.ErrorBefore()) },
+			end: SweepClosed, left: "0", from: settleTime, to: quick},
 		// Nothing shows this fill in time. The close is too large then, and nobody calls it closed.
 		"a part now, and nothing shows it": {during: "65", late: 5 * time.Second, setUp: func(b *bench) { b.server.Refuse("/tradebook", 500, "no") },
 			end: SweepBare, reason: "its close was filled, and the position book shows -65", left: "-65", from: 2 * settleTime, to: 5 * time.Second},
@@ -716,6 +721,28 @@ func TestCloseAllWhenTheStopWasSeenOnce(t *testing.T) {
 	})
 }
 
+// A line is left because its stop was seen a moment ago, and it has gone since.
+func TestCloseAllLooksOnceMoreAtTheEnd(t *testing.T) {
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall)
+		b.leave(callStop)
+		id := b.readyToClose()
+		b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 7 * time.Second })
+		b.confirm(id)
+		b.wait(6500 * time.Millisecond)
+		b.server.Refuse("/orderbook", 500, "no")
+		b.wait(5 * time.Second)
+		if r := b.report(id); r.State != Looking {
+			t.Errorf("it is over already: %+v", r)
+		}
+		b.server.Refuse("/orderbook", 0, "")
+		r := b.over(id, time.Minute)
+		if l := b.line(r, contract); l.End != SweepBare || !l.Stop {
+			t.Error(told(l))
+		}
+	})
+}
+
 // A line is left because its stop still works, and the cancel arrives while others are closed.
 func TestCloseAllLooksOnceMoreAtAStopThatStayed(t *testing.T) {
 	onTwoExchanges(t, options{}, func(b *bench) {
@@ -773,22 +800,24 @@ func TestCloseAllWhenAStopFillsAfterABlindClose(t *testing.T) {
 
 // A position book from before the fill of the stop shows no position, and it is not the truth.
 func TestCloseAllCountsWhatItsOrdersTraded(t *testing.T) {
-	onBench(t, options{}, func(b *bench) {
-		b.hold(longCall)
-		stop := b.leave(callStop)[0]
-		b.server.Behave(func(h *fakeoa.Behavior) { h.BookDelay = 3 * time.Second })
-		b.wait(4 * time.Second)
-		id := b.readyToClose()
-		b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders, h.IgnoreCancels = true, true })
-		b.confirm(id)
-		time.AfterFunc(11*time.Second, func() { b.fills(stop) })
-		time.AfterFunc(11500*time.Millisecond, func() { b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = false }) })
-		r := b.over(id, time.Minute)
-		b.holds(contract, market.ProductNRML, "-130")
-		if l := b.line(r, contract); l.End != SweepStillOpen || l.Reason != "its close was filled, and the position book shows -130" {
-			t.Error(told(l))
-		}
-	})
+	for _, after := range []time.Duration{11 * time.Second, 12500 * time.Millisecond} { // the close leaves after 10
+		onBench(t, options{}, func(b *bench) {
+			b.hold(longCall)
+			stop := b.leave(callStop)[0]
+			b.server.Behave(func(h *fakeoa.Behavior) { h.BookDelay = 3 * time.Second })
+			b.wait(4 * time.Second)
+			id := b.readyToClose()
+			b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders, h.IgnoreCancels = true, true })
+			b.confirm(id)
+			time.AfterFunc(after, func() { b.fills(stop) })
+			time.AfterFunc(11500*time.Millisecond, func() { b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = false }) })
+			r := b.over(id, time.Minute)
+			b.holds(contract, market.ProductNRML, "-130")
+			if l := b.line(r, contract); l.End != SweepStillOpen || l.Reason != "its close was filled, and the position book shows -130" {
+				t.Errorf("a fill after %s: %s", after, told(l))
+			}
+		})
+	}
 	// The book does not get there in time.
 	onBench(t, options{}, func(b *bench) {
 		b.hold(longCall)
@@ -839,6 +868,14 @@ func TestCloseAllChecksThePositionBook(t *testing.T) {
 			reason: "its close was filled, and the position book shows 195", text: "1 IS OPEN WITHOUT ITS STOP: ", left: "195"},
 		"another program closed a part": {late: 2 * time.Second, before: elsewhere(trade.Sell, "65"), end: SweepStillOpen,
 			reason: "its close was filled, and the position book shows -65", text: "1 STILL OPEN: ", left: "-65"},
+		// It is empty for a second, and that is not the truth.
+		"another program bought more, and the book is empty at first": {before: func(b *bench) {
+			b.server.CacheBook() // OpenAlgo still knows the old size
+			elsewhere(trade.Buy, "65")(b)
+		}, after: func(b *bench) {
+			b.server.Behave(func(h *fakeoa.Behavior) { h.EmptyBook = true })
+			time.AfterFunc(1900*time.Millisecond, func() { b.server.Behave(func(h *fakeoa.Behavior) { h.EmptyBook = false }) })
+		}, end: SweepUnknown, reason: "its close was filled, and the position book still shows 65. Look at the position", text: "1 UNKNOWN: ", left: "65"},
 		"the book cannot be read": {after: func(b *bench) { b.server.Refuse("/positionbook", 500, "no") }, end: SweepUnknown, reason: unread, text: "1 UNKNOWN: ", left: "0"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -878,6 +915,10 @@ func TestCloseAllChecksThePositionBook(t *testing.T) {
 				b.holds(contract, market.ProductNRML, tt.left)
 				b.requests("/placesmartorder", 1)
 				// The book can still show it later. Nothing that happens then makes it worse.
+				if tt.left != "0" {
+					elsewhere(trade.Buy, "650")(b)
+				}
+				b.tickets.Review(CancelAll{}) // it reads the position book again and again
 				b.wait(20 * time.Second)
 				later := b.line(b.report(id), contract)
 				if tt.left == "0" && tt.after == nil && later.End != SweepClosed || tt.left != "0" && later != l {
