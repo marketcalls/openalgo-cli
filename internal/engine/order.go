@@ -662,12 +662,13 @@ func (c *core) count(a *contract, o *order) {
 }
 
 // explainBy uses what a close has filled to explain entries nobody could find: it
-// cannot have closed more than there was, so the rest must have come from them.
+// cannot have closed more than there was, so the rest must have come from them, unless
+// another entry may have filled unseen.
 func (c *core) explainBy(a *contract, closed *order) {
 	missing := closed.side.Signed(a.point())
-	for _, o := range a.flying() {
-		if !o.reduces() && o.phase != phaseUnknown {
-			missing = missing.Sub(o.rest().Abs()) // this one may have filled unseen
+	for _, o := range a.orders {
+		if !o.reduces() && o.phase != phaseUnknown && (o.phase != phaseEnded || !o.filled.Valid) {
+			missing = missing.Sub(o.rest().Abs())
 		}
 	}
 	for _, o := range a.flying() {

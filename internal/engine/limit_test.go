@@ -1806,3 +1806,43 @@ func TestAnOrderSaysThatMoreMayHaveFilled(t *testing.T) {
 		b.fail("the order is %+v", o)
 	}
 }
+
+// The first entry was cancelled after a part had filled, and x sold that part. The second
+// one was lost on its way and never placed. After a restart the sale is read first: it says
+// nothing about the lost entry as long as nobody has said what the first one filled. Found
+// by the random test, seed 3005329 with switches.
+func TestRestartAfterACloseWithALostEntry(t *testing.T) {
+	for _, ref := range []market.Ref{coin, call} {
+		t.Run(ref.Symbol, func(t *testing.T) {
+			b := newBench(t)
+			if ref == coin {
+				b = coins(t)
+				b.send(TurnOff{Reason: OffByTrader})
+				b.server.wallet[coin] = dec("0.5")
+				b.send(SetProtection{Protection: protection("10%", "", "")})
+			} else {
+				b.send(ChangeLots{By: 1})
+			}
+			b.limits("2%")
+			b.turnOn()
+			b.next(fate{parts: []float64{0.5}, zeroFilled: true}, fate{unknown: true, notPlaced: true})
+			b.press(ref, trade.Buy)
+			b.wait(1.9)
+			b.press(ref, trade.Buy)
+			b.wait(0.5)
+			b.close(ref)
+			b.wait(3)
+			b.wantHeld(ref, 0)
+			b.kill()
+			b.wait(1)
+			b.boot()
+			b.wait(8)
+			if p, _ := b.snapshot().Position(b.key(ref)); !p.Here.IsZero() {
+				b.fail("%s are shown, and nothing is held", p.Here)
+			}
+			b.close(ref)
+			b.wait(130)
+			b.wantHeld(ref, 0)
+		})
+	}
+}
