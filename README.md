@@ -104,7 +104,7 @@ Press a number for a workspace:
 | Key | Workspace |
 |---|---|
 | `1` | Market: watchlists, a live chart with indicators, and market depth |
-| `2` | Options: the option chain with bid and ask or Greeks, and two charts |
+| `2` | Options: the option chain with bid and ask or Greeks, up to every strike of an expiry, and two charts |
 | `3` | Portfolio: positions with live P&L, holdings and funds |
 | `4` | Orders: the order book, the trade book, and what became of every order sent from here |
 | `5` | Basket: several legs that are reviewed and sent together |

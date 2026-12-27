@@ -6,7 +6,11 @@ All notable changes to the OpenAlgo CLI. This is a 0.x version: commands, flags 
 
 ### Changed
 
-- **The option chain shows how many strikes it has, and how to change that.** Its title says `10 each side`, and the line of keys names `[ ] strikes`. At 5 and at 50 on each side the keys say that this is the end.
+- **The option chain shows how many strikes it has, and how to change that.** Its title says `10 each side`, and the line of keys names `[ ] strikes`. From 5 to 50 on each side they change by 5, and one more `]` shows every strike of the expiry.
+- **All strikes of an expiry in the option chain.** The title says how many there are, such as `all 214 strikes`, or `maybe not all` when the server may have more. Prices are read for the rows on screen. Greeks are read for at most 50 strikes on each side of the money. A line under the strikes says both, also in a small window.
+- **The strikes near the money are there first.** With more than 10 on each side the chain reads 10 first and the others right after them. The title says `10 of 50 each side` until then.
+- **An order goes before a big chain.** While a ticket or a review is open, or an order has no answer, no more than 10 strikes on each side are read. With a higher setting the open interest and Greeks keep their age, which is shown as a warning after 2 minutes. While you change the number of strikes, the server never has two big reads at once.
+- **The option chain opens with the money in the middle,** and `m` puts it back there. The selected strike stays on its line when strikes come or go.
 - **The strike at the money has a color of its own** in the option chain, in every theme that has colors. The `*` beside it stays.
 - **The option chain marks the strikes you hold** with the number of lots, such as `+2` or `-1`, or with a letter where there is no room. Private mode hides the number.
 - **Exit code 3: some orders of a list failed.** `order basket`, `order split`, `option multi-order` and split option orders print the reply as before, and say on stderr how many of how many orders failed and why. The exit code is 3 when some failed and 1 when all did. It was 0. Scripts that check only for 0 now see the failure.
@@ -33,6 +37,10 @@ All notable changes to the OpenAlgo CLI. This is a 0.x version: commands, flags 
 - **The first chart no longer waits** for the details of every row of a long watchlist, and the candles are read again at once when live prices are back after a break.
 - **Old figures look old.** The first line says so when the figures have stopped, a price that has not moved shows its age, and the title of a daily or longer chart says that it is not live and when it was read.
 - **The high and the low of the day move with the live price.**
+- **An old price no longer looks live when its row comes back on screen.** It is dim and shows its age until a new price or a quote confirms it, and a review warns about it. This also holds for the bid and ask of a contract without a last price, and for a quote that was asked for before the row came back.
+- **A click in the option chain selects the strike under the mouse,** also when the chain got other rows in the same moment.
+- **Rows on screen no longer wait for the prices of rows that have gone** while you scroll through a long option chain.
+- **`b` and `s` open no ticket for the contract of another expiry** while the option chain is still being read, and a click on an old bid or ask leaves the price of the ticket empty.
 - **Market hours:** the terminal knows that a market is closed on a long weekend, and an index follows the hours of its exchange, so an evening is not taken for a silent connection.
 - **Lot and tick sizes are read again** before the market opens and after a new login to the broker, not only at midnight.
 
