@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1757,6 +1758,34 @@ func TestALimitEntryThatMayBeOpenInTheOtherMode(t *testing.T) {
 				b.fail("the alarm: %v", b.snapshot().Alarms)
 			}
 		})
+	}
+}
+
+// A close was given up, and then a limit entry lands in the other mode and rests. A close can
+// have any quantity, but it is a market order: it does not hide that the open order with the
+// limit of the entry is the entry, which is cancelled. Found by the random test, seed 607281
+// with switches, limit entries and a loss limit in every session.
+func TestACloseThatWasGivenUpDoesNotHideALimitEntry(t *testing.T) {
+	b := newBench(t)
+	b.turnOn()
+	b.press(call, trade.Sell)
+	b.wait(8)
+	b.next(fate{unknown: true, notPlaced: true})
+	b.close(call)
+	b.until("the close is given up", func() bool { return len(b.core.ghosts) == 1 })
+	b.server.mode = trade.ModeSandbox
+	b.wait(8)
+	b.limits("2%")
+	b.turnOn()
+	b.next(fate{unknown: true, wrongMode: true, parts: []float64{}, reply: 35 * time.Second, noPush: true})
+	b.buy()
+	b.wait(0.05)
+	b.server.mode = trade.ModeLive
+	b.wait(25)
+	orders := b.server.accounts[trade.ModeLive].orders
+	entry := orders[slices.IndexFunc(orders, func(o *simOrder) bool { return o.fate.limit.IsPositive() })]
+	if !entry.Status.Ended() && !b.hasAlarm(AlarmNotCancelled) {
+		b.fail("the limit order is %v and no alarm says so, only %+v", entry.Status, b.snapshot().Alarms)
 	}
 }
 

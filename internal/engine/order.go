@@ -1285,7 +1285,7 @@ func (c *core) gotOrders(book trade.OrderBook, sent time.Time) {
 			taken := c.claimed(o, book.Mode, row) || o.phase == phaseEnded && slices.ContainsFunc(strays, func(other *order) bool {
 				return other.phase != phaseEnded && c.matches(other, book.Mode, row)
 			}) || slices.ContainsFunc(c.ghosts, func(ghost *order) bool {
-				return ghost.full() && ghost.mode == book.Mode && c.matches(ghost, book.Mode, row)
+				return ghost.full() && ghost.mode == book.Mode && c.matches(ghost, book.Mode, row) && !restsAt(o, row)
 			})
 			if !taken && o.everSeen && o.sentAt.Before(sent) && c.matches(o, book.Mode, row) {
 				o.alikeOpen = false
@@ -1394,10 +1394,11 @@ func (c *core) nameOrders(book trade.OrderBook, sent time.Time) {
 // that was given up: one that is still being sent or looked for, or one that is
 // known to have filled. A full close can have any quantity. So before it, and
 // before an order that has long been known to have filled, comes any order whose
-// quantity fits, even one that was given up or was meant for the other mode.
+// quantity fits, even one that was given up or was meant for the other mode. An open order
+// with the limit of a limit entry is that entry, and no market order.
 func (c *core) claimed(ghost *order, mode trade.Mode, row trade.Order) bool {
 	fits := func(o *order) bool {
-		return o != ghost && (o.orderID == "" || !o.found) && c.matches(o, mode, row)
+		return o != ghost && (o.orderID == "" || !o.found) && c.matches(o, mode, row) && (o.limited() || !restsAt(ghost, row))
 	}
 	return slices.ContainsFunc(c.contracts, func(a *contract) bool {
 		return a.mode == mode && slices.ContainsFunc(a.flying(), fits)
@@ -1406,6 +1407,12 @@ func (c *core) claimed(ghost *order, mode trade.Mode, row trade.Order) bool {
 	}) || (ghost.full() || ghost.nameless()) && slices.ContainsFunc(append(c.astray(), c.ghosts...), func(o *order) bool {
 		return !o.full() && fits(o)
 	})
+}
+
+// restsAt reports whether a row that can be this limit entry shows an open limit order. A row
+// with another limit is not one of those, see otherLimit.
+func restsAt(o *order, row trade.Order) bool {
+	return o.limited() && row.PriceType == trade.PriceLimit && row.Status.Resting()
 }
 
 // matches reports whether a row of the order book can be this order: an id that
