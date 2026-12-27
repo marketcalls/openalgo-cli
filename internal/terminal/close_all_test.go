@@ -591,8 +591,13 @@ func TestCloseAllOnAServer(t *testing.T) {
 // OpenAlgo is out of reach right after it has taken the cancel of the stop. The desk does not
 // know its mode after some seconds, and the position is closed all the same.
 func TestCloseAllDuringAnOutageOnAServer(t *testing.T) {
-	for _, outage := range []time.Duration{3 * time.Second, 5 * time.Second, 7 * time.Second, 9 * time.Second, 12 * time.Second, 20 * time.Second} {
-		t.Run(fmt.Sprint(outage), func(t *testing.T) {
+	for i := range 14 {
+		outage := []time.Duration{3 * time.Second, 5 * time.Second, 7 * time.Second, 9 * time.Second, 12 * time.Second, 15 * time.Second, 20 * time.Second}[i/2]
+		wrong, name := func(b *fakeoa.Behavior, on bool) { b.Unreachable = on }, "no connection"
+		if i%2 == 1 {
+			wrong, name = func(b *fakeoa.Behavior, on bool) { b.Hangs = on }, "no answer"
+		}
+		t.Run(fmt.Sprintf("%s for %s", name, outage), func(t *testing.T) {
 			onServer(t, 120, 40, func(l *live) {
 				l.resting(0)
 				l.server.Behave(func(b *fakeoa.Behavior) { b.CancelDelay = 500 * time.Millisecond })
@@ -603,10 +608,14 @@ func TestCloseAllDuringAnOutageOnAServer(t *testing.T) {
 					}
 					l.wait(20 * time.Millisecond)
 				}
-				l.server.Behave(func(b *fakeoa.Behavior) { b.Unreachable = true })
+				l.server.Behave(func(b *fakeoa.Behavior) { wrong(b, true) })
 				l.wait(outage)
-				l.server.Behave(func(b *fakeoa.Behavior) { b.Unreachable = false })
+				l.server.Behave(func(b *fakeoa.Behavior) { wrong(b, false) })
+				back := time.Now()
 				l.wait(time.Minute)
+				if closes := l.server.Requests("/placesmartorder"); len(closes) == 1 && closes[0].At.Sub(back) > 8*time.Second {
+					t.Errorf("the close left %s after OpenAlgo was back", closes[0].At.Sub(back))
+				}
 				l.held(fakeoa.Call, market.ProductNRML, "0")
 				if cancels, closes := len(l.server.Requests("/cancelorder")), len(l.server.Requests("/placesmartorder")); cancels != 1 || closes != 1 {
 					t.Errorf("%d cancels and %d closes", cancels, closes)

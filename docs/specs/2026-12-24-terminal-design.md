@@ -656,8 +656,8 @@ and one notice, nothing after a restart. What is different:
   are at least 600 ms apart.
 - **An order that cannot be cancelled keeps its position open**, and the orders after it are not
   touched. The close would leave a stop that opens a new position. The line says so. It says that
-  the stop is still there only when nothing was done to it, or when an order book from the last
-  5 seconds shows it. Such a line is looked at once more when the run is over. With two stops it
+  the stop is still there only when nothing was done to it, when OpenAlgo has refused to cancel
+  it, or when an order book from the last 5 seconds shows it. Such a line is looked at once more when the run is over. With two stops it
   has kept its stop only when both are there. When one is gone, the line says that only a part of
   its stops is left.
 - **When every cancel was accepted and no order book has shown the order for some seconds, the
@@ -670,7 +670,11 @@ and one notice, nothing after a restart. What is different:
   were cancelled does not go by this count: it waits until the server names its mode, for at most
   30 seconds after the last cancel, and leaves when that is still the mode of the run. In the other
   mode it is never sent. The books of that position are waited for just as long, so that what they
-  say after the outage still decides. Positions that have not begun are not sent after such an
+  say after the outage still decides. No single read may take more than 5 seconds, because one
+  that hangs may never be answered although the next one is. When the close itself gets no
+  connection, nothing has reached OpenAlgo, so it leaves again every second within the same time.
+  When it got a connection and no answer, it may have arrived: it is not repeated, and the line is
+  UNKNOWN. Positions that have not begun are not sent after such an
   outage.
 - **Many brokers do not say how much of a cancelled order was filled.** The trade book says it. It
   is read once for the list, before the position book, and once when the order has ended. When it

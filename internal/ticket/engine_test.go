@@ -27,76 +27,112 @@ type fakeDesk struct {
 	topics []desk.Topic
 	blind  bool       // the order book, the standing orders and the strategies are not read
 	mode   trade.Mode // the last one that was known
+	told   time.Time  // when the server last told one
 }
 
 func (f *fakeDesk) Run(ctx context.Context) error {
-	for {
-		f.read(ctx)
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(time.Second):
-		}
+	var parts sync.WaitGroup
+	defer parts.Wait()
+	every := func(pause time.Duration, do func()) {
+		parts.Go(func() {
+			for ctx.Err() == nil {
+				do()
+				select {
+				case <-ctx.Done():
+				case <-time.After(pause):
+				}
+			}
+		})
 	}
+	every(time.Second, func() { f.readMode(ctx) })
+	every(time.Second, func() { f.readBooks(ctx) }) // a slow one does not hold up the mode
+	every(250*time.Millisecond, f.loseMode)
+	return nil
 }
 
 func (f *fakeDesk) read(ctx context.Context) {
+	f.readMode(ctx)
+	f.readBooks(ctx)
+}
+
+// update changes the snapshot.
+func (f *fakeDesk) update(change func(next *desk.Snapshot)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	next := *f.now
+	next.Seq++
+	next.At = time.Now()
+	change(&next)
+	if f.change != nil {
+		f.change(&next)
+	}
+	f.now = &next
+}
+
+// loseMode forgets the mode when nothing has told it for some seconds, as the real desk does.
+func (f *fakeDesk) loseMode() {
+	f.mu.Lock()
+	keep := f.now.Server.Mode == trade.ModeUnknown || time.Since(f.told) < desk.UnreachableAfter
+	f.mu.Unlock()
+	if keep {
+		return
+	}
+	f.update(func(next *desk.Snapshot) {
+		next.Server.Mode = trade.ModeUnknown
+		next.Server.ModeChanges++
+	})
+}
+
+func (f *fakeDesk) readMode(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	positions := f.server.Positions(ctx)
 	mode, told, unknown := positions.Mode, positions.SentAt, positions.Err
 	if positions.Err != nil {
 		told = time.Now()
 		mode, unknown = f.server.Mode(ctx)
 	}
+	f.update(func(next *desk.Snapshot) {
+		if unknown == nil {
+			if next.Server.Mode != mode {
+				next.Server.Mode = mode
+				next.Server.ModeChanges++
+				if f.mode != mode {
+					next.Orders, next.GTTs = desk.Orders{}, desk.GTTs{}
+				}
+				f.mode = mode
+			}
+			f.told, next.Server.ModeAt, next.Server.Reach = told, told, desk.Up
+		}
+		if positions.Err == nil {
+			next.Positions = desk.Positions{Read: desk.Read{At: positions.At, SentAt: positions.SentAt}, Mode: positions.Mode}
+			for _, row := range positions.Rows {
+				next.Positions.Rows = append(next.Positions.Rows, desk.Position{Position: row, Instrument: next.Instruments[row.Ref]})
+			}
+		}
+	})
+}
+
+func (f *fakeDesk) readBooks(ctx context.Context) {
 	f.mu.Lock()
 	blind := f.blind
 	f.mu.Unlock()
-	var orders trade.OrderRows
-	var standing trade.GTTBook
-	var strategies []trade.Strategy
-	var listed error
-	if !blind {
-		orders, standing = f.server.OrderRows(ctx), f.server.GTTs(ctx)
-		strategies, listed = f.server.Strategies(ctx)
+	if blind {
+		return
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	next := *f.now
-	next.Seq++
-	next.At = time.Now()
-	switch {
-	case unknown == nil:
-		if next.Server.Mode != mode {
-			next.Server.Mode = mode
-			next.Server.ModeChanges++
-			if f.mode != mode {
-				next.Orders, next.GTTs = desk.Orders{}, desk.GTTs{}
-			}
-			f.mode = mode
+	orders, standing := f.server.OrderRows(ctx), f.server.GTTs(ctx)
+	strategies, listed := f.server.Strategies(ctx)
+	f.update(func(next *desk.Snapshot) {
+		if orders.Err == nil && (f.mode == trade.ModeUnknown || orders.Mode == f.mode) {
+			next.Orders = desk.Orders{Read: desk.Read{At: orders.At, SentAt: orders.SentAt}, Mode: orders.Mode, Rows: orders.Rows}
 		}
-		next.Server.ModeAt, next.Server.Reach = told, desk.Up
-	case next.Server.Mode != trade.ModeUnknown && time.Since(next.Server.ModeAt) >= desk.UnreachableAfter:
-		next.Server.Mode = trade.ModeUnknown
-		next.Server.ModeChanges++
-	}
-	if positions.Err == nil {
-		next.Positions = desk.Positions{Read: desk.Read{At: positions.At, SentAt: positions.SentAt}, Mode: positions.Mode}
-		for _, row := range positions.Rows {
-			next.Positions.Rows = append(next.Positions.Rows, desk.Position{Position: row, Instrument: next.Instruments[row.Ref]})
+		if standing.Err == nil && (f.mode == trade.ModeUnknown || standing.Mode == f.mode) {
+			next.GTTs = desk.GTTs{Read: desk.Read{At: standing.At, SentAt: standing.SentAt}, Mode: standing.Mode, Rows: standing.Rows}
 		}
-	}
-	if !blind && orders.Err == nil {
-		next.Orders = desk.Orders{Read: desk.Read{At: orders.At, SentAt: orders.SentAt}, Mode: orders.Mode, Rows: orders.Rows}
-	}
-	if !blind && standing.Err == nil {
-		next.GTTs = desk.GTTs{Read: desk.Read{At: standing.At, SentAt: standing.SentAt}, Mode: standing.Mode, Rows: standing.Rows}
-	}
-	if !blind && listed == nil {
-		next.Strategies = desk.Strategies{Read: desk.Read{At: time.Now(), SentAt: time.Now()}, Rows: strategies}
-	}
-	if f.change != nil {
-		f.change(&next)
-	}
-	f.now = &next
+		if listed == nil {
+			next.Strategies = desk.Strategies{Read: desk.Read{At: time.Now(), SentAt: time.Now()}, Rows: strategies}
+		}
+	})
 }
 
 func (f *fakeDesk) Snapshot() *desk.Snapshot {

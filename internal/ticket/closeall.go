@@ -705,10 +705,10 @@ func (e *engine) endOrders(s *sweep, c *closeLine) (ended bool) {
 			s.pause(sweepEvery)
 		case what == waitForOrders:
 			read = true
-			e.readNow(s, orderBook, time.Until(c.until))
+			e.readNow(s, orderBook, min(time.Until(c.until), probeWait))
 		case what == waitForPosition:
 			read = true
-			e.readNow(s, positionBook, time.Until(c.until))
+			e.readNow(s, positionBook, min(time.Until(c.until), probeWait))
 		}
 	}
 }
@@ -724,6 +724,17 @@ const (
 	leaveIt
 )
 
+// askedAt is when the last cancel for the line left.
+func (c *closeLine) askedAt() time.Time {
+	last := c.beganAt
+	for _, l := range c.orders {
+		if l.request != nil {
+			last = later(last, l.request.Result.SentAt)
+		}
+	}
+	return last
+}
+
 // next looks at the orders of a line. Each one is cancelled when the one before is known to
 // have ended. The first one that cannot be cancelled ends it, and the others stay then. at is
 // when a position book has to be asked for that can show what they did.
@@ -732,12 +743,7 @@ func (c *closeLine) next(now time.Time) (what verdict, l *sweepLine, at time.Tim
 		c.leave(end, why, private)
 		return leaveIt, nil, time.Time{}
 	}
-	last := c.beganAt
-	for _, l := range c.orders {
-		if l.request != nil {
-			last = later(last, l.request.Result.SentAt)
-		}
-	}
+	last := c.askedAt()
 	c.blind = false
 	since := func(moment time.Time) time.Duration { return passed(now, moment) }
 	// While OpenAlgo is out of reach nothing is decided without a book. One has a moment to
@@ -1020,6 +1026,7 @@ func (e *engine) sendClose(s *sweep, c *closeLine) (sent bool) {
 			e.lastID++
 			child := e.requestFor(e.lastID, Close{position}, s.parent.Mode, s.parent.changes, false, s.parent.Result.SentAt, view, now)
 			child.parent, child.bare, c.request = s.parent, bare, child
+			child.until = later(c.askedAt().Add(lineFor), now.Add(leaveTime))
 			e.sent = slices.Insert(e.sent, 0, child)
 			e.work.Go(func() { e.deliver(child) })
 			sent = true
@@ -1089,11 +1096,15 @@ func (c *closeLine) evens() bool {
 // The report
 // ---------------------------------------------------------------------------
 
-// risky reports whether the position may have lost a stop: one was cancelled or may have been.
+// risky reports whether the position may have lost a stop: one was cancelled or may have been,
+// or a cancel is on its way to one that is still there.
 func (c *closeLine) risky(now time.Time) bool {
 	works, _ := c.stopWorks(now)
-	return !works && slices.ContainsFunc(c.orders, func(l *sweepLine) bool {
-		return isStop(l.row) && (!l.row.Status.Ended() || l.row.Status == trade.OrderCancelled)
+	return slices.ContainsFunc(c.orders, func(l *sweepLine) bool {
+		if !isStop(l.row) || l.row.Status.Ended() && l.row.Status != trade.OrderCancelled {
+			return false
+		}
+		return !works || l.request != nil && l.request.State != NotSent
 	})
 }
 
@@ -1202,7 +1213,10 @@ func (c *closeLine) end(now time.Time, last bool, whole Report) SweepLine {
 		return is(SweepWaiting, "", false)
 	}
 	o := r.orders[0]
-	const together = "one of its orders was filled at about the same time as its close. Look at the position"
+	const (
+		together       = "one of its orders was filled at about the same time as its close. Look at the position"
+		restsOnNothing = "the order that was to close it is still open and can open a new position"
+	)
 	late, even := c.late()
 	if late && !unsure(r.State) && r.State != WrongMode && r.State != Queued && r.State != Accepted {
 		switch {
@@ -1262,12 +1276,14 @@ func (c *closeLine) end(now time.Time, last bool, whole Report) SweepLine {
 			return unknown("its close was accepted, and the books do not show what became of it. Look at the position", false)
 		case o.shownAt.Before(o.readAt) || passed(now, o.shownAt) > bookTime: // it may have filled since
 			return unknown("its close was accepted, and the last order books do not show whether it has filled. Look at the order", false)
+		case late: // its own order has closed it
+			return is(SweepLook, restsOnNothing, false)
 		default:
 			return open(SweepStillOpen, "its close was accepted, and has not filled yet. Look at the order", false)
 		}
 		switch {
 		case !c.closed() && o.row.ID != "":
-			return is(SweepLook, "the order that was to close it is still open and can open a new position", false)
+			return is(SweepLook, restsOnNothing, false)
 		case r.Left > 0:
 			return is(SweepLook, some(r.Left, "order on it is", "orders on it are")+" still open and can open a new position", false)
 		}

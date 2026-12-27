@@ -420,7 +420,7 @@ func (e *engine) runSweep(s *sweep) {
 		if from, asks := e.asksPosition(s); asks && time.Until(from) > 0 {
 			wait = min(wait, time.Until(from))
 		} else if asks {
-			e.readNow(s, positionBook, endFor)
+			e.readNow(s, positionBook, probeWait)
 		}
 		if e.settled(s) {
 			return
@@ -713,8 +713,10 @@ func (e *engine) settled(s *sweep) (done bool) {
 }
 
 // readOrders reads the order book now. When the program ends it does not wait long.
-func (e *engine) readOrders(s *sweep) { e.readNow(s, orderBook, endFor) }
+func (e *engine) readOrders(s *sweep) { e.readNow(s, orderBook, probeWait) }
 
+// readNow reads a book. A read that hangs may never get an answer although OpenAlgo gives one
+// to the next, so patience is always shorter than what the book is needed for.
 func (e *engine) readNow(s *sweep, name bookName, patience time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), patience)
 	defer cancel()

@@ -24,25 +24,37 @@ const (
 // answer is what the server said to a request of any kind.
 type answer struct {
 	trade.OrderResult
-	refused bool
-	legs    []trade.LegResult
-	run     trade.StrategyResult
+	refused   bool
+	unreached bool
+	legs      []trade.LegResult
+	run       trade.StrategyResult
 }
 
 // deliver sends a request, once, and works out what the answer means. Nothing else
-// sends anything.
+// sends anything. What got no connection was not sent.
 func (e *engine) deliver(r *sentRequest) {
 	problem := e.writeDown(r)
-	e.cfg.Pace.Order()
-	if problem == "" {
-		problem = e.lastLook(r)
-	}
-	a := answer{OrderResult: trade.OrderResult{Outcome: trade.OutcomeNotSent, Message: problem, SentAt: time.Now(), EndedAt: time.Now()}}
-	if problem == "" {
-		if r.parent != nil {
-			e.hold(func() { r.parent.sweep.leaves(r.Request, time.Now()) })
+	var a answer
+	for leaves := true; leaves; {
+		e.cfg.Pace.Order()
+		if problem == "" {
+			problem = e.lastLook(r)
 		}
-		a = e.send(r.Request, r.Mode)
+		if problem == "" {
+			if r.parent != nil {
+				e.hold(func() { r.parent.sweep.leaves(r.Request, time.Now()) })
+			}
+			a = e.send(r.Request, r.Mode)
+		} else if a.EndedAt.IsZero() {
+			a = answer{OrderResult: trade.OrderResult{Outcome: trade.OutcomeNotSent, Message: problem, SentAt: time.Now(), EndedAt: time.Now()}}
+		} else {
+			a.Message = problem // it tells more than that there was no connection
+		}
+		// Only the close of a position that has lost its stop is worth another attempt, and
+		// only when no connection was made: then nothing has reached OpenAlgo.
+		if leaves = problem == "" && a.unreached && r.bare && time.Until(r.until) > sweepEvery; leaves {
+			time.Sleep(sweepEvery)
+		}
 	}
 
 	e.mu.Lock()
@@ -117,7 +129,7 @@ func (e *engine) lastLook(r *sentRequest) string {
 	if err := e.otherModeFor(r); err != nil {
 		return err.Error()
 	}
-	if passed(time.Now(), r.Result.SentAt) > leaveTime {
+	if now := time.Now(); r.bare && now.After(r.until) || !r.bare && passed(now, r.Result.SentAt) > leaveTime {
 		return "it could not leave within a few seconds, and the market may be somewhere else by now; review it again"
 	}
 	return ""
@@ -136,7 +148,7 @@ func (e *engine) otherModeFor(r *sentRequest) (err error) {
 		return err
 	}
 	for {
-		if err = sameMode(e.cfg.Desk.Snapshot().Server, r.Mode); err == nil || errors.Is(err, ErrModeChanged) || passed(time.Now(), r.Result.SentAt) >= leaveTime {
+		if err = sameMode(e.cfg.Desk.Snapshot().Server, r.Mode); err == nil || errors.Is(err, ErrModeChanged) || !time.Now().Before(r.until) {
 			return err
 		}
 		time.Sleep(tick)
@@ -207,7 +219,9 @@ func (e *engine) send(request Request, mode trade.Mode) (a answer) {
 			a = answer{OrderResult: trade.OrderResult{Message: "this program failed while it sent the request", SentAt: began, EndedAt: time.Now()}}
 		}
 	}()
-	one := func(r trade.SentResult) answer { return answer{OrderResult: r.OrderResult, refused: r.Refused} }
+	one := func(r trade.SentResult) answer {
+		return answer{OrderResult: r.OrderResult, refused: r.Refused, unreached: r.Unreached}
+	}
 	group := func(r trade.GroupResult) answer { return answer{OrderResult: r.OrderResult, legs: r.Legs} }
 	run := func(r trade.StrategyResult) answer { return answer{OrderResult: r.OrderResult, run: r} }
 	ctx, server := context.Background(), e.cfg.Server
