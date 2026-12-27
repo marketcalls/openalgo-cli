@@ -152,7 +152,8 @@ func (c *core) entryLimit(ref market.Ref, side trade.Side) (limit decimal.Decima
 	switch {
 	case best.held.IsPositive():
 		return decimal.Zero, "the " + name + " has just jumped, so no limit can be worked out yet"
-	case !best.value.IsPositive() || c.now.Sub(c.currentAt(ref, best)) > staleAfter:
+	case !best.value.IsPositive() || c.now.Sub(c.currentAt(ref, best)) > staleAfter ||
+		!best.asked.IsZero() && c.now.Sub(best.asked) > staleAfter: // an answer is as old as the question
 		return decimal.Zero, "there is no fresh " + name + ", so no limit can be worked out"
 	}
 	limit, err := c.instrument(ref).LimitFrom(best.value, c.entryCap, side == trade.Buy)

@@ -132,3 +132,25 @@ func TestAnOldDepthChangesNothing(t *testing.T) {
 		b.fail("the limit is %s", limit)
 	}
 }
+
+// An answer can be on its way for seconds. What it says is as old as the question then, and
+// that decides whether a limit can still be worked out from it. Seed 1021518 of the random
+// sessions found this.
+func TestLimitFromASlowAnswer(t *testing.T) {
+	b := newBench(t)
+	b.limits("2%")
+	b.turnOn()
+	b.server.silent[call], b.server.slowDepth = true, 3*time.Second
+	b.until("the request", func() bool { return b.calls["depth"] == 1 })
+	b.wait(0.1)
+	b.server.noDepth, b.server.noQuotes = true, true
+	b.wait(3.4) // the answer is here since 0.4 seconds
+	b.buy()
+	b.wait(0.5)
+	b.wantSent("entry BUY 65 limit 102.05")
+	b.wait(2.5)
+	b.buy() // since 3.4 seconds
+	b.wait(1)
+	b.wantSent("entry BUY 65 limit 102.05")
+	b.wantMessage("there is no fresh ask, so no limit can be worked out")
+}

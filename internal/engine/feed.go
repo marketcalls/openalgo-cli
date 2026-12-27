@@ -168,7 +168,7 @@ func (c *core) gotQuotes(found map[market.Ref]trade.Quote, sent time.Time, err e
 		if p == nil || p.from.After(sent) || p.source == PriceStream && p.at().After(sent) && !p.holding(false) && !c.onBook(ref) {
 			continue // the live price is newer
 		}
-		if p.quote(quote, c.now) {
+		if p.quote(quote, sent, c.now) {
 			c.priced(ref)
 		}
 	}
@@ -226,7 +226,7 @@ func (c *core) gotDepth(ref market.Ref, depth trade.Depth, sent time.Time, err e
 		levels []trade.Level
 	}{{&p.bid, depth.Bids}, {&p.ask, depth.Asks}} {
 		if len(side.levels) > 0 && !c.currentAt(ref, side.f).After(sent) {
-			changed = side.f.quoted(side.levels[0].Price, c.now) || changed
+			changed = side.f.quoted(side.levels[0].Price, sent, c.now) || changed
 		}
 	}
 	if changed {

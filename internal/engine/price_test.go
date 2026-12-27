@@ -56,7 +56,7 @@ func TestGateHoldsBackAJump(t *testing.T) {
 				case s.price == "":
 					f.expire(now)
 				case s.quote:
-					f.quoted(dec(s.price), now)
+					f.quoted(dec(s.price), now, now)
 				default:
 					f.streamed(dec(s.price), s.level, now)
 				}
@@ -148,7 +148,7 @@ func TestARepeatedBidIsNotFresh(t *testing.T) {
 	if got := p.freshAt(market.StopOnLast, true); !got.Equal(now) {
 		t.Errorf("the last price counts as fresh since %v, want %v", got, now)
 	}
-	p.quote(trade.Quote{Last: dec("100"), Bid: dec("99"), At: now}, now)
+	p.quote(trade.Quote{Last: dec("100"), Bid: dec("99"), At: now}, now, now)
 	if got := p.freshAt(market.StopOnBook, true); !got.Equal(now) {
 		t.Errorf("after a quote the bid is fresh since %v, want %v", got, now)
 	}
