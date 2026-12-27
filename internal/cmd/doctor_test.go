@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -70,6 +71,32 @@ func TestDoctor_AnalyzerOff(t *testing.T) {
 	_ = runDoctor(&buf, "", false)
 	if !strings.Contains(buf.String(), "analyzer (sandbox) mode: off") {
 		t.Errorf("output:\n%s", buf.String())
+	}
+}
+
+func TestDoctor_UnencryptedHost(t *testing.T) {
+	isolateConfig(t)
+	isolateHome(t)
+	captureColorOutput(t)
+	t.Setenv("OPENALGO_API_KEY", "k")
+	srv := fakeOpenAlgo(t, true)
+	proxyURL, _ := url.Parse(srv.URL)
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	// The public name is answered by the local server, so that no test leaves this computer.
+	http.DefaultTransport = &http.Transport{Proxy: http.ProxyURL(proxyURL)}
+
+	for host, want := range map[string]int{"http://algo.example.com": 1, srv.URL: 0} {
+		t.Setenv("OPENALGO_HOST", host)
+		var buf bytes.Buffer
+		var err error
+		text := stderrOf(t, func() { err = runDoctor(&buf, "", false) })
+		if err != nil {
+			t.Errorf("%s: the warning must not fail the checks: %v\n%s", host, err, buf.String())
+		}
+		if got := strings.Count(text, "is not encrypted"); got != want {
+			t.Errorf("%s: warned %d times, want %d: %q", host, got, want, text)
+		}
 	}
 }
 

@@ -92,6 +92,13 @@ func loginWithAPIKey(cmd *cobra.Command) error {
 	if err := config.ValidateHost(host); err != nil {
 		return err
 	}
+	p := config.LoadProfileByName(name)
+	if cmdutil.Changed(cmd, "ws-url") {
+		p.WSURL = strings.TrimSpace(cmdutil.Str(cmd, "ws-url"))
+	}
+	if !quiet {
+		warnUnencrypted(host, p.WSURL) // before the key is typed and sent
+	}
 
 	if key == "" {
 		if interactive {
@@ -119,12 +126,8 @@ func loginWithAPIKey(cmd *cobra.Command) error {
 		}
 	}
 
-	p := config.LoadProfileByName(name)
 	p.Host = host
 	p.APIKey = key
-	if cmdutil.Changed(cmd, "ws-url") {
-		p.WSURL = strings.TrimSpace(cmdutil.Str(cmd, "ws-url"))
-	}
 	if err := config.SaveProfile(name, p); err != nil {
 		return fmt.Errorf("saving profile: %w", err)
 	}
@@ -197,6 +200,18 @@ func validateCredentials(host, key string) (string, error) {
 		return "", fmt.Errorf("%s did not answer like an OpenAlgo server\nHint: check that --host points at the OpenAlgo server, e.g. %s", host, config.DefaultHost)
 	}
 	return pong.Data.Broker, nil
+}
+
+// warnUnencrypted says once on stderr when the API key and the orders travel so that
+// others can read them. It never stops anything: some servers have no https.
+func warnUnencrypted(addresses ...string) {
+	for _, address := range addresses {
+		if config.Unencrypted(address) {
+			fmt.Fprintf(os.Stderr, "Warning: the connection to %s is not encrypted, and this address is not in a private network.\n", address)
+			fmt.Fprintln(os.Stderr, "  Others on the way can read the API key and every order. Use https if the server has it.")
+			return
+		}
+	}
 }
 
 // envShadowsProfile reports whether OPENALGO_API_KEY will shadow the named

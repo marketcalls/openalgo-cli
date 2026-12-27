@@ -92,6 +92,7 @@ func runDoctor(w io.Writer, profile string, checkUpdate bool) error {
 	fmt.Fprintf(w, "  Host:      %s\n", resolved.Host)
 	fmt.Fprintf(w, "  REST:      %s\n", resolved.BaseURL)
 	fmt.Fprintf(w, "  WebSocket: %s\n", resolved.WSURL)
+	warnUnencrypted(resolved.Host, resolved.WSURL)
 	c := client.New(resolved)
 	c.SetTimeout(10 * time.Second)
 

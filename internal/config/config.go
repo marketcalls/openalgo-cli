@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -196,6 +197,35 @@ func ValidateHost(host string) error {
 		return fmt.Errorf("invalid host %q\nHint: use an http or https URL such as %s", host, DefaultHost)
 	}
 	return nil
+}
+
+// sharedAddresses is a range that many private networks between computers use, which
+// netip does not count as private.
+var sharedAddresses = netip.MustParsePrefix("100.64.0.0/10")
+
+// Unencrypted reports whether what is sent to an address can be read on the way: it is
+// http or ws, and the server is neither on this computer nor in a private network. A
+// name is not looked up. One without a dot, or with an ending that is reserved for or
+// common in local networks, counts as private.
+func Unencrypted(address string) bool {
+	u, err := url.Parse(address)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "ws") {
+		return false
+	}
+	name := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if ip, err := netip.ParseAddr(name); err == nil {
+		ip = ip.Unmap()
+		return !ip.IsLoopback() && !ip.IsPrivate() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() && !sharedAddresses.Contains(ip)
+	}
+	if !strings.Contains(name, ".") {
+		return false
+	}
+	for _, local := range []string{".localhost", ".local", ".internal", ".lan", ".home.arpa"} {
+		if strings.HasSuffix(name, local) {
+			return false
+		}
+	}
+	return true
 }
 
 // NormalizeHost trims whitespace and trailing slashes, strips a trailing

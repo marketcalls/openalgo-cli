@@ -475,6 +475,38 @@ func TestLoad_ExplicitMissingProfile(t *testing.T) {
 	}
 }
 
+func TestUnencrypted(t *testing.T) {
+	for address, want := range map[string]bool{
+		"http://algo.example.com":        true,
+		"http://algo.example.com:5000":   true,
+		"http://203.0.113.7:5000":        true,
+		"http://[2001:db8::1]:5000":      true,
+		"ws://algo.example.com:8765":     true,
+		"https://algo.example.com":       false,
+		"wss://algo.example.com/ws":      false,
+		"http://127.0.0.1:5000":          false,
+		"http://localhost:5000":          false,
+		"http://[::1]:5000":              false,
+		"http://192.168.1.10:5000":       false,
+		"http://10.0.0.4":                false,
+		"http://172.20.0.2:5000":         false,
+		"http://172.32.0.2:5000":         true,
+		"http://100.101.102.103:5000":    false,
+		"http://[fd00::4]:5000":          false,
+		"http://[fe80::1%25en0]:5000":    false,
+		"http://[::ffff:10.0.0.4]:5000":  false,
+		"http://openalgo:5000":           false,
+		"http://server.LOCAL:5000":       false,
+		"http://trading.home.arpa.:5000": false,
+		"http://notlocal.example.com":    true,
+		"":                               false,
+	} {
+		if got := Unencrypted(address); got != want {
+			t.Errorf("Unencrypted(%q) = %v, want %v", address, got, want)
+		}
+	}
+}
+
 func TestValidateHost(t *testing.T) {
 	for _, ok := range []string{"http://127.0.0.1:5000", "https://algo.example.com"} {
 		if err := ValidateHost(ok); err != nil {

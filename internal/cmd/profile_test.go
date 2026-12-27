@@ -180,6 +180,56 @@ func TestLogin_NeedsAPlaceForTheKey(t *testing.T) {
 	}
 }
 
+// stderrOf returns what fn writes to os.Stderr.
+func stderrOf(t *testing.T, fn func()) string {
+	t.Helper()
+	f, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = f
+	defer func() { os.Stderr = old; _ = f.Close() }()
+	fn()
+	text, _ := os.ReadFile(f.Name())
+	return string(text)
+}
+
+// The key crosses the internet readable by everybody, and nobody said so.
+func TestUnencryptedHostWarning(t *testing.T) {
+	const warning = "is not encrypted"
+	for _, tt := range []struct {
+		name  string
+		flags map[string]string
+		want  int
+	}{
+		{"public name", map[string]string{"host": "algo.example.com"}, 1},
+		{"both addresses, one warning", map[string]string{"host": "algo.example.com", "ws-url": "ws://algo.example.com:8765"}, 1},
+		{"only the live prices", map[string]string{"host": "https://algo.example.com", "ws-url": "ws://algo.example.com:8765"}, 1},
+		{"https", map[string]string{"host": "https://algo.example.com"}, 0},
+		{"this computer", map[string]string{"host": "http://127.0.0.1:5000"}, 0},
+		{"private network", map[string]string{"host": "192.168.1.10:5000"}, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateConfig(t)
+			captureColorOutput(t)
+			tt.flags["no-validate"] = "true"
+			var err error
+			text := stderrOf(t, func() { err = runLogin(t, "good-key\n", tt.flags) })
+			if err != nil || !config.ProfileExists("default") {
+				t.Fatalf("the warning must not stop the login: %v", err)
+			}
+			if got := strings.Count(text, warning); got != tt.want {
+				t.Errorf("warned %d times, want %d:\n%s", got, tt.want, text)
+			}
+			t.Setenv("OPENALGO_QUIET", "1")
+			if text := stderrOf(t, func() { _ = runLogin(t, "good-key\n", tt.flags) }); strings.Contains(text, warning) {
+				t.Errorf("OPENALGO_QUIET: %s", text)
+			}
+		})
+	}
+}
+
 // The key must not go to an address that only a redirect named.
 func TestLogin_DoesNotFollowRedirects(t *testing.T) {
 	for _, status := range []int{301, 302, 307, 308} {
