@@ -211,8 +211,11 @@ func TestWatchlistNeeds(t *testing.T) {
 	if n := len(s.panel.Needs(s.host.frame).Prices); n != 93 {
 		t.Errorf("%d prices for a list of 93 that is sorted by them", n)
 	}
-	if n := len(s.panel.Needs(s.host.frame).Details); n > 20 {
-		t.Errorf("the details of %d symbols are read for 11 rows", n)
+	// Details go before the chart and the quotes, so a long list must not ask for all.
+	s.press("down")
+	s.draw()
+	if got := s.panel.Needs(s.host.frame).Details; len(got) != 1 || got[0] != s.panel.(Selector).Selected(s.host.frame) {
+		t.Errorf("the details of %v are urgent, want only those of the selected row", got)
 	}
 }
 
