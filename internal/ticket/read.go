@@ -20,6 +20,7 @@ const (
 	gttBook
 	positionBook
 	strategyBook
+	tradeBook
 )
 
 // reader is one book, which is read once at a time.
@@ -131,6 +132,17 @@ func (e *engine) book(name bookName) (read func(ctx context.Context) error, use 
 				}
 			}
 		}
+	case tradeBook:
+		var b trade.TradeRows
+		read = func(ctx context.Context) error { b = records.TradeRows(ctx); return b.Err }
+		use = func() {
+			e.booksOf.trades = b
+			for _, r := range e.sent {
+				if r.sweep != nil {
+					r.sweep.sawTrades(b)
+				}
+			}
+		}
 	case strategyBook:
 		var list []trade.Strategy
 		var b trade.Book
@@ -157,6 +169,8 @@ func (e *engine) readSince(name bookName, mode trade.Mode, moment time.Time) boo
 		got, at = e.booksOf.gtts.Mode, e.booksOf.gtts.SentAt
 	case positionBook:
 		got, at = e.booksOf.positions.Mode, e.booksOf.positions.SentAt
+	case tradeBook:
+		got, at = e.booksOf.trades.Mode, e.booksOf.trades.SentAt
 	case strategyBook:
 		got, at = mode, e.booksOf.listed.SentAt // the list is the same in both modes
 	}
@@ -170,8 +184,8 @@ func (e *engine) startReads(view *desk.Snapshot, now time.Time) {
 			// The run, the size of a position and the order to change can be another one
 			// while the review is open.
 			since := r.began
-			if _, all := r.Request.(CloseAll); all && name == positionBook {
-				since = r.list.base.orders.At // see baseline
+			if _, all := r.Request.(CloseAll); all && (name == positionBook || name == tradeBook) {
+				since = r.list.base.at()
 			}
 			if keepsReading(r.Request, name) || !e.readSince(name, r.Mode, since) {
 				e.want(name, since, now)
@@ -259,6 +273,9 @@ func (e *engine) needed(r *openReview, view *desk.Snapshot) []bookName {
 		list := []bookName{orderBook, strategyBook}
 		if _, closes := r.Request.(CloseAll); !closes || !r.list.base.orders.At.IsZero() {
 			list = append(list, positionBook)
+		}
+		if !r.list.made && r.list.base.asksTrades() {
+			list = append(list, tradeBook)
 		}
 		if !view.GTTs.Unsupported {
 			list = append(list, gttBook)

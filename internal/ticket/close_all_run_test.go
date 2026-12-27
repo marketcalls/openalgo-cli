@@ -117,12 +117,11 @@ func TestCloseAllWhenItsOwnOrderFills(t *testing.T) {
 			"all, after its cancel":   {"", 2 * time.Second, false},
 			"part, before its cancel": {"65", 0, false},
 			"part, after its cancel":  {"65", 2 * time.Second, false},
-			"part, and nobody says":   {"65", 0, true},
+			// Only the trade book says it then.
+			"part, and the order book is silent":        {"65", 0, true},
+			"part, after its cancel, which is not told": {"65", 2 * time.Second, true},
 		} {
 			t.Run(fmt.Sprintf("%s, a book that is %s old", name, behind), func(t *testing.T) {
-				if tt.hides && behind > time.Second {
-					t.Skip("nothing at all shows this fill in time")
-				}
 				onBench(t, options{}, func(b *bench) {
 					b.hold(longCall)
 					stop := b.leave(callStop)[0]
@@ -177,6 +176,77 @@ func TestCloseAllWhenItsOwnOrderFills(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Many brokers do not say what an order that was cancelled has traded. The trade book does, and
+// without it the position book has to say the same twice.
+func TestCloseAllWhenAFillIsNotTold(t *testing.T) {
+	const quick = settleTime + 500*time.Millisecond
+	for name, tt := range map[string]struct {
+		before, during string        // what the stop trades before the review and after Enter
+		late           time.Duration // the position book
+		setUp          func(b *bench)
+		end            SweepEnd
+		reason         string
+		left           string
+		from, to       time.Duration // between the last cancel and the close
+	}{
+		"nothing":                      {end: SweepClosed, left: "0", from: settleTime, to: quick},
+		"a part long before":           {before: "65", end: SweepClosed, left: "0", from: settleTime, to: quick},
+		"a part now":                   {during: "65", late: 3 * time.Second, end: SweepClosed, left: "0", from: 3 * time.Second, to: 6 * time.Second},
+		"a part before and a part now": {before: "30", during: "35", late: 3 * time.Second, end: SweepClosed, left: "0", from: 3 * time.Second, to: 6 * time.Second},
+		"nothing, without a trade book": {setUp: func(b *bench) { b.server.Refuse("/tradebook", 500, "no") },
+			end: SweepClosed, left: "0", from: 2 * settleTime, to: 2*settleTime + time.Second},
+		"a part now, without a trade book": {during: "65", late: 1800 * time.Millisecond, setUp: func(b *bench) { b.server.Refuse("/tradebook", 500, "no") },
+			end: SweepClosed, left: "0", from: 2 * settleTime, to: 5 * time.Second},
+		// Nothing shows this fill in time. The close is too large then, and nobody calls it closed.
+		"a part now, and nothing shows it": {during: "65", late: 5 * time.Second, setUp: func(b *bench) { b.server.Refuse("/tradebook", 500, "no") },
+			end: SweepBare, reason: "its close was filled, and the position book shows -65", left: "-65", from: 2 * settleTime, to: 5 * time.Second},
+		// An empty book is what many brokers answer when they could not read it.
+		"nothing, and the trade book is empty": {setUp: func(b *bench) {
+			b.server.Inject("/tradebook", slices.Repeat([]fakeoa.Fault{{Status: 200, Body: `{"status":"success","mode":"live","data":[]}`}}, 20)...)
+		}, end: SweepClosed, left: "0", from: 2 * settleTime, to: 2*settleTime + time.Second},
+		"nothing, and the trade book is slow": {setUp: func(b *bench) {
+			b.server.Inject("/tradebook", slices.Repeat([]fakeoa.Fault{fakeoa.Slow(20 * time.Second)}, 20)...)
+		}, end: SweepClosed, left: "0", from: 2 * settleTime, to: 2*settleTime + answerWait},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBench(t, options{}, func(b *bench) {
+				b.hold(longCall)
+				stop := b.leave(callStop)[0]
+				if tt.before != "" {
+					b.server.FillPart(trade.ModeLive, stop, tt.before)
+				}
+				b.server.Behave(func(h *fakeoa.Behavior) { h.BookDelay, h.HideFilled = tt.late, true })
+				if tt.setUp != nil {
+					tt.setUp(b)
+				}
+				b.wait(tt.late + time.Second)
+				id := b.readyToClose()
+				if tt.during != "" {
+					b.server.FillPart(trade.ModeLive, stop, tt.during)
+				}
+				b.confirm(id)
+				r := b.over(id, time.Minute)
+				if l := b.line(r, contract); l.End != tt.end || l.Reason != tt.reason {
+					t.Error(told(l))
+				}
+				b.holds(contract, market.ProductNRML, tt.left)
+				if sent := b.server.Requests("/placesmartorder"); len(sent) != 1 {
+					t.Errorf("%d closes", len(sent))
+				} else if took := sent[0].At.Sub(b.server.Requests("/cancelorder")[0].At); took < tt.from || took > tt.to {
+					t.Errorf("the close left after %s", took)
+				}
+			})
+		})
+	}
+	// The trade book is only asked for when it can say something.
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall)
+		b.leave(callStop)
+		b.over(b.closeAll(), time.Minute)
+		b.requests("/tradebook", 0)
+	})
 }
 
 // What the position book says is not always the newest, and not always the truth.
@@ -1488,8 +1558,8 @@ func randomCloses(t *testing.T, seed uint64) {
 		ids := b.leave(own...)
 		stranger := b.leave(buying(on(put, market.ProductMIS, "65"), priced(trade.PriceLimit, "1", "0")))
 		hides, behind := chance(25), pick(0, 0, 0, time.Second, 3*time.Second, 6*time.Second, 20*time.Second)
-		if hides && behind > time.Second {
-			behind = time.Second // see TestCloseAllWhenItsOwnOrderFills
+		if chance(20) {
+			b.server.Refuse("/tradebook", 500, "no")
 		}
 		b.server.Behave(func(h *fakeoa.Behavior) {
 			h.IgnoreCancels = chance(8)
@@ -1581,6 +1651,8 @@ func randomCloses(t *testing.T, seed uint64) {
 				}
 			case 11:
 				b.server.CacheBook()
+			case 12:
+				b.server.Inject("/tradebook", fakeoa.ErrorBefore())
 			}
 			if quit && step == quitAt {
 				b.stop()

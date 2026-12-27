@@ -67,6 +67,7 @@ type books struct {
 	positions  trade.PositionBook
 	strategies []trade.Strategy
 	listed     trade.Book // when the strategies were read
+	trades     trade.TradeRows
 }
 
 // New returns a Tickets that has not read or sent anything yet.
@@ -78,7 +79,7 @@ func New(cfg Config) Tickets {
 	if e.log == nil {
 		e.log = slog.New(slog.DiscardHandler)
 	}
-	for _, name := range []bookName{orderBook, gttBook, positionBook, strategyBook} {
+	for _, name := range []bookName{orderBook, gttBook, positionBook, strategyBook, tradeBook} {
 		e.reads[name] = &reader{}
 	}
 	e.newest.Store(&Snapshot{HeldBy: cfg.HeldBy})

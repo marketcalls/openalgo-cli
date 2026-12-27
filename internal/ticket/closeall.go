@@ -31,8 +31,40 @@ const (
 // and not newer: that costs time, and the other way round would cost money.
 type baseline struct {
 	orders trade.OrderRows
+	// trades is only read when an open order does not say how much of it is filled.
+	trades trade.TradeRows
 	sizes  map[market.Key]decimal.NullDecimal
 	fills  map[string]decimal.NullDecimal
+}
+
+// at is when the books were read that have to come before the positions, or zero.
+func (b baseline) at() time.Time { return later(b.orders.At, b.trades.At) }
+
+// asksTrades reports whether only the trade book can say how much of an open order is filled.
+func (b baseline) asksTrades() bool {
+	return b.trades.At.IsZero() && slices.ContainsFunc(b.orders.Rows, func(o trade.OrderRow) bool { return !o.Status.Ended() && !o.Filled.Valid })
+}
+
+// tradesWait is how long the list waits for the trade book. The run can do without it.
+const tradesWait = time.Second
+
+// tradesOf adds up what an order has traded. It is not known from a book without any row, which
+// many brokers answer when they could not read it, or when the rows do not fit the order.
+func tradesOf(o trade.OrderRow, rows []trade.TradeRow) (sum decimal.NullDecimal) {
+	sum.Valid = len(rows) > 0
+	for _, row := range rows {
+		switch {
+		case row.OrderID == o.ID:
+			sum.Decimal = sum.Decimal.Add(row.Quantity)
+			sum.Valid = sum.Valid && row.Quantity.IsPositive()
+		case row.OrderID == "" && row.Ref == o.Ref:
+			sum.Valid = false // it can be one of this order
+		}
+	}
+	if !sum.Valid || sum.Decimal.GreaterThan(o.Quantity) {
+		return decimal.NullDecimal{}
+	}
+	return sum
 }
 
 // firstOrders takes the first order book of a review that can be believed. The positions are
@@ -58,7 +90,17 @@ func (e *engine) listPositions(r *openReview, view *desk.Snapshot, now time.Time
 		return false
 	}
 	if !list.made {
-		if e.firstOrders(r); list.base.orders.At.IsZero() || !e.readSince(positionBook, r.Mode, list.base.orders.At) {
+		if e.firstOrders(r); list.base.orders.At.IsZero() {
+			return false
+		}
+		if list.base.asksTrades() {
+			if e.readSince(tradeBook, r.Mode, list.base.orders.At) {
+				list.base.trades = e.booksOf.trades
+			} else if now.Sub(list.base.orders.At) < tradesWait {
+				return false
+			}
+		}
+		if !e.readSince(positionBook, r.Mode, list.base.at()) {
 			return false
 		}
 		r.Request = e.choosePositions(r, view, now)
@@ -95,6 +137,9 @@ func (e *engine) choosePositions(r *openReview, view *desk.Snapshot, now time.Ti
 	list.base.sizes, list.base.fills = map[market.Key]decimal.NullDecimal{}, map[string]decimal.NullDecimal{}
 	for _, o := range list.base.orders.Rows {
 		list.base.fills[o.ID] = o.Filled
+		if !o.Filled.Valid {
+			list.base.fills[o.ID] = tradesOf(o, list.base.trades.Rows)
+		}
 	}
 	newest := openRows(e.booksOf.orders.Rows)
 	var rows []SweepPosition
@@ -418,6 +463,7 @@ type closeLine struct {
 	// them were seen as ended.
 	endedAt time.Time
 	until   time.Time // for how long a book may be waited for
+	asked   int       // how often the trade book was asked for
 	settled bool
 	showsAt time.Time // when a book first showed the fill, or zero
 	seen    decimal.NullDecimal
@@ -625,6 +671,7 @@ func (e *engine) endOrders(s *sweep, c *closeLine) (ended bool) {
 	for read := false; ; {
 		var what verdict
 		var wait time.Duration
+		trades := false
 		e.look(s, func(view *desk.Snapshot, now time.Time) {
 			var l *sweepLine
 			var at time.Time
@@ -634,13 +681,18 @@ func (e *engine) endOrders(s *sweep, c *closeLine) (ended bool) {
 					e.cancelLine(s, l, view, now)
 				}
 			case waitForPosition:
-				wait = at.Sub(now)
+				if wait, trades = at.Sub(now), c.asksTrades(now); trades {
+					c.asked++
+				}
 			}
 		})
 		switch {
 		case what == closeIt || what == leaveIt:
 			return what == closeIt
+		case trades: // while the position book is not worth a look yet
+			e.readNow(s, tradeBook, answerWait)
 		case wait > 0:
+			read = false
 			s.pause(wait)
 		case what == cancelIt:
 		case read: // the books that were just read did not decide it
@@ -764,6 +816,8 @@ func (c *closeLine) next(now time.Time) (what verdict, l *sweepLine, at time.Tim
 		return waitForPosition, nil, c.showsAt.Add(settleTime) // OpenAlgo can still have the one from before that
 	case c.settled:
 		return closeIt, nil, at
+	case waited < endFor && c.seen.Valid: // the same again is enough
+		return waitForPosition, nil, c.seenAt.Add(settleTime)
 	case waited < endFor:
 		return waitForPosition, nil, c.endedAt.Add(settleTime)
 	case c.sinceMade() == someFilled:
@@ -790,16 +844,55 @@ func (c *closeLine) sinceMade() filling {
 }
 
 func (l *sweepLine) sinceMade() filling {
-	quantity, known := filled(l.row)
+	quantity, known := l.traded()
+	_, told := filled(l.row)
 	switch {
-	case known && quantity.Equal(l.was.Decimal): // one that is not known counts as nothing
-		return nothingFilled
-	case known:
+	case known && !quantity.Equal(l.was.Decimal): // one that is not known counts as nothing
 		return someFilled
-	case l.row.Status == trade.OrderCancelled:
+	case !told && l.row.Status == trade.OrderCancelled: // the trade book can be late too
 		return perhapsFilled
 	}
 	return nothingFilled
+}
+
+// traded is how much of the order was traded, by the order book or else by the trade book.
+func (l *sweepLine) traded() (quantity decimal.Decimal, known bool) {
+	if quantity, known = filled(l.row); known {
+		return quantity, true
+	}
+	return l.trades.Decimal, l.trades.Valid
+}
+
+// hidden lists its cancelled orders without a word about how much of them was traded.
+func (c *closeLine) hidden() []*sweepLine {
+	return slices.DeleteFunc(slices.Clone(c.orders), func(l *sweepLine) bool {
+		_, known := l.traded()
+		return known || l.row.Status != trade.OrderCancelled
+	})
+}
+
+// asksTrades reports whether to read the trade book now. A second time only while that costs
+// nothing.
+func (c *closeLine) asksTrades(now time.Time) bool {
+	return len(c.hidden()) > 0 && (c.asked == 0 || c.asked == 1 && now.Sub(c.endedAt) < settleTime)
+}
+
+// sawTrades takes a good read of the trade book.
+func (s *sweep) sawTrades(b trade.TradeRows) {
+	if s.over || b.Mode != s.parent.Mode {
+		return
+	}
+	for _, c := range s.closes {
+		if c.request != nil || c.endedAt.IsZero() || b.SentAt.Before(c.endedAt) {
+			continue
+		}
+		for _, l := range c.hidden() {
+			// Trades from before the list was made cannot be told from later ones.
+			if sum := tradesOf(l.row, b.Rows); sum.Valid && (l.was.Valid || sum.Decimal.IsZero()) {
+				l.trades = sum
+			}
+		}
+	}
 }
 
 // sawPosition takes a good read of the position book. It has to show what the orders of the
@@ -823,20 +916,19 @@ func (c *closeLine) sawPosition(b trade.PositionBook, mode trade.Mode, over bool
 	}
 	done := false // whether its own orders have closed it, if nothing is held
 	if c.size.Valid {
-		after := c.after()
+		after, known := c.after(), len(c.hidden()) == 0
 		done = after.IsZero()
 		fills := c.sinceMade()
 		switch {
 		case !listed && (fills != someFilled || !done):
 			return // nobody knows whether an empty book could be read
 		case !listed: // it can be, since the order book agrees, when it says so twice
-		case fills == someFilled && size.Equal(after):
-			c.settled, c.showsAt, c.flat = true, b.SentAt, done
+		case known && size.Equal(after):
+			if c.settled, c.flat = true, done; fills == someFilled {
+				c.showsAt = b.SentAt
+			}
 			return
-		case fills == perhapsFilled && size.Equal(c.size.Decimal):
-			c.settled = true
-			return
-		case between(c.size.Decimal, size, after):
+		case fills == someFilled && !size.Equal(after) && between(c.size.Decimal, size, after):
 			c.seen = decimal.NullDecimal{} // it runs behind, also when it has a part of the fills
 			return
 		}
@@ -965,7 +1057,7 @@ func (c *closeLine) asksPosition() (from time.Time, asks bool) {
 func (c *closeLine) after() decimal.Decimal {
 	size := c.size.Decimal
 	for _, l := range c.orders {
-		quantity, _ := filled(l.row)
+		quantity, _ := l.traded()
 		size = size.Add(l.row.Side.Signed(quantity.Sub(l.was.Decimal)))
 	}
 	return size
@@ -987,7 +1079,7 @@ func (c *closeLine) evens() bool {
 	o := c.request.orders[0]
 	quantity, known := filled(o.row)
 	known = known || c.request.State != Accepted // then it has traded nothing
-	return known && c.size.Valid && c.sinceMade() != perhapsFilled && c.after().Add(o.Side.Signed(quantity)).IsZero()
+	return known && c.size.Valid && len(c.hidden()) == 0 && c.after().Add(o.Side.Signed(quantity)).IsZero()
 }
 
 // ---------------------------------------------------------------------------

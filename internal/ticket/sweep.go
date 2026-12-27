@@ -319,6 +319,7 @@ type sweep struct {
 type sweepLine struct {
 	row     trade.OrderRow
 	was     decimal.NullDecimal // for a CloseAll: how much was filled when the list was made
+	trades  decimal.NullDecimal // the same by the trade book when it had ended, if the order book is silent
 	begun   bool
 	request *sentRequest // the cancel for it, or nil. It can be one that the trader sent beside it
 	// skipped is why no cancel is sent for it, private when the server said so.
