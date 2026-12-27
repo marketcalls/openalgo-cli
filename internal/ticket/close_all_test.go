@@ -458,7 +458,9 @@ func TestTheWarningsOfCloseAll(t *testing.T) {
 			"1 position has open orders of its own. They are cancelled first."},
 		"no orders": {trade.ModeLive, []trade.NewOrder{longCall}, nil, nil, WarnGap, 0, ""},
 		"an order on another contract": {trade.ModeLive, []trade.NewOrder{longCall}, []trade.NewOrder{shareStop, putStop}, nil, WarnOthersOpen, LevelWarning,
-			"2 open orders on other contracts stay, and can open a new position. Cancel them afterwards."},
+			"2 open orders on other contracts or products stay, and can open a new position. Cancel them afterwards."},
+		"an order on the same contract with another product": {trade.ModeLive, []trade.NewOrder{longCall}, []trade.NewOrder{buying(selling, on(contract, market.ProductMIS, "130"), priced(trade.PriceStopMarket, "0", "80"))}, nil, WarnOthersOpen, LevelWarning,
+			"1 open order on another contract or product stays, and can open a new position. Cancel it afterwards."},
 		"an empty order book": {trade.ModeLive, nil, nil, func(b *bench) {
 			b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = true })
 			b.hold(longCall)

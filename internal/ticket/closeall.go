@@ -381,7 +381,7 @@ func (w *warner) closingAll(all CloseAll) {
 	}
 	if others > 0 {
 		w.warn(WarnOthersOpen, LevelWarning, "%s, and can open a new position. Cancel %s afterwards.",
-			some(others, "open order on another contract stays", "open orders on other contracts stay"), oneOr(others, "it", "them"))
+			some(others, "open order on another contract or product stays", "open orders on other contracts or products stay"), oneOr(others, "it", "them"))
 	}
 	if w.sweep.emptyOrders {
 		w.warn(WarnEmptyBook, LevelWarning, "The order book is empty. Some brokers also answer that when it could not be read. Look at your broker first if one of these positions has a stop.")

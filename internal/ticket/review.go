@@ -193,7 +193,8 @@ const (
 	// WarnGap (warning, for closing all): positions have open orders of their own, which are
 	// cancelled first.
 	WarnGap WarningKind = "gap"
-	// WarnOthersOpen (warning, for closing all): open orders on other contracts stay, and can
+	// WarnOthersOpen (warning, for closing all): open orders on other contracts, or on another
+	// product of the same one, stay and can
 	// open a new position.
 	WarnOthersOpen WarningKind = "others_open"
 	// WarnEmptyBook (warning, for closing all): the order book lists nothing at all, which
