@@ -105,36 +105,28 @@ func TestJournalThatCannotBeWritten(t *testing.T) {
 // perhaps a second time.
 func TestNoOrderLeavesLongAfterConfirm(t *testing.T) {
 	for _, slow := range []time.Duration{1100 * time.Millisecond, 5 * time.Second, time.Minute} {
-		for _, closes := range []bool{false, true} {
-			t.Run(fmt.Sprintf("a write takes %s, close %t", slow, closes), func(t *testing.T) {
-				onBench(t, options{journal: &memoryJournal{slow: slow}}, func(b *bench) {
-					held := b.own(contract, market.ProductNRML, trade.Buy, "130")
-					request := Request(market130())
-					if closes {
-						request = Close{held}
-					}
-					id := b.send(request)
-					if r := b.report(id); r.State != Sending {
-						t.Errorf("got %+v", r)
-					}
-					r := b.expect(id, NotSent, 1100*time.Millisecond)
-					if !strings.Contains(r.Text, "the disk did not answer within a second") {
-						t.Errorf("got %q", r.Text)
-					}
-					b.wait(3 * slow)
-					if r := b.report(id); r.State != NotSent {
-						t.Errorf("later it is %+v", r)
-					}
-					b.requests("/placeorder", 0)
-					b.requests("/placesmartorder", 0)
-					b.journal.mu.Lock()
-					defer b.journal.mu.Unlock()
-					if len(b.journal.entries) != 0 || b.journal.writes != 2 {
-						t.Errorf("after %d writes the journal has %+v", b.journal.writes, b.journal.entries)
-					}
-				})
+		t.Run(fmt.Sprintf("a write takes %s", slow), func(t *testing.T) {
+			onBench(t, options{journal: &memoryJournal{slow: slow}}, func(b *bench) {
+				id := b.send(market130())
+				if r := b.report(id); r.State != Sending {
+					t.Errorf("got %+v", r)
+				}
+				r := b.expect(id, NotSent, 1100*time.Millisecond)
+				if !strings.Contains(r.Text, "the disk did not answer within a second") {
+					t.Errorf("got %q", r.Text)
+				}
+				b.wait(3 * slow)
+				if r := b.report(id); r.State != NotSent {
+					t.Errorf("later it is %+v", r)
+				}
+				b.requests("/placeorder", 0)
+				b.journal.mu.Lock()
+				defer b.journal.mu.Unlock()
+				if len(b.journal.entries) != 0 || b.journal.writes != 2 {
+					t.Errorf("after %d writes the journal has %+v", b.journal.writes, b.journal.entries)
+				}
 			})
-		}
+		})
 	}
 	t.Run("a write that is only slow", func(t *testing.T) {
 		onBench(t, options{journal: &memoryJournal{slow: 900 * time.Millisecond}}, func(b *bench) {
@@ -171,6 +163,53 @@ func TestNoOrderLeavesLongAfterConfirm(t *testing.T) {
 			b.requests("/splitorder", 0)
 		})
 	})
+}
+
+// A position that nobody can close is worse than a request that is forgotten, so a full, a
+// read-only and a slow disk hold back no close.
+func TestACloseNeedsNoDisk(t *testing.T) {
+	for name, journal := range map[string]func() *memoryJournal{
+		"a full disk": func() *memoryJournal { return &memoryJournal{fail: errors.New("disk full")} },
+		"a slow disk": func() *memoryJournal { return &memoryJournal{slow: 1500 * time.Millisecond} },
+		"a dead disk": func() *memoryJournal { return &memoryJournal{slow: time.Minute} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Run("a close", func(t *testing.T) {
+				onBench(t, options{journal: journal()}, func(b *bench) {
+					id := b.send(Close{b.own(contract, market.ProductNRML, trade.Buy, "130")})
+					b.expect(id, Accepted, 1600*time.Millisecond)
+					b.wait(3 * time.Second)
+					b.requests("/placesmartorder", 1)
+					if held := b.server.Position(trade.ModeLive, contract, market.ProductNRML).Quantity; !held.IsZero() {
+						t.Errorf("%s are still held", held)
+					}
+				})
+			})
+			t.Run("a close in pieces", func(t *testing.T) {
+				onBench(t, options{journal: journal()}, func(b *bench) {
+					split, _ := ClosePieces(b.ownTooMuch(), b.desk.Snapshot().Instruments[contract])
+					b.expect(b.send(split), Accepted, 1600*time.Millisecond)
+					b.requests("/splitorder", 1)
+				})
+			})
+		})
+	}
+	for name, tt := range map[string]struct {
+		r    sentRequest
+		want bool
+	}{
+		"a stop of a run":  {sentRequest{Report: Report{Request: StopStrategy{}}}, true},
+		"a cancel":         {sentRequest{Report: Report{Request: Cancel{}}}, true},
+		"pieces that open": {sentRequest{Report: Report{Request: PlaceSplit{}}}, false},
+		"an order":         {sentRequest{Report: Report{Request: Place{}}}, false},
+		"a change":         {sentRequest{Report: Report{Request: Modify{}}}, false},
+		"a standing order": {sentRequest{Report: Report{Request: PlaceGTT{}}}, false},
+		"a start of a run": {sentRequest{Report: Report{Request: StartStrategy{}}}, false},
+	} {
+		if got := endsRisk(&tt.r); got != tt.want {
+			t.Errorf("%s: got %t", name, got)
+		}
+	}
 }
 
 // slowPositions never gets an answer about the positions once it hangs.

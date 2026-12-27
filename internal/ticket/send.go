@@ -75,11 +75,22 @@ func (e *engine) writeDown(r *sentRequest) string {
 	case <-time.After(saveTime):
 		problem = "the disk did not answer within a second"
 	}
-	switch r.Request.(type) {
-	case Cancel, CancelGTT:
-		return "" // it places nothing, and the order that it is about is the greater risk
+	if endsRisk(r) {
+		return "" // what it ends is a greater risk than a request that this program forgets
 	}
 	return "it could not be written down on this computer first: " + problem
+}
+
+// endsRisk reports whether a request only takes something away: an order or a position.
+// It opens nothing, also when it is sent later than it was confirmed.
+func endsRisk(r *sentRequest) bool {
+	switch r.Request.(type) {
+	case Cancel, CancelGTT, Close, StopStrategy:
+		return true
+	case PlaceSplit:
+		return r.closing // stillFits reads the position before they leave
+	}
+	return false
 }
 
 // lastLook returns why a confirmed request must not leave after all, or "".

@@ -142,8 +142,8 @@ type Snapshot struct {
 	// last time, the newest first.
 	Reports []Report
 	// JournalProblem is why the journal cannot be written, or "". While that lasts
-	// nothing but a cancel leaves; the screen must say that an unknown one from before
-	// would be forgotten if the program ended now.
+	// only what takes away an order or a position leaves; the screen must say so, and that
+	// an unknown one from before would be forgotten if the program ended now.
 	JournalProblem string
 	// Switch is the last change of the mode from this window, or nil.
 	Switch *ModeSwitch

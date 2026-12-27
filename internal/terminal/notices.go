@@ -92,7 +92,7 @@ func (m *shell) notices(f Frame) (list []notice) {
 		add(notice{id: ringID(a), text: ringText(f, a), alert: a.ID, level: ticket.LevelWarning})
 	}
 	if problem := f.Tickets.JournalProblem; problem != "" {
-		add(notice{id: "journal", level: ticket.LevelWarning, text: "An order without an answer would be forgotten if this program ended: " + Flat(problem)})
+		add(notice{id: "journal", level: ticket.LevelWarning, text: "New orders are not sent now, only cancels and closes, and one without an answer would be forgotten if this program ended: " + Flat(problem)})
 	}
 	for _, file := range []struct{ name, problem, private string }{
 		{"settings", m.cfg.Prefs.Problem(), "The settings file could not be read or saved. More is said here while the figures are shown."},

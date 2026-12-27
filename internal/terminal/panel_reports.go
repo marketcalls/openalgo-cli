@@ -104,7 +104,7 @@ func (p *reportsPanel) View(f Frame) string {
 func (p *reportsPanel) lines(f Frame) []reportsLine {
 	var lines []reportsLine
 	if problem := f.Tickets.JournalProblem; problem != "" {
-		text := "An order without a certain outcome would be forgotten if the program ended now: " + Flat(problem)
+		text := "New orders are not sent now, only cancels and closes, and one without an answer would be forgotten if this program ended: " + Flat(problem)
 		for _, line := range sheetWrap(text, f.Width) {
 			lines = append(lines, reportsLine{f.Theme.Warn.Render(line), -1})
 		}
