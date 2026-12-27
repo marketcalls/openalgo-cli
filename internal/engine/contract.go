@@ -258,11 +258,12 @@ func (a *contract) behind() bool {
 }
 
 // shows notes which filled entries a size in the position book includes. After a
-// close that is not certain: an old size can be larger than the new one.
+// close that is not certain: an old size can be larger than the new one. It says nothing
+// about an order of which nobody knows yet that it has filled.
 func (a *contract) shows(size decimal.Decimal) {
 	total := a.base
 	for _, o := range slices.Concat(a.booked, a.orders) {
-		if o.phase != phaseEnded {
+		if o.phase != phaseEnded || o.signedFill().IsZero() {
 			continue
 		}
 		total = total.Add(o.signedFill())

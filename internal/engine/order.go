@@ -624,6 +624,7 @@ func (c *core) count(a *contract, o *order) {
 	c.firedAlone(a, o)
 	a.orders = slices.DeleteFunc(a.orders, func(other *order) bool { return other == o })
 	a.booked = append(a.booked, o)
+	o.inBook = false // the book may have shown a part of it only
 	c.sayFilled(a, o)
 	fill := o.signedFill()
 	a.fills = a.fills.Add(fill)
