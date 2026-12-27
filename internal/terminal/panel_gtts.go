@@ -70,8 +70,14 @@ func (p *gttsPanel) Actions() []Action {
 		}
 		return true, ""
 	}
+	even := func(f Frame) (bool, string) {
+		if g, _ := p.picked(f); ticket.Uneven(g) {
+			return false, ticket.ErrUneven.Error()
+		}
+		return alive(f)
+	}
 	actions := []Action{
-		{ID: "gtts.modify", Name: "Change the standing order", Short: "change", Keys: []string{"m"}, Ready: alive, Run: func(h Host, f Frame) {
+		{ID: "gtts.modify", Name: "Change the standing order", Short: "change", Keys: []string{"m"}, Ready: even, Run: func(h Host, f Frame) {
 			if g, ok := p.picked(f); ok {
 				h.Ticket(ticket.ModifyGTT{Was: g, Order: gttsOrder(f, g)})
 			}
@@ -166,15 +172,13 @@ func (p *gttsPanel) View(f Frame) string {
 // gttsCells writes both sides of a pair in one row, the lower one first.
 func gttsCells(f Frame, g trade.GTT) []sheetCell {
 	in := sheetInstrument(f, g.Ref)
-	var side trade.Side
-	var product market.Product
-	var triggers, limits []string
-	quantity := decimal.Zero
+	var triggers, sides, quantities, limits, products []string
 	for _, trigger := range g.Triggers {
 		triggers = append(triggers, sheetPrice(in, trigger))
 	}
 	for _, leg := range g.Legs {
-		side, product, quantity = leg.Side, leg.Product, leg.Quantity
+		sides, products = append(sides, string(leg.Side)), append(products, string(leg.Product))
+		quantities = append(quantities, sheetHeld(f, leg.Quantity, func(d decimal.Decimal) string { return sheetQuantity(g.Ref, d) }))
 		limit := sheetPrice(in, leg.Price)
 		if leg.PriceType == trade.PriceMarket {
 			limit = string(leg.PriceType)
@@ -194,6 +198,12 @@ func gttsCells(f Frame, g trade.GTT) []sheetCell {
 		}
 		return strings.Join(texts, " | ")
 	}
+	// What both sides of a pair have is written once.
+	each := func(texts []string) string { return join(slices.Compact(texts)) }
+	side := sheetCell{text: each(sides)}
+	if len(g.Legs) > 0 && side.text == string(g.Legs[0].Side) {
+		side = sheetSide(f, g.Legs[0].Side)
+	}
 	expires := Flat(g.Expires)
 	if expires == "" {
 		expires = Unknown
@@ -201,11 +211,11 @@ func gttsCells(f Frame, g trade.GTT) []sheetCell {
 	return []sheetCell{
 		{text: Flat(g.Symbol)},
 		{text: kind},
-		sheetSide(f, side),
-		{text: sheetHeld(f, quantity, func(d decimal.Decimal) string { return sheetQuantity(g.Ref, d) })},
+		side,
+		{text: each(quantities)},
 		{text: join(triggers)},
 		{text: join(limits)},
-		{text: string(product)},
+		{text: each(products)},
 		{text: Flat(g.Exchange), style: &f.Theme.Dim},
 		{Flat(g.Status), style},
 		{text: expires},

@@ -47,7 +47,7 @@ type PlaceSplit struct {
 type PlaceGTT struct{ Order trade.NewGTT }
 
 // ModifyGTT replaces prices and quantity of a standing order. Contract, side,
-// product and kind must be those of Was. It is refused like Modify.
+// product and kind must be those of Was. It is refused like Modify, and for an Uneven one.
 type ModifyGTT struct {
 	Was   trade.GTT
 	Order trade.NewGTT

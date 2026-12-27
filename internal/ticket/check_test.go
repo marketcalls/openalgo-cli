@@ -42,6 +42,20 @@ func TestCheck(t *testing.T) {
 	changeGTT := func(changes ...func(*trade.NewGTT)) ModifyGTT {
 		return ModifyGTT{Was: single(), Order: standing(changes...)}
 	}
+	// Only the higher trigger of the pair is changed.
+	changePair := func(was trade.GTT) ModifyGTT {
+		leg := was.Legs[0]
+		return ModifyGTT{Was: was, Order: trade.NewGTT{
+			Ref: was.Ref, Kind: was.Kind, Product: leg.Product, Side: leg.Side, Quantity: leg.Quantity, PriceType: leg.PriceType,
+			Below: trade.GTTTrigger{Trigger: was.Triggers[0], Limit: leg.Price}, Above: trade.GTTTrigger{Trigger: d("91"), Limit: d("91.5")},
+		}}
+	}
+	uneven := func(change func(*trade.GTTLeg)) trade.GTT {
+		row := pair()
+		change(&row.Legs[1])
+		return row
+	}
+	with := func(row trade.GTT) func(*desk.Snapshot) { return func(s *desk.Snapshot) { s.GTTs.Rows[1] = row } }
 	legs := func(refs ...market.Ref) PlaceBasket {
 		var basket PlaceBasket
 		for _, ref := range refs {
@@ -174,6 +188,12 @@ func TestCheck(t *testing.T) {
 		"another standing contract":       {request: changeGTT(func(o *trade.NewGTT) { o.Ref, o.Below = put, trade.GTTTrigger{Trigger: d("70"), Limit: d("70")} }), field: FieldContract, want: "cannot be changed"},
 		"another standing side":           {request: changeGTT(func(o *trade.NewGTT) { o.Side = trade.Buy }), field: FieldSide, want: "cannot be changed"},
 		"another standing product":        {request: changeGTT(func(o *trade.NewGTT) { o.Product = market.ProductCNC }), desk: func(s *desk.Snapshot) {}, field: FieldProduct, want: "cannot be changed"},
+		"a standing pair changed":         {request: changePair(pair())},
+		"a pair of two quantities":        {request: changePair(uneven(func(leg *trade.GTTLeg) { leg.Quantity = d("130") })), desk: with(uneven(func(leg *trade.GTTLeg) { leg.Quantity = d("130") })), want: "the two sides of this standing order differ"},
+		"a pair of two sides":             {request: changePair(pair()), desk: with(uneven(func(leg *trade.GTTLeg) { leg.Side = trade.Sell })), want: "the two sides of this standing order differ"},
+		"a pair of two products":          {request: changePair(pair()), desk: with(uneven(func(leg *trade.GTTLeg) { leg.Product = market.ProductCNC })), want: "the two sides of this standing order differ"},
+		"a pair of two types":             {request: changePair(pair()), desk: with(uneven(func(leg *trade.GTTLeg) { leg.PriceType = trade.PriceMarket })), want: "the two sides of this standing order differ"},
+		"a cancel of an uneven pair":      {request: CancelGTT{pair()}, desk: with(uneven(func(leg *trade.GTTLeg) { leg.Quantity = d("130") }))},
 		"another standing kind":           {request: changeGTT(both), want: "one trigger cannot get a second"},
 		"another standing quantity since": {request: changeGTT(func(o *trade.NewGTT) { o.Below.Trigger = d("91") }), desk: func(s *desk.Snapshot) { s.GTTs.Rows[0].Legs[0].Quantity = d("195") }, want: "it was 65 at 89.00 with trigger 90.00 and is 195 at 89.00 with trigger 90.00 now"},
 		"another standing trigger since":  {request: changeGTT(func(o *trade.NewGTT) { o.Below.Trigger = d("91") }), desk: func(s *desk.Snapshot) { s.GTTs.Rows[0].Triggers[0] = d("85") }, want: "with trigger 85.00 now"},

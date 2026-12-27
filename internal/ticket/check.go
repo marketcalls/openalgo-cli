@@ -1,6 +1,7 @@
 package ticket
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -392,6 +393,10 @@ func (c *checks) modifyStanding(r ModifyGTT) {
 		c.add(FieldContract, "the contract of a standing order cannot be changed")
 		return
 	}
+	if Uneven(now) {
+		c.add(FieldNone, "%s", ErrUneven)
+		return
+	}
 	if len(now.Legs) > 0 {
 		switch leg := now.Legs[0]; {
 		case o.Side != leg.Side:
@@ -414,6 +419,19 @@ func (c *checks) modifyStanding(r ModifyGTT) {
 	default:
 		c.standing(o)
 	}
+}
+
+// ErrUneven is why a standing order whose sides differ is not changed. Its text is for the
+// trader.
+var ErrUneven = errors.New("the two sides of this standing order differ, and a change from here would make them alike: change it where it was made, or cancel it and leave a new one")
+
+// Uneven reports whether the sides of a standing order differ in more than their prices.
+// A change has one side, quantity, product and price type for all of them.
+func Uneven(g trade.GTT) bool {
+	return slices.ContainsFunc(g.Legs, func(leg trade.GTTLeg) bool {
+		first := g.Legs[0]
+		return leg.Side != first.Side || !leg.Quantity.Equal(first.Quantity) || leg.Product != first.Product || leg.PriceType != first.PriceType
+	})
 }
 
 // unchangedStanding is like sameOrder.

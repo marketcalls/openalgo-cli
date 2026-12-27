@@ -265,6 +265,30 @@ func TestGTTs(t *testing.T) {
 	wants(t, h.view(), "no standing orders")
 }
 
+// A change has one quantity for both sides, so it would make a pair of two different ones
+// alike. Both are shown, and the pair is not changed from here.
+func TestGTTsOfAPairWithTwoSides(t *testing.T) {
+	f := sampleFrame(118, 12, false)
+	pair := trade.GTT{ID: "pair", Status: "active", Active: true, Ref: sampleStock, Kind: trade.GTTPair, Triggers: []decimal.Decimal{dec("1400"), dec("1600")}, Legs: []trade.GTTLeg{
+		{Side: trade.Sell, Quantity: dec("65"), Price: dec("1399"), PriceType: trade.PriceLimit, Product: market.ProductCNC},
+		{Side: trade.Sell, Quantity: dec("130"), Price: dec("1599"), PriceType: trade.PriceLimit, Product: market.ProductCNC},
+	}}
+	f.Desk.GTTs.Rows = []trade.GTT{pair}
+	h := newHand(t, &gttsPanel{}, f)
+	wants(t, h.view(), "65 | 130", "SELL")
+	lacks(t, h.view(), "SELL | SELL", "CNC | CNC")
+	if _, changed, why := h.requests("m"); len(changed) != 0 || !strings.Contains(why, "the two sides of this standing order differ") {
+		t.Errorf("m opens %+v (%s)", changed, why)
+	}
+	if reviewed, _, _ := h.requests("x"); len(reviewed) != 1 {
+		t.Errorf("x cancels %+v", reviewed)
+	}
+	pair.Legs[1].Side, pair.Legs[1].Product = trade.Buy, market.ProductNRML
+	wants(t, h.view(), "SELL | BUY", "CNC | NRML")
+	h.f.Private = true
+	lacks(t, h.view(), "65 | 130")
+}
+
 // A new standing order is never quietly for the row when another symbol was found
 // since, nor the other way round.
 func TestANewStandingOrderAsksForWhichSymbol(t *testing.T) {
