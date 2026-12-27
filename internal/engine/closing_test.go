@@ -492,6 +492,26 @@ func TestUnknownPieceIsNeverSentAgain(t *testing.T) {
 	b.wantHeld(call, 0)
 }
 
+// Nothing but the position shows that the piece was sold. When the trader presses x again,
+// another one of that size would sell more than there is. Seed 507862 of the random
+// sessions found this.
+func TestUnknownPieceThatThePositionShows(t *testing.T) {
+	b := newBench(t)
+	b.server.elsewhere(call, 2600)
+	b.wait(4)
+	b.next(fate{reject: true, reason: "quantity above the limit"}, fate{unknown: true, unlisted: true, noPush: true})
+	b.close(call)
+	b.answer(AskCloseElsewhere, AnswerYes)
+	b.wait(10)
+	b.wantHeld(call, 845)
+	b.wantAlarm(AlarmExitUnknown)
+	b.close(call)
+	b.wait(10)
+	b.wantSent("close CLOSE", "piece SELL 1755", "close CLOSE")
+	b.wantHeld(call, 0)
+	b.wantNoAlarm()
+}
+
 func TestSmallRejectedPositionIsNotCutIntoPieces(t *testing.T) {
 	b := newBench(t)
 	b.open()
