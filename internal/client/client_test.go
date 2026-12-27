@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -647,6 +648,75 @@ func TestWriteFailuresPinned(t *testing.T) {
 				t.Errorf("attempts = %d, want 1", got)
 			}
 		})
+	}
+}
+
+// A 200 is no answer when it does not come from OpenAlgo or is cut off: an order that
+// nobody confirmed must not look placed.
+func TestWriteNeedsAnAnswerFromOpenAlgo(t *testing.T) {
+	tests := []struct{ name, body, want string }{
+		{"login page", "<!DOCTYPE html><html><title>Sign in</title></html>", "web page"},
+		{"empty", "", "empty"},
+		{"only a line break", "\n", "empty"},
+		{"cut off", `{"status":"success","orderid":"25040`, "orderid"},
+		{"text", "Welcome to the hotel\x1b[2J network", "Welcome to the hotel[2J network"},
+		{"a list", `[]`, "[]"},
+		{"no status", `{"orderid":"1"}`, `{"orderid":"1"}`},
+		{"no word of success", `{"status":"ok"}`, `{"status":"ok"}`},
+		{"echoes the key", testKey, "[REDACTED]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				attempts.Add(1)
+				_, _ = w.Write([]byte(tt.body))
+			})
+			for name, send := range map[string]func(string, string, url.Values, any) (json.RawMessage, error){"order list": c.DoWrite, "channel": c.DoNotify} {
+				attempts.Store(0)
+				_, err := send("POST", "/placeorder", nil, nil)
+				apiErr, ok := err.(*APIError)
+				if !ok || !strings.HasPrefix(apiErr.Message, "outcome unknown: ") || !strings.Contains(apiErr.Message, tt.want) {
+					t.Fatalf("got %T %v, want outcome unknown with %q", err, err, tt.want)
+				}
+				if !strings.Contains(apiErr.Hint(), name) || apiErr.ExitCode() != ExitAPIError || attempts.Load() != 1 {
+					t.Errorf("hint = %q, exit code %d, %d attempts", apiErr.Hint(), apiErr.ExitCode(), attempts.Load())
+				}
+			}
+		})
+	}
+
+	for _, body := range []string{`{"status":"success","orderid":"1"}`, `{"status":"success","data":{"pnl":NaN}}`} {
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) })
+		if got, err := c.DoWrite("POST", "/placeorder", nil, nil); err != nil || string(got) != body {
+			t.Errorf("%s: got %s, %v", body, got, err)
+		}
+	}
+}
+
+// A login page is no list of positions either, and an empty reply is no empty list.
+func TestReadNeedsAnAnswer(t *testing.T) {
+	const page = "<html><title>Sign in</title></html>"
+	for _, tt := range []struct {
+		path, body, want string // want is empty when the reply is passed on
+	}{
+		{"/positionbook", page, "web page"},
+		{"/positionbook", "", "empty"},
+		{"/portfolio/tearsheet", page, ""},
+		{"/instruments", "symbol,exchange\n", ""},
+	} {
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(tt.body)) })
+		got, err := c.Post(tt.path, nil)
+		if tt.want == "" {
+			if err != nil || string(got) != tt.body {
+				t.Errorf("%s: got %q, %v", tt.path, got, err)
+			}
+			continue
+		}
+		apiErr, ok := err.(*APIError)
+		if !ok || !strings.Contains(apiErr.Message, tt.want) || strings.Contains(apiErr.Message, "unknown") || !strings.Contains(apiErr.Hint(), "openalgo doctor") {
+			t.Errorf("%s %q: got %T %v", tt.path, tt.body, err, err)
+		}
 	}
 }
 

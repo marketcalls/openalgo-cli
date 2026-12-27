@@ -24,6 +24,7 @@ import (
 
 	"github.com/marketcalls/openalgo-cli/internal/config"
 	"github.com/marketcalls/openalgo-cli/internal/useragent"
+	"github.com/marketcalls/openalgo-cli/internal/wire"
 )
 
 const (
@@ -70,6 +71,9 @@ type APIError struct {
 	// timedOut is true when the server was reached but its reply was not
 	// complete before the timeout.
 	timedOut bool
+	// notAnswered is true when a reply with a 2xx status did not come from OpenAlgo
+	// or arrived in part, so it says nothing about the request.
+	notAnswered bool
 }
 
 // NewError builds an APIError that did not come from an HTTP response, such
@@ -218,7 +222,7 @@ func (c *Client) request(method, reqURL string, params url.Values, body any, kin
 
 	var lastErr error
 	for attempt := range maxRetries {
-		result, err := c.do(method, reqURL, payload)
+		result, err := c.do(method, reqURL, payload, kind)
 		if err == nil {
 			return result, nil
 		}
@@ -400,17 +404,17 @@ func refusedByOpenAlgo(e *APIError) bool {
 // markOutcomeUnknown rewrites the error for a write whose outcome cannot be
 // known: the connection failed after the request may have been sent (timeout,
 // reset, EOF), the server or a gateway in front of it answered 408 or 5xx, or the
-// reply was a redirect, which OpenAlgo also sends after an error of its own. A 500
-// is no better than a 502: OpenAlgo answers it for every exception, also when the
-// broker took the order and its answer got lost. Dial and DNS failures keep their
-// "could not reach" wording since nothing was sent.
+// reply was not OpenAlgo's, was cut off, or was a redirect, which OpenAlgo also sends
+// after an error of its own. A 500 is no better than a 502: OpenAlgo answers it for
+// every exception, also when the broker took the order and its answer got lost. Dial
+// and DNS failures keep their "could not reach" wording since nothing was sent.
 func markOutcomeUnknown(e *APIError) {
 	switch {
 	case e.transport && !e.unsent:
 		e.Message = "outcome unknown: " + strings.TrimPrefix(e.Message, "could not reach ")
 	case e.StatusCode == http.StatusRequestTimeout, e.StatusCode >= 500 && !refusedByOpenAlgo(e):
 		e.Message = "outcome unknown: " + e.Message
-	case isRedirect(e.StatusCode):
+	case e.notAnswered, isRedirect(e.StatusCode):
 		e.Message = "outcome unknown: " + e.Message + ". Nothing was confirmed"
 		e.hint = outcomeUnknownHint(e.Path) + " " + e.hint
 		return
@@ -427,7 +431,7 @@ func markNotifyFailure(e *APIError) {
 	switch {
 	case e.transport && !e.unsent:
 		e.Message = "outcome unknown: " + strings.TrimPrefix(e.Message, "could not reach ")
-	case isRedirect(e.StatusCode), e.StatusCode >= 500 && !e.envelope:
+	case e.notAnswered, isRedirect(e.StatusCode), e.StatusCode >= 500 && !e.envelope:
 		e.Message = "outcome unknown: " + e.Message
 	case e.StatusCode >= 500:
 		e.hint = "OpenAlgo reported that the message was not delivered. If the service did not answer in time, the message can still have arrived: check the channel before sending it again. Otherwise check the channel's settings in the OpenAlgo dashboard."
@@ -459,7 +463,7 @@ func retryDelay(apiErr *APIError, attempt int) time.Duration {
 	return base + jitter
 }
 
-func (c *Client) do(method, reqURL string, payload []byte) (json.RawMessage, error) {
+func (c *Client) do(method, reqURL string, payload []byte, kind requestKind) (json.RawMessage, error) {
 	start := time.Now()
 
 	var bodyReader io.Reader
@@ -582,11 +586,63 @@ func (c *Client) do(method, reqURL string, payload []byte) (json.RawMessage, err
 		return nil, &APIError{StatusCode: resp.StatusCode, Status: "error", Message: msg, Method: method, Path: path, envelope: true}
 	}
 
+	if problem := notAnAnswer(kind, path, respBody); problem != "" {
+		return nil, &APIError{StatusCode: resp.StatusCode, Message: c.scrub(problem), Method: method, Path: path, hint: notAnsweredHint, notAnswered: true}
+	}
+
 	if len(respBody) == 0 {
 		return nil, nil
 	}
 
 	return json.RawMessage(respBody), nil
+}
+
+const notAnsweredHint = "Something other than OpenAlgo can have answered, such as a login page or a proxy. Verify the host with `openalgo doctor`: it should point at the OpenAlgo server."
+
+// webPagePath is the one operation whose reply is a web page by design.
+const webPagePath = "/portfolio/tearsheet"
+
+// notAnAnswer says what is wrong with a body that came with a 2xx status, or "". A
+// login page, a proxy and a hotel network all answer with 200, and a reply can be cut
+// off, so for a write only OpenAlgo's own word for success counts. A read can return
+// CSV or text, so there only a web page, or nothing at all, cannot be the answer.
+func notAnAnswer(kind requestKind, path string, body []byte) string {
+	page := looksLikeHTML(string(body)) && !strings.HasSuffix(path, webPagePath)
+	empty := len(bytes.TrimSpace(body)) == 0
+	if kind == readRequest || kind == rawReadRequest {
+		switch {
+		case page:
+			return "the reply is a web page, not an answer from OpenAlgo"
+		case empty && kind == readRequest:
+			return "the reply is empty"
+		}
+		return ""
+	}
+	var fields struct {
+		Status wire.Text `json:"status"`
+	}
+	err := wire.Decode(body, &fields)
+	switch {
+	case page:
+		return "the reply is a web page, not an answer from OpenAlgo"
+	case empty:
+		return "the reply is empty"
+	case err != nil:
+		return "the reply is not an answer from OpenAlgo, or only a part of one: " + excerpt(body)
+	case fields.Status != "success":
+		return "the reply does not say that it worked: " + excerpt(body)
+	}
+	return ""
+}
+
+// excerpt is the beginning of a reply in one line.
+func excerpt(body []byte) string {
+	const most = 200
+	text := []rune(wire.Line(string(body)))
+	if len(text) > most {
+		return string(text[:most]) + "..."
+	}
+	return string(text)
 }
 
 // QueuedForApproval reports whether a successful order reply means the order
@@ -704,7 +760,8 @@ func urlPath(u string) string {
 }
 
 func looksLikeHTML(s string) bool {
-	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimSpace(s)
+	s = strings.ToLower(s[:min(len(s), len("<!doctype"))]) // the rest can be a long list
 	return strings.HasPrefix(s, "<!doctype") || strings.HasPrefix(s, "<html")
 }
 

@@ -534,6 +534,33 @@ func TestNotificationFailures(t *testing.T) {
 	}
 }
 
+// A login page with status 200 must not end with exit code 0, neither for an order
+// nor for the ping that scripts use to test the connection.
+func TestWebPageIsNoAnswer(t *testing.T) {
+	const page = "<!DOCTYPE html><html><title>Sign in</title></html>"
+	tests := []struct {
+		args    []string
+		unknown bool
+	}{
+		{[]string{"order", "place", "--symbol", "SBIN", "--exchange", "NSE", "--action", "BUY", "--quantity", "1", "--product", "CNC"}, true},
+		{[]string{"api", "POST", "/placeorder", "--body", `{"symbol":"SBIN"}`}, true},
+		{[]string{"ping", "--quiet"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.args[:2], " "), func(t *testing.T) {
+			setupMockClients(t, 200, page)
+			t.Setenv("OPENALGO_HOST", apiClient.BaseURL) // api takes the host from the config
+			stdout, err := runRoot(t, tt.args...)
+			if exitCodeOf(err) != 1 || stdout != "" {
+				t.Fatalf("err = %v, stdout = %q, want exit code 1 and no output", err, stdout)
+			}
+			if got := strings.Contains(err.Error(), "outcome unknown"); got != tt.unknown {
+				t.Errorf("err = %v, outcome unknown = %v, want %v", err, got, tt.unknown)
+			}
+		})
+	}
+}
+
 func TestQueuedOrderNote(t *testing.T) {
 	const queued = `{"status":"success","message":"Order queued for approval in Action Center","mode":"semi_auto","pending_order_id":42}`
 	place := []string{"order", "place", "--symbol", "SBIN", "--exchange", "NSE", "--action", "BUY", "--quantity", "1", "--product", "CNC"}
