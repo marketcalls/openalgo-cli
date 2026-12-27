@@ -247,6 +247,9 @@ func (c *core) consider(a *contract, p *press) (result verdict, why string) {
 		if slices.ContainsFunc(flying, (*order).limited) {
 			return pressRefused, "the limit order before it is still open"
 		}
+		if c.hangs(a) {
+			return pressRefused, "the answer to the limit order before it has not come yet"
+		}
 		return pressRefused, "it waited too long, press again"
 	case p.needsScalping() && !c.on:
 		return pressRefused, "scalping is off"
@@ -281,7 +284,7 @@ func (c *core) consider(a *contract, p *press) (result verdict, why string) {
 			if p.clearing {
 				return pressRefused, "there is no position" // the limit order that was in the way filled nothing
 			}
-			if slices.ContainsFunc(flying, func(o *order) bool { return o.phase == phaseSending || o.limited() }) {
+			if slices.ContainsFunc(flying, func(o *order) bool { return o.phase == phaseSending || o.limited() }) || c.hangs(a) {
 				return pressWaits, ""
 			}
 			if c.awaitsOrders() {
@@ -304,6 +307,14 @@ func (c *core) consider(a *contract, p *press) (result verdict, why string) {
 		return c.reverse(a, p)
 	}
 	return c.reduce(a, p)
+}
+
+// hangs reports whether a limit entry can still be placed although a row of the order
+// book was taken for it: its request has not been answered.
+func (c *core) hangs(a *contract) bool {
+	return slices.ContainsFunc(c.history, func(o *order) bool {
+		return o.open && o.guessed && o.limited() && o.mode == a.mode && o.key == a.key
+	})
 }
 
 // enter sends one entry.

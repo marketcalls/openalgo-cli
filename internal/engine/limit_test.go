@@ -521,6 +521,32 @@ func TestLateReplyAfterThePositionWasForgotten(t *testing.T) {
 	}
 }
 
+// The request hangs, and the order of another program is taken for the entry. Until the
+// reply comes the own order can still be placed, so no other limit entry goes out beside
+// it. Seed 910355 of the random sessions found this.
+func TestLimitEntryWhileTheRequestBeforeItHangs(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{uplink: 25 * time.Second, noPush: true, parts: []float64{}})
+	b.wait(0.5)
+	b.server.tradedElsewhere(call, trade.Buy, 130)
+	b.until("the other order is taken for it", func() bool { return b.core.history[0].guessed })
+	b.wait(2)
+	b.close(call)
+	b.until("nothing is held", func() bool { return b.contract(call) == nil })
+	b.buy()
+	b.wait(4)
+	b.wantMessage("the answer to the limit order before it has not come yet")
+	if n := len(b.core.history); n != 2 {
+		b.fail("%d orders were sent, want the entry and the close", n)
+	}
+	b.until("the reply", func() bool { return !b.core.history[0].open })
+	b.wait(9)
+	b.wantHeld(call, 0)
+	b.buy()
+	b.wait(1)
+	b.wantHeld(call, 130)
+}
+
 func TestLimitEntryWithOddAnswers(t *testing.T) {
 	for name, f := range map[string]fate{
 		"an id that means nothing": {parts: []float64{0.5}, junkID: "x"},
