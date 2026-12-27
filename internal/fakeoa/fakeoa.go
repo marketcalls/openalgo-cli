@@ -128,6 +128,9 @@ type Feed struct {
 	BrokerDown bool // authentication works, but the broker's feed does not
 	Silent     bool // everything looks well, but nothing is sent
 	NoOrders   bool // order updates cannot be subscribed
+	// NoFirst sends nothing for a new subscription until the price changes, as brokers
+	// do that have no picture of the market to begin with.
+	NoFirst bool
 	// Apart sends quotes without bid and ask, and order books without the last
 	// price, each to those who asked for that level, as some brokers do.
 	Apart bool

@@ -326,12 +326,16 @@ func TestQuotesInOrder(t *testing.T) {
 		refs = append(refs, ref)
 		c.refs[ref] = true
 		c.prices[ref] = &price{askedAt: c.now.Add(-time.Hour - time.Duration(i)*time.Second)}
+		c.subs[stream.Subscription{Ref: ref, Level: stream.ModeQuote}] = c.now
 	}
+	// One that has left the screen a second ago comes back or is let go of. Either way a
+	// quote of it is for nobody now.
+	c.subs[stream.Subscription{Ref: refs[79], Level: stream.ModeQuote}] = c.now.Add(-time.Second)
 	c.needs.Details = refs[:1]
 	c.held = []held{{Position: trade.Position{Ref: refs[1], Quantity: decimal.NewNullDecimal(dec("1"))}}}
 	c.needs.Alerts = refs[2:3]
 	got := c.quotable()
-	if len(got) != trade.MaxQuotes || got[0] != refs[0] || got[1] != refs[1] || got[2] != refs[2] || got[3] != refs[79] || got[4] != refs[78] {
+	if len(got) != trade.MaxQuotes || got[0] != refs[0] || got[1] != refs[1] || got[2] != refs[2] || got[3] != refs[78] || got[4] != refs[77] || slices.Contains(got, refs[79]) {
 		t.Errorf("got %v", got)
 	}
 }

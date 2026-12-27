@@ -257,6 +257,9 @@ func (c *feedClient) subscribe(r feedRequest, feed Feed) {
 		results = append(results, result)
 	}
 	c.say(withID(object{"type": "subscribe", "status": status, "subscriptions": results, "message": "Subscription processing complete", "broker": "broker1"}, r.RequestID))
+	if feed.NoFirst {
+		return
+	}
 	for _, ref := range accepted {
 		c.server.publishTo(c, ref, c.server.prices[ref])
 	}

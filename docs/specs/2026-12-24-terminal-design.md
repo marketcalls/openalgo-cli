@@ -456,6 +456,12 @@ Rules that come from how the server and its brokers behave:
   the broker for each contract. Between reads, prices are live, and open interest,
   volatility and Greeks are from the last read, with their age. What is at the money
   follows the live price of the instrument the server names as the reference.
+- **A row that comes back on screen** can have a price from minutes ago. That price is dimmed,
+  has its age, and makes a review warn, until a tick or a quote has confirmed it. Rows of the
+  chain are subscribed together once they have stood still for 250 ms, or after a second
+  while they keep moving, and never late when they are in a ticket, have an alert, a chart
+  or an order book, or are held. Quotes are asked for only for what is on screen at that
+  moment, so no row waits for those the trader has scrolled past.
 - **Charts** use history once and then build candles from live prices. History is asked for
   up to today, since some brokers leave out the candles of today when the range ends later;
   only for a market that never closes is it a day more. Daily and longer
@@ -485,7 +491,7 @@ have, such as the details of a long list, one a second.
 | strategies and their runs | 5 s | on screen |
 | option chain | 10 s, or five times its last duration | on screen |
 | history for each chart | 30 s | on screen |
-| quotes for prices that stopped | 2 s, all in one request | needed |
+| quotes for prices that stopped, or that nothing has confirmed yet | 2 s, up to 50 in one request | needed, and on screen |
 | margin and charges | once for each review | a review is open |
 
 Once a workspace is filled, all together stays below two requests a second. An order never

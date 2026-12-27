@@ -151,8 +151,10 @@ type Price struct {
 	At time.Time
 	// Stale is true when Last is older than StaleAfter, its market is not known to be
 	// closed, and the price connection does not work or does not carry this
-	// instrument. Show it dimmed, and never as if it were live. A price that is only
-	// old because nobody trades is not stale: show its age.
+	// instrument, or has only just begun to: a price from before the instrument came on
+	// screen is stale until a tick or a quote confirms it. Show it dimmed, and never as if
+	// it were live. A price that is only old because nobody trades is not stale: show its
+	// age.
 	Stale bool
 	// Problem is why there is no live price, or "".
 	Problem string

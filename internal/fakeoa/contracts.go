@@ -154,6 +154,26 @@ func ContractsFrom(expiries ...market.Date) []Contract {
 	return contracts
 }
 
+// Ladder returns the calls and puts of one expiry for a long row of strikes, from the
+// lowest one up. Add the instrument that decides what is at the money.
+func Ladder(underlying, exchange string, expiry market.Date, first, step string, count int) []Contract {
+	d := decimal.RequireFromString
+	var contracts []Contract
+	for i := range count {
+		strike := d(first).Add(d(step).Mul(decimal.NewFromInt(int64(i))))
+		for _, right := range []market.Right{market.Call, market.Put} {
+			contracts = append(contracts, Contract{
+				Row: market.Row{
+					Symbol: underlying + expiry.Compact() + strike.String() + string(right), Exchange: exchange, Type: string(right),
+					Expiry: expiry.Dashed(), Strike: strike, LotSize: d("65"), TickSize: d("0.05"), FreezeQty: d("1800"),
+				},
+				Start: decimal.NewFromInt(int64(100 + i)),
+			})
+		}
+	}
+	return contracts
+}
+
 // The same option on two exchanges, from SameNames.
 var (
 	GoldCall      = market.Ref{Exchange: "MCX", Symbol: "GOLD29JAN27125500CE"}

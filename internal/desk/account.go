@@ -311,7 +311,7 @@ func (c *core) profit(h held, in market.Instrument) (profit decimal.NullDecimal,
 		return h.PnL, false
 	}
 	price := c.prices[h.Ref]
-	if price == nil || !price.Last.IsPositive() || c.stale(h.Ref, price.At) {
+	if price == nil || !price.Last.IsPositive() || c.old(h.Ref, price) {
 		return h.PnL, false
 	}
 	if !in.Multiplier.IsPositive() && c.unit[h.Ref] {

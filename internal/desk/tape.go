@@ -20,6 +20,11 @@ const (
 	maxHeld = 100
 	// depthEvery is for the totals of an order book whose levels are live.
 	depthEvery = 10 * time.Second
+	// chainSettle is how long the rows of a chain must stand still before those that are
+	// new on screen are subscribed, and chainSettleMost how long that is put off at most
+	// while they keep moving.
+	chainSettle     = 250 * time.Millisecond
+	chainSettleMost = time.Second
 )
 
 // tape is what is known about prices.
@@ -33,12 +38,18 @@ type tape struct {
 	refs   map[market.Ref]bool // those with a subscription
 	prices map[market.Ref]*price
 	depths map[market.Ref]*depth
+
+	// passing are the contracts of the chain that came on screen and are not subscribed
+	// yet. passingAt is when the first of them came, and newestAt when the last one did.
+	passing             map[market.Ref]bool
+	passingAt, newestAt time.Time
 }
 
 // price is one instrument.
 type price struct {
 	Price             // Stale and Problem are worked out for each snapshot
 	bookAt  time.Time // when Bid and Ask arrived
+	since   time.Time // when it was subscribed; see unconfirmed
 	dayAt   time.Time // when the prices of the day were asked for
 	askedAt time.Time // when a quote was last asked for
 	misses  int       // quotes in a row that had nothing for it
@@ -67,7 +78,7 @@ func (c *core) keepWatched() {
 	}
 	c.topics.tidy(c.now)
 
-	changed := c.subs.want(c.now, c.needs.Subscriptions()...)
+	changed := c.subs.want(c.now, c.settled()...)
 	want := func(ref market.Ref) {
 		if ref.Symbol != "" {
 			changed = c.subs.want(c.now, stream.Subscription{Ref: ref, Level: stream.ModeQuote}) || changed
@@ -85,6 +96,41 @@ func (c *core) keepWatched() {
 	c.works = c.feedWorks()
 }
 
+// settled returns what to subscribe for the needs of now. Contracts of the chain that are
+// new on screen wait until the rows stand still: while the trader scrolls, most of them
+// have gone again before their price could be here. Never one that the next key can trade,
+// nor one with an alert, a chart, an order book or a position.
+func (c *core) settled() []stream.Subscription {
+	held := c.heldRefs()
+	hurried := func(ref market.Ref) bool {
+		return slices.Contains(c.needs.Details, ref) || slices.Contains(c.needs.Alerts, ref) || slices.Contains(c.needs.Depth, ref) ||
+			slices.Contains(held, ref) || slices.ContainsFunc(c.needs.Charts, func(key ChartKey) bool { return key.Ref == ref })
+	}
+	var now, waiting []stream.Subscription
+	for _, sub := range c.needs.Subscriptions() {
+		if _, leg := c.chain.legs[sub.Ref]; leg && !c.refs[sub.Ref] && !hurried(sub.Ref) {
+			waiting = append(waiting, sub)
+		} else {
+			now = append(now, sub)
+		}
+	}
+	if len(c.passing) == 0 {
+		c.passingAt = c.now
+	}
+	passing := make(map[market.Ref]bool, len(waiting))
+	for _, sub := range waiting {
+		if passing[sub.Ref] = true; !c.passing[sub.Ref] {
+			c.newestAt = c.now
+		}
+	}
+	c.passing = passing // those that have gone are forgotten
+	if c.now.Sub(c.newestAt) < chainSettle && c.now.Sub(c.passingAt) < chainSettleMost {
+		return now
+	}
+	c.passing = nil
+	return append(now, waiting...)
+}
+
 // heldRefs returns the contracts of the open positions.
 func (c *core) heldRefs() []market.Ref {
 	var refs []market.Ref
@@ -97,12 +143,16 @@ func (c *core) heldRefs() []market.Ref {
 }
 
 func (c *core) subscribe() {
+	before := c.refs
 	c.refs = map[market.Ref]bool{}
 	books := map[market.Ref]bool{}
 	for sub := range c.subs {
 		c.refs[sub.Ref] = true
 		if c.prices[sub.Ref] == nil {
 			c.prices[sub.Ref] = &price{}
+		}
+		if !before[sub.Ref] {
+			c.prices[sub.Ref].since = c.now
 		}
 		if sub.Level == stream.ModeDepth {
 			books[sub.Ref] = true
@@ -163,6 +213,24 @@ func (c *core) carried(ref market.Ref) bool {
 // stale reports whether a price from this moment may be out of date.
 func (c *core) stale(ref market.Ref, at time.Time) bool {
 	return c.now.Sub(at) > StaleAfter && c.marketOf(ref.Exchange) != market.MarketClosed && !c.carried(ref)
+}
+
+// unconfirmed reports whether a price is from before its instrument was subscribed, and
+// neither a tick nor a quote has said since that it still holds. The prices of a chain are
+// kept while their rows are off the screen: one that comes back can be minutes old.
+func (c *core) unconfirmed(ref market.Ref, p *price) bool {
+	return c.refs[ref] && p.At.Before(p.since) && c.now.Sub(p.At) > StaleAfter && c.marketOf(ref.Exchange) != market.MarketClosed
+}
+
+// old reports whether the last price must not be shown or used as a live one.
+func (c *core) old(ref market.Ref, p *price) bool {
+	return c.stale(ref, p.At) || c.unconfirmed(ref, p)
+}
+
+// wantedNow reports whether an instrument is on screen or held at this moment, and does
+// not only linger. keepWatched has run in the same step.
+func (c *core) wantedNow(ref market.Ref) bool {
+	return c.subs[stream.Subscription{Ref: ref, Level: stream.ModeQuote}].Equal(c.now) || c.subs[stream.Subscription{Ref: ref, Level: stream.ModeDepth}].Equal(c.now)
 }
 
 // tick takes in one frame of the price connection.
@@ -247,7 +315,7 @@ func (c *core) pricesNow() map[market.Ref]Price {
 		if p.At.Sub(p.bookAt) > StaleAfter {
 			shown.Bid, shown.Ask = decimal.Zero, decimal.Zero // the last price moved on without them
 		}
-		shown.Stale = shown.Last.IsPositive() && c.stale(ref, p.At)
+		shown.Stale = shown.Last.IsPositive() && c.old(ref, p)
 		shown.Problem = c.priceProblem(ref, p)
 		if shown.Last.IsPositive() || shown.Bid.IsPositive() || shown.Ask.IsPositive() || shown.Close.IsPositive() || shown.Problem != "" {
 			out[ref] = shown
@@ -299,6 +367,8 @@ func (c *core) quoteAfter(ref market.Ref, p *price) time.Duration {
 		return min(QuotesEvery<<min(p.misses, 10), QuietEvery) // the server may never have one
 	case c.marketOf(ref.Exchange) != market.MarketClosed && !c.carried(ref):
 		return QuotesEvery
+	case c.unconfirmed(ref, p) && p.dayAt.Before(p.since):
+		return QuotesEvery // once there was a quote, asking on would tell nothing new
 	case p.dayAt.IsZero(), p.dayAt.Before(c.openedAt(ref.Exchange)):
 		return QuotesEvery // what is known of the day is about the one before
 	case c.marketOf(ref.Exchange) != market.MarketClosed && c.now.Sub(p.At) >= quiet:
@@ -309,7 +379,7 @@ func (c *core) quoteAfter(ref market.Ref, p *price) time.Duration {
 
 // quotable returns the instruments to ask a quote for, the most important first:
 // what a ticket is about, what is held, what an alert waits for, and then the one
-// that has waited longest.
+// that has waited longest. What has left the screen is not asked for.
 func (c *core) quotable() []market.Ref {
 	held := c.heldRefs()
 	rank := func(ref market.Ref) int {
@@ -325,7 +395,7 @@ func (c *core) quotable() []market.Ref {
 	}
 	var due []market.Ref
 	for ref := range c.refs {
-		if p := c.prices[ref]; c.now.Sub(p.askedAt) >= c.quoteAfter(ref, p) {
+		if p := c.prices[ref]; c.wantedNow(ref) && c.now.Sub(p.askedAt) >= c.quoteAfter(ref, p) {
 			due = append(due, ref)
 		}
 	}
@@ -344,9 +414,8 @@ func (c *core) readQuotes() {
 	if len(refs) == 0 {
 		return
 	}
-	// One that was never asked for has just come on screen and does not wait for the
-	// next round.
-	if slices.ContainsFunc(refs, func(ref market.Ref) bool { return c.prices[ref].askedAt.IsZero() }) {
+	// One that was not asked for since it came on screen does not wait for the next round.
+	if slices.ContainsFunc(refs, func(ref market.Ref) bool { return c.prices[ref].askedAt.Before(c.prices[ref].since) }) {
 		j.next = latest(j.sent.Add(refreshGap), time.Time{})
 	}
 	if !c.due(j) {
