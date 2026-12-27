@@ -63,8 +63,9 @@ var chainGreeks = []chainColumn{
 }
 
 const (
-	chainBid = "BID"
-	chainAsk = "ASK"
+	chainBid  = "BID"
+	chainAsk  = "ASK"
+	chainLots = "LOTS" // what is held
 )
 
 // How many strikes the keys can show on each side of the money, and by how many they
@@ -110,6 +111,52 @@ func chainCount(title string, of func(Frame, *desk.ChainLeg) decimal.NullDecimal
 		}),
 		short: written(func(_ *desk.ChainLeg, n decimal.Decimal) string { return chart.Compact(n) }),
 	}
+}
+
+// chainNet adds up what is held of a contract in all products. Its own positions can add
+// up to zero: held tells that from having none.
+func chainNet(f Frame, ref market.Ref) (net decimal.NullDecimal, held bool) {
+	net.Valid = true
+	for _, row := range f.Desk.Positions.Rows {
+		if row.Ref == ref && positionsOpen(row) {
+			held = true
+			net.Valid = net.Valid && row.Quantity.Valid
+			net.Decimal = net.Decimal.Add(row.Quantity.Decimal)
+		}
+	}
+	return net, held
+}
+
+// chainHeld writes how many lots are held of a contract, such as "+2" or "-1", and what
+// says so in one cell: L for long and S for short. Both are "" when none is held.
+func chainHeld(f Frame, leg *desk.ChainLeg) (lots, letter string) {
+	if leg == nil {
+		return "", ""
+	}
+	net, held := chainNet(f, leg.Instrument.Ref)
+	if !held {
+		return "", ""
+	}
+	letter = "?" // held, and how many is private or not known
+	lots = f.Held(net, func(q decimal.Decimal) string {
+		sign := ""
+		switch q.Sign() {
+		case 0:
+			letter = "0"
+			return letter
+		case 1:
+			letter, sign = "L", "+"
+		case -1:
+			letter, sign = "S", "-"
+		}
+		if lot := leg.Instrument.LotSize; lot.IsPositive() {
+			if n := q.Abs().DivRound(lot, 2); n.IsPositive() {
+				return sign + sheetQuantity(leg.Instrument.Ref, n)
+			}
+		}
+		return letter
+	})
+	return lots, letter
 }
 
 func chainGreek(places int32, of func(trade.Greeks) decimal.NullDecimal) func(Frame, *desk.ChainLeg) string {
@@ -445,6 +492,9 @@ func (p *chainPanel) foot(f Frame, chain desk.Chain) []string {
 		if age := f.ageOf(leg.Instrument.Ref, price.At, price.Stale); age != "" {
 			contract += "  " + age
 		}
+		if lots, _ := chainHeld(f, leg); lots != "" {
+			contract += "  held " + lots + " lots"
+		}
 		if leg.Greeks.Note != "" && f.Prefs.Chain.Greeks && !f.Private {
 			contract += "  no Greeks: " + Flat(leg.Greeks.Note)
 		}
@@ -496,13 +546,46 @@ type chainSheet struct {
 	puts    [][]string
 	stale   [][2]bool // the last price of the call and of the put is old
 	money   []bool
-	strike  int // the width of the strikes
-	side    int // the width of all columns of one side
+	held    [][2]string // what is held of the call and of the put
+	mark    int         // the width of its lots, or 0 for a letter in place of the bar
+	strike  int         // the width of the strikes
+	side    int         // the width of all columns of one side
 }
 
-// write formats the rows and leaves out the columns that do not fit.
+// write formats the rows, with what is held beside the strike. When there is no room for
+// the lots, a letter takes the place of the bar there, so that no column has to go.
 func (p *chainPanel) write(f Frame, chain desk.Chain, rows []desk.ChainRow) chainSheet {
-	s := chainSheet{columns: chainQuotes, strike: len("STRIKE")}
+	width := 0
+	for _, row := range chain.Rows { // all of them, so that no column moves with the rows
+		for _, leg := range []*desk.ChainLeg{row.Call, row.Put} {
+			lots, _ := chainHeld(f, leg)
+			width = max(width, lipgloss.Width(lots))
+		}
+	}
+	s := p.fit(f, chain, rows, 0)
+	if width > 0 {
+		with := p.fit(f, chain, rows, width)
+		used := 2*(sheetMargin+with.side+with.mark) + with.strike + len("| *|")
+		if len(with.columns) == len(s.columns) && used <= f.Width {
+			s = with
+		}
+	}
+	for i, row := range rows {
+		for side, leg := range []*desk.ChainLeg{row.Call, row.Put} {
+			lots, letter := chainHeld(f, leg)
+			if s.mark == 0 {
+				lots = letter
+			}
+			s.held[i][side] = lots
+		}
+	}
+	return s
+}
+
+// fit formats the rows with room for the lots held, and leaves out the columns that do
+// not fit.
+func (p *chainPanel) fit(f Frame, chain desk.Chain, rows []desk.ChainRow, mark int) chainSheet {
+	s := chainSheet{columns: chainQuotes, strike: len("STRIKE"), mark: mark, held: make([][2]string, len(rows))}
 	if f.Prefs.Chain.Greeks {
 		s.columns = chainGreeks
 	}
@@ -512,7 +595,7 @@ func (p *chainPanel) write(f Frame, chain desk.Chain, rows []desk.ChainRow) chai
 		s.strikes = append(s.strikes, strike)
 		s.money = append(s.money, row.Strike.Equal(chain.AtTheMoney))
 	}
-	room := (f.Width - 2*sheetMargin - s.strike - len("| *|")) / 2
+	room := (f.Width-2*sheetMargin-s.strike-len("| *|"))/2 - mark
 	s.widths = make([]int, len(s.columns))
 	s.calls, s.puts = make([][]string, len(rows)), make([][]string, len(rows))
 	for i, column := range s.columns {
@@ -583,9 +666,13 @@ func (s chainSheet) head(f Frame) []string {
 		titles[i] = column.title
 	}
 	middle := strings.Repeat(" ", s.strike+len("| *|"))
+	held := chainLots
+	if s.mark < len(held) {
+		held = ""
+	}
 	return []string{
-		f.Theme.Bold.Render("  " + strings.Repeat(" ", max(s.side-len("CALLS "), 0)) + "CALLS " + middle + " PUTS"),
-		f.Theme.Dim.Render("  " + s.call(titles) + "| " + Right("STRIKE", s.strike) + " |" + s.put(titles)),
+		f.Theme.Bold.Render("  " + strings.Repeat(" ", max(s.side+s.mark-len("CALLS "), 0)) + "CALLS " + middle + " PUTS"),
+		f.Theme.Dim.Render("  " + s.call(titles) + Right(held, s.mark) + "| " + Right("STRIKE", s.strike) + " |" + Left(held, s.mark) + s.put(titles)),
 	}
 }
 
@@ -607,8 +694,17 @@ func (s chainSheet) line(f Frame, i int, picked bool, right market.Right) string
 	if s.money[i] {
 		strike, star = f.Theme.Money.Render(strike+"*"), ""
 	}
-	return side(marks[call][0]+s.call(s.calls[i]), call, s.stale[i][0]) + "| " + strike + star + "|" +
-		side(s.put(s.puts[i])+marks[put][1], put, s.stale[i][1])
+	held, bars := s.held[i], [2]string{"|", "|"}
+	if s.mark == 0 {
+		for side, letter := range held {
+			if letter != "" {
+				bars[side] = f.Theme.Bold.Render(letter)
+			}
+		}
+		held = [2]string{}
+	}
+	return side(marks[call][0]+s.call(s.calls[i])+Right(held[0], s.mark), call, s.stale[i][0]) + bars[0] + " " + strike + star + bars[1] +
+		side(Left(held[1], s.mark)+s.put(s.puts[i])+marks[put][1], put, s.stale[i][1])
 }
 
 // places says where the columns are.
@@ -622,7 +718,9 @@ func (s chainSheet) places() []chainPlace {
 	for i := len(s.columns) - 1; i >= 0; i-- {
 		add(s.widths[i]+1, market.Call, s.columns[i].title)
 	}
+	add(s.mark, market.Call, chainLots)
 	add(s.strike+len("| *|"), "", "")
+	add(s.mark, market.Put, chainLots)
 	for i, column := range s.columns {
 		add(s.widths[i]+1, market.Put, column.title)
 	}

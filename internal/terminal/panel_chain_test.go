@@ -154,6 +154,76 @@ func TestChainColumns(t *testing.T) {
 	wants(t, h.view(), "DELTA", "0.52", "-0.48", "Greeks and OI from 0s ago")
 }
 
+// The strikes that are held are marked beside the strike, long or short, without a color.
+func TestChainHeld(t *testing.T) {
+	position := func(ref market.Ref, product market.Product, quantity string) desk.Position {
+		return desk.Position{Position: trade.Position{Ref: ref, Product: product, Quantity: null(quantity)}}
+	}
+	book := []desk.Position{
+		position(sampleCall, market.ProductNRML, "-130"),
+		position(sampleCall, market.ProductMIS, "65"),
+		position(option(24550, market.Put), market.ProductNRML, "-650"),
+		position(option(24600, market.Call), market.ProductNRML, "0"), // closed
+		position(option(24650, market.Call), market.ProductNRML, "100"),
+		position(option(24700, market.Call), market.ProductNRML, "65"),
+		position(option(24700, market.Call), market.ProductMIS, "-65"),
+		{Position: trade.Position{Ref: option(24750, market.Put), Product: market.ProductNRML}}, // a quantity nobody could read
+		position(market.Ref{Exchange: "BFO", Symbol: sampleCall.Symbol}, market.ProductNRML, "6500"),
+	}
+	for _, test := range []struct {
+		width   int
+		private bool
+		rows    map[string]string // the middle of the row of a strike
+	}{
+		{116, false, map[string]string{
+			"24,450": "    | 24,450 |    ", "24,500": "  -1| 24,500*|    ", "24,550": "    | 24,550 |-10 ", "24,600": "    | 24,600 |    ",
+			"24,650": "+1.54| 24,650 |  ", "24,700": "   0| 24,700 |    ", "24,750": "    | 24,750 |--  ",
+		}},
+		{70, false, map[string]string{
+			"24,450": " | 24,450 | ", "24,500": " S 24,500*| ", "24,550": " | 24,550 S ", "24,600": " | 24,600 | ",
+			"24,650": " L 24,650 | ", "24,700": " 0 24,700 | ", "24,750": " | 24,750 ? ",
+		}},
+		{116, true, map[string]string{"24,450": "   | 24,450 |   ", "24,500": "***| 24,500*|   ", "24,550": "   | 24,550 |***", "24,650": "***| 24,650 |   "}},
+		{70, true, map[string]string{"24,450": " | 24,450 | ", "24,500": " ? 24,500*| ", "24,550": " | 24,550 ? ", "24,650": " ? 24,650 | "}},
+	} {
+		h, _ := chainHand(t, test.width, 27)
+		h.f.Desk.Positions.Rows = book
+		if h.f.Private = test.private; test.private {
+			h.f.Desk = h.f.Desk.Redacted()
+		}
+		view := h.view()
+		for strike, want := range test.rows {
+			wants(t, view, want)
+			if strings.Count(view, strike) != 1 {
+				t.Errorf("the strike %s is not there once", strike)
+			}
+		}
+		titles := strings.Split(view, "\n")[1]
+		wants(t, titles, "LAST", chainBid, chainAsk, "OI")
+		if test.private {
+			lacks(t, view, "-1|", "|-10", "+1", " 0|", "held -", " S ", " L ")
+			wants(t, view, "held *** lots")
+		} else {
+			wants(t, view, "ask 101.55  held -1 lots")
+		}
+	}
+
+	narrow, _ := chainHand(t, 28, 27) // the last price is always there, and the lots only beside it
+	narrow.f.Desk.Positions.Rows = book
+	wants(t, narrow.view(), "101.50 S 24,500*|  88.00")
+
+	h, p := chainHand(t, 70, 27) // what is held far away moves no column when it comes on screen
+	h.f.Desk.Positions.Rows = book
+	h.f.Height = 12
+	h.view()
+	before := slices.Clone(p.drawn)
+	h.keys("home")
+	h.view()
+	if !slices.Equal(before, p.drawn) {
+		t.Errorf("the columns move from %v to %v", before, p.drawn)
+	}
+}
+
 // The price of a contract without one is not zero.
 func TestChainWithoutPrices(t *testing.T) {
 	h, _ := chainHand(t, 76, 17)
