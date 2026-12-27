@@ -9,6 +9,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unsafe"
 
 	"github.com/marketcalls/openalgo-cli/internal/desk"
 	"github.com/marketcalls/openalgo-cli/internal/fakeoa"
@@ -1356,6 +1357,49 @@ func TestCloseAllDoesNotGoOnForEver(t *testing.T) {
 			}
 		})
 	})
+}
+
+// setClock returns a time with both clocks, as time.Now gives them, after the one on the wall was
+// set forward or back. Nothing in the package time makes such a value, so its first word is
+// changed, which holds the seconds of the wall clock from the 31st bit on.
+func setClock(t *testing.T, at time.Time, by time.Duration) time.Time {
+	t.Helper()
+	moved := at
+	*(*uint64)(unsafe.Pointer(&moved)) += uint64(int64(by/time.Second)) << 30
+	if moved.Sub(at) != 0 || moved.Round(0).Sub(at.Round(0)) != by {
+		t.Fatalf("this version of Go keeps its times in another way: %v and %v", at, moved)
+	}
+	return moved
+}
+
+// The clock of the computer is set while a stop is being cancelled and no book can be read, or
+// it goes on while the computer sleeps. Whichever clock says that more time has passed is
+// right. The times in the other tests have no clock that only runs, so this one asks directly.
+func TestCloseAllWhenTheClockIsSet(t *testing.T) {
+	for name, tt := range map[string]struct {
+		passed time.Duration
+		set    time.Duration // the clock on the wall since then
+		want   verdict
+		why    string
+	}{
+		"back, a moment later":       {time.Second, -time.Hour, waitForOrders, ""},
+		"back, ten seconds later":    {endFor, -time.Hour, closeIt, ""},
+		"back, after a long time":    {lineFor + time.Second, -time.Hour, leaveIt, "it took too long, and the market may be somewhere else by now"},
+		"the computer slept":         {time.Second, time.Hour, leaveIt, "it took too long, and the market may be somewhere else by now"},
+		"forward, by a few seconds":  {time.Second, 5 * time.Second, waitForOrders, ""},
+		"not at all, and it is time": {endFor, 0, closeIt, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			now := time.Now()
+			sent := setClock(t, now.Add(-tt.passed), -tt.set)
+			stop := &sweepLine{row: trade.OrderRow{Order: trade.Order{ID: "1", PriceType: trade.PriceStopMarket, Status: trade.OrderOpen, Quantity: d("130")}}}
+			stop.request = &sentRequest{Report: Report{State: Accepted, Result: trade.OrderResult{SentAt: sent}}, search: search{since: sent}}
+			c := &closeLine{begun: true, beganAt: sent, orders: []*sweepLine{stop}}
+			if what, _, _ := c.next(now); what != tt.want || c.why != tt.why {
+				t.Errorf("got %d because %q, want %d", what, c.why, tt.want)
+			}
+		})
+	}
 }
 
 // A close can open nothing, so no disk keeps it back.

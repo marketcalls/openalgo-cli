@@ -184,7 +184,7 @@ func (e *engine) clockSetBack(now time.Time) {
 	limit := now.Round(0).Add(time.Second)
 	later := func(at time.Time) bool { return at.Round(0).After(limit) }
 	own := &e.booksOf
-	if later(own.orders.At) || later(own.gtts.At) || later(own.positions.At) || later(own.listed.At) {
+	if later(own.orders.At) || later(own.gtts.At) || later(own.positions.At) || later(own.listed.At) || later(own.trades.At) {
 		*own = books{}
 	}
 	if later(e.modeFrom) {
