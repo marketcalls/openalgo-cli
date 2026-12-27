@@ -579,3 +579,38 @@ func TestTooLittleToSellWhileALimitEntryIsOpen(t *testing.T) {
 	}
 	b.wantNothingBroken()
 }
+
+// Two limit entries were cancelled. What the wallet held before the first one is not known,
+// because the server did not list it then. The second one buys more afterwards, and from it
+// the wallet tells that. Nobody can say for certain whose the coins are, but the trader is
+// told. Found by the random test, seed 2001355 with limit entries and a loss limit.
+func TestAlarmWhenTheOldestEntryCannotTell(t *testing.T) {
+	b := limitCoins(t)
+	b.server.emptyBook = true
+	b.kill()
+	b.boot()
+	b.wait(4)
+	b.turnOn()
+	b.next(fate{parts: []float64{}, noPush: true, zeroFilled: true, noFilled: true})
+	b.press(coin, trade.Buy)
+	b.wait(1)
+	b.server.emptyBook = false
+	b.wait(7)
+	b.next(fate{parts: []float64{0.3}, noFilled: true, noPush: true, zeroFilled: true, noPrice: true, ending: 20 * time.Second})
+	b.press(coin, trade.Buy)
+	b.wait(1)
+	orders := b.server.account().orders
+	entry := orders[len(orders)-1]
+	entry.Status = trade.OrderCancelled // the broker says so, and one more part has yet to arrive
+	b.wait(8)
+	b.close(coin)
+	b.wait(6)
+	entry.Status = trade.OrderOpen
+	b.server.trade(entry, dec("0.0002"), dec("5000001"))
+	entry.Status = trade.OrderCancelled
+	b.wait(9)
+	if s := b.stop(coin); !b.hasAlarm(AlarmNoStop) && s.State != StopWorking && s.State != StopProvisional {
+		b.fail("%s are held without a stop or an alarm", b.server.account().held(coin))
+	}
+	b.wantNothingBroken()
+}

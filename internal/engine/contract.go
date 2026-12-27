@@ -950,7 +950,12 @@ func (c *core) puzzleIn(a *contract) *order {
 			entries, room = append(entries, d.entry), room.Add(d.here)
 		}
 	}
-	if len(entries) > 0 && !searched {
+	switch {
+	case len(entries) == 0:
+	case extra(entries[0]).GreaterThan(room):
+		// What the wallet held before the oldest one was not known, but the others can tell.
+		candidates = append(candidates, entries...)
+	case !searched:
 		candidates = append(candidates, entries[0])
 	}
 	index := slices.IndexFunc(candidates, func(o *order) bool {
