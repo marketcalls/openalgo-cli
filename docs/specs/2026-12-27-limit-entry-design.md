@@ -178,7 +178,7 @@ After 5 seconds without the end of the order the alarm comes, and stays until it
 
 It names a stop only when there is one. `x` works during the alarm. When the server is in the other mode, a live order cannot be cancelled through it: the same alarm says so at once. Semi-Auto mode refuses every cancel, so the alarm comes then too.
 
-An order whose answer was lost has no id, so it cannot be cancelled until the order book shows it. After 10 seconds the alarm `A LIMIT ORDER MAY BE OPEN AT YOUR BROKER` says so in two cases: the order book was not read since, or is blank; or it has an open order like it that can be of another program. That one is never cancelled on a guess.
+An order whose answer was lost, or is still to come, has no id, so it cannot be cancelled until the order book shows it. 10 seconds after it was sent the alarm `A LIMIT ORDER MAY BE OPEN AT YOUR BROKER` says so in two cases: the order book was not read since, or is blank; or it has an open order like it that can be of another program. That one is never cancelled on a guess. After a restart the alarm also comes for an order with an id, when the server has not answered for 10 seconds.
 
 ### 10. Sandbox
 

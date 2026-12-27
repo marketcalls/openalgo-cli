@@ -374,6 +374,34 @@ func TestLostLimitEntryThatLooksLikeTheOneBefore(t *testing.T) {
 	b.wantNoAlarm()
 }
 
+// The answer takes long, and the order book cannot be read or is blank meanwhile. Seed
+// 300540 of the random switches found this.
+func TestLimitEntryThatIsNotAnsweredForLong(t *testing.T) {
+	for name, set := range map[string]func(*simServer, bool){
+		"order book cannot be read": func(s *simServer, on bool) { s.noOrders = on },
+		"order book blank":          func(s *simServer, on bool) { s.blankBook = on },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.openLimit(fate{parts: []float64{}, unknown: true, reply: 35 * time.Second, noPush: true})
+			set(b.server, true)
+			b.wait(8)
+			b.wantNoAlarm()
+			b.wait(4)
+			b.wantAlarm(AlarmNotCancelled)
+			b.wait(20)
+			b.wantAlarm(AlarmNotCancelled)
+			set(b.server, false)
+			b.wait(5)
+			b.wantNoAlarm()
+			if status := b.server.account().orders[0].Status; status != trade.OrderCancelled {
+				b.fail("the order is %v at the broker", status)
+			}
+			b.wantSent(limitBuy)
+		})
+	}
+}
+
 func TestLimitEntryWithOddAnswers(t *testing.T) {
 	for name, f := range map[string]fate{
 		"an id that means nothing": {parts: []float64{0.5}, junkID: "x"},
