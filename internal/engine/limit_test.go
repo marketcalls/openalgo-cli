@@ -308,6 +308,38 @@ func TestLimitEntryNotCancelledThatIsNotFoundAnyMore(t *testing.T) {
 	}
 }
 
+// The next start knows the order, but cannot reach the server to cancel it. It can be from
+// an earlier day, so nothing is said as soon as the server answers and does not know it.
+// Seed 112302 of the random switches found this.
+func TestRestartWithALimitEntryThatNobodyCanLookFor(t *testing.T) {
+	for name, open := range map[string]bool{"open": true, "from an earlier day": false} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.openLimit(fate{parts: []float64{}, noPush: true})
+			b.until("it is accepted", func() bool { return len(b.core.history) == 1 && b.core.history[0].phase == phaseAccepted })
+			b.wait(0.2)
+			b.kill()
+			if !open {
+				b.server.account().orders = nil
+			}
+			b.boot()
+			b.until("the mode is known", func() bool { return b.core.mode == trade.ModeLive && len(b.core.history) == 1 })
+			b.server.down = true
+			b.wait(11)
+			b.wantAlarm(AlarmNotCancelled)
+			b.server.down = false
+			b.wait(12)
+			if b.hasAlarm(AlarmNotCancelled) {
+				b.fail("the alarm stays")
+			}
+			if open && b.server.account().orders[0].Status != trade.OrderCancelled {
+				b.fail("the order is still open")
+			}
+			b.wantSent(limitBuy)
+		})
+	}
+}
+
 func TestLimitEntryWithOddAnswers(t *testing.T) {
 	for name, f := range map[string]fate{
 		"an id that means nothing": {parts: []float64{0.5}, junkID: "x"},

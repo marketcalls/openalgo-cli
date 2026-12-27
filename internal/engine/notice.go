@@ -180,16 +180,21 @@ func (c *core) contractAlarms(a *contract, raise raiser) {
 			}
 			raise(AlarmExitUnknown, a.mode, a.key, "NO ANSWER TO YOUR EXIT",
 				"There is no telling whether the order to close %s was placed. %s", name, hint)
-		case o.limited() && o.phase == phaseUnknown && o.cancelled.IsZero():
+		case o.limited() && o.phase == phaseUnknown && (o.cancelled.IsZero() || o.restored && !o.found):
 			// It is cancelled when it is found. As long as nobody can look, it can rest there. A
-			// blank order book does not count: it can be one that could not be read.
+			// blank order book does not count: it can be one that could not be read. One with an
+			// id is asked for by its id too, and can be from an earlier day.
+			since, looked := o.repliedAt, c.orderBookAt
+			if o.orderID != "" {
+				since, looked = o.acceptedAt, c.ordersReplyAt
+			}
 			// Nor can one be cancelled that another program may have placed.
 			const title = "A LIMIT ORDER MAY BE OPEN AT YOUR BROKER"
 			switch {
-			case c.now.Sub(later(o.repliedAt, c.orderBookAt)) >= unseenFor:
+			case c.now.Sub(later(since, looked)) >= unseenFor:
 				raise(AlarmNotCancelled, a.mode, a.key, title,
-					"There is no telling whether the %s order of %s was placed, and the order book does not say. If it was, it can fill %s %s. %s It is cancelled when it is found. Look for it at your broker and cancel it there.",
-					o.side, name, reach(o), a.in.FormatPrice(o.limit), covers)
+					"There is no telling whether the %s order%s of %s is open there: the order book does not say. If it is, it can fill %s %s. %s It is cancelled when it is found. Look for it at your broker and cancel it there.",
+					o.side, named(o), name, reach(o), a.in.FormatPrice(o.limit), covers)
 			case o.alikeOpen && c.now.Sub(o.repliedAt) >= unseenFor:
 				raise(AlarmNotCancelled, a.mode, a.key, title,
 					"There is no telling whether the %s order of %s was placed. The order book has an open one like it, which can be of another program, so it is not cancelled from here. If it is yours, it can fill %s %s. %s Look at your broker and cancel it there.",
