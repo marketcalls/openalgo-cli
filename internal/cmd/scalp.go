@@ -39,10 +39,14 @@ with live prices, a chart, and stops that run by themselves.
 
 Orders are real when OpenAlgo is in live mode. The screen says LIVE or SANDBOX
 at all times. No key opens a position until you press a and then Enter. From then
-on the arrow keys buy and sell at the market at once. Esc turns that off, and so
-does choosing another symbol. The keys that get you out always work at once: x and
-h close the selected position or half of it, F6 closes all that was opened here,
-and F7 cancels the orders placed here. Press ? for all keys.
+on the arrow keys buy and sell at once, without a question. Esc turns that off, and
+so does choosing another symbol. The keys that get you out always work at once: x
+and h close the selected position or half of it, F6 closes all that was opened
+here, and F7 cancels the orders placed here. Press ? for all keys.
+
+Entries are market orders. With n, while scalping is off, they become limit orders
+that fill at most a cap such as 2% beyond the best price. What has not filled after
+2 seconds is cancelled. Closing, stops and targets always go to the market.
 
 While scalping is off, T opens the color themes, and M or F8 switches the server
 between LIVE and SANDBOX, after a question. It is a switch for every program that

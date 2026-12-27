@@ -24,11 +24,6 @@ type protectionForm struct {
 	problem string
 }
 
-const (
-	fieldRoom = 10 // characters
-	noRoom    = "there is no room for a number that long"
-)
-
 var protectionFields = [3][2]string{
 	{"Stop", "closes this far against you"},
 	{"Target", "closes this far in your favor"},
@@ -101,53 +96,25 @@ func (f *protectionForm) press(m *model, key, text string, repeat bool) (tea.Cmd
 	case keyTab:
 		f.next(m.snap)
 	case keyBack, "ctrl+h":
-		if value := f.fields[f.at]; value != "" {
-			f.fields[f.at] = value[:len(value)-1]
-		}
-		f.typed = true
-		f.problem = ""
+		f.fields[f.at], f.typed, f.problem = erase(f.fields[f.at]), true, ""
 	case keyEnter:
 		if !repeat && m.confirmed() {
 			f.save(m)
 		}
 	case keyPaste:
-		f.paste(text)
+		f.take(pasteInto(f.fields[f.at], f.typed, text, "such as 10 or 5%"))
 	default:
-		if text == "" || strings.Trim(text, "0123456789.%") != "" {
+		if !isOffset(text) {
 			return nil, false
 		}
-		f.add(text)
+		f.take(typeInto(f.fields[f.at], f.typed, text))
 	}
 	return nil, true
 }
 
-func (f *protectionForm) add(text string) {
-	value := f.fields[f.at]
-	if !f.typed && text != "%" { // which only makes 10 points 10 percent
-		value = ""
-	}
-	if len(value)+len(text) > fieldRoom {
-		f.problem = noRoom
-		return
-	}
-	f.fields[f.at], f.typed, f.problem = value+text, true, ""
-}
-
-// paste takes the whole text or nothing. A part of a number is another number, and an
-// empty field would turn the stop off.
-func (f *protectionForm) paste(text string) {
-	value := strings.TrimSpace(text)
-	if f.typed {
-		value = f.fields[f.at] + value
-	}
-	offset, err := market.ParseOffset(value)
-	switch {
-	case err != nil, !offset.IsSet(), strings.TrimSpace(text) == "":
-		f.problem = "nothing was pasted: only a number above zero goes here, such as 10 or 5%."
-	case len(value) > fieldRoom:
-		f.problem = "nothing was pasted: " + noRoom
-	default:
-		f.fields[f.at], f.typed, f.problem = value, true, ""
+func (f *protectionForm) take(value, problem string) {
+	if f.problem = problem; problem == "" {
+		f.fields[f.at], f.typed = value, true
 	}
 }
 
@@ -202,13 +169,9 @@ func (f *protectionForm) view(m *model, width, _ int) []string {
 	}
 	lines = append(lines, "")
 	for i, field := range protectionFields {
-		mark, value := "  ", f.fields[i]
-		picked := i == f.at && !f.typed && value != ""
+		mark := "  "
 		if i == f.at {
 			mark = t.key.Render("> ")
-			if !picked {
-				value += "_"
-			}
 		}
 		unit := "points"
 		if strings.HasSuffix(f.fields[i], "%") {
@@ -217,13 +180,7 @@ func (f *protectionForm) view(m *model, width, _ int) []string {
 		if f.fields[i] == "" {
 			unit = "off"
 		}
-		box := "[" + left(value, 11) + "]"
-		switch {
-		case picked:
-			box = "[" + t.pick.Render(value) + left("", 11-len(value)) + "]"
-		case i == f.at:
-			box = t.bold.Render(box)
-		}
+		box := t.offsetBox(f.fields[i], i == f.at, f.typed)
 		lines = append(lines, left(mark+left(field[0], 7)+box+" "+left(unit, 8)+t.dim.Render(field[1]), inner))
 	}
 	lines = append(lines, "")

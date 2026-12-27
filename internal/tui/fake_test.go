@@ -306,6 +306,62 @@ func optionsScene() engine.Snapshot {
 	}
 }
 
+// withCap makes the entries of a scene limit orders, with the limits that belong to its
+// prices.
+func withCap(s engine.Snapshot, text string) engine.Snapshot {
+	limit, err := market.ParseOffset(text)
+	if err != nil {
+		panic(err)
+	}
+	s.EntryCap, s.Setup.Panels = limit, slices.Clone(s.Setup.Panels)
+	for i := range s.Setup.Panels {
+		p := &s.Setup.Panels[i]
+		p.BuyLimit, _ = p.Instrument.LimitFrom(p.Price.Ask, limit, true)
+		p.SellLimit, _ = p.Instrument.LimitFrom(p.Price.Bid, limit, false)
+		held, _ := s.Position(market.NewKey(p.Instrument.Ref, s.Setup.Product))
+		p.BuyCloses, p.SellCloses = held.Quantity.IsNegative(), held.Quantity.IsPositive()
+	}
+	return s
+}
+
+// flatScene is the first scene without its position.
+func flatScene() engine.Snapshot {
+	s := optionsScene()
+	s.Positions, s.Selected = nil, market.Key{}
+	return s
+}
+
+// limitScene has a cap, no position, and limit entries that ended in every way.
+func limitScene() engine.Snapshot {
+	s := withCap(flatScene(), "2%")
+	order := func(second int, state engine.OrderState, filled decimal.NullDecimal) engine.Order {
+		return engine.Order{
+			ID: "l", Purpose: store.PurposeEntry, Instrument: call24500, Product: "NRML", Mode: trade.ModeLive, Side: trade.Buy,
+			Quantity: dec("130"), Limit: dec("114.60"), State: state, Filled: filled, ShownPrice: dec("112.35"),
+			PressedAt: clock(11, 2, second), Latency: 96 * time.Millisecond,
+		}
+	}
+	part := order(3, engine.OrderCancelled, some("65"))
+	part.AveragePrice, part.Slippage = dec("112.40"), some("0.05")
+	s.Orders = []engine.Order{
+		part, order(9, engine.OrderCancelled, some("0")), order(16, engine.OrderCancelled, decimal.NullDecimal{}), order(29, engine.OrderWorking, some("0")),
+	}
+	s.Messages = []engine.Message{
+		{At: clock(11, 2, 5), Text: "BUY 24500 CE: 65 of 130 filled, the rest was cancelled", Warning: true},
+		{At: clock(11, 2, 11), Text: "BUY 24500 CE: nothing filled up to 114.60, the order was cancelled", Warning: true},
+	}
+	return s
+}
+
+func limitAlarm() engine.Alarm {
+	return engine.Alarm{
+		Kind: engine.AlarmNotCancelled, Key: callKey, FullScreen: true, Title: "A LIMIT ORDER COULD NOT BE CANCELLED",
+		Text: "The BUY order 1234 of NIFTY29DEC2624500CE can still fill up to 114.60. It is cancelled again every 2 seconds. " +
+			"A stop here covers what fills. Cancel it at your broker.",
+		Since: clock(11, 2, 24),
+	}
+}
+
 // offScene is the same with scalping off, in sandbox mode.
 func offScene() engine.Snapshot {
 	s := optionsScene()

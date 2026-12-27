@@ -2,7 +2,7 @@
 
 The OpenAlgo CLI brings the [OpenAlgo](https://github.com/marketcalls/openalgo) trading platform to your terminal. Place and manage orders, pull quotes, depth and historical candles, work with option chains and Greeks, run strategies, backtest portfolios, and stream live market data, with any broker and exchange OpenAlgo supports, from a single binary.
 
-It is built for AI agents, scripts and automation first: every parameter is an explicit `--flag`, API commands return JSON, and errors are structured JSON with meaningful exit codes. Two commands are made for a person: `openalgo tui`, a [trading terminal](#trading-terminal) where you review every order, and `openalgo scalp`, a [keyboard scalper](#keyboard-scalper) that sends a market order with one key.
+It is built for AI agents, scripts and automation first: every parameter is an explicit `--flag`, API commands return JSON, and errors are structured JSON with meaningful exit codes. Two commands are made for a person: `openalgo tui`, a [trading terminal](#trading-terminal) where you review every order, and `openalgo scalp`, a [keyboard scalper](#keyboard-scalper) that sends an order with one key.
 
 ## What You Can Do
 
@@ -340,7 +340,7 @@ Two commands fill the terminal window and are made for a person at the keyboard.
 | | [`openalgo tui`](#trading-terminal) | [`openalgo scalp`](#keyboard-scalper) |
 |---|---|---|
 | Made for | looking at the market and the account, and orders of every kind | fast trades in one contract |
-| An order goes out | after a review, with Enter | at once, with one key, as a market order |
+| An order goes out | after a review, with Enter | at once, with one key, as a market order, or an entry as a [limit order with a cap](#entries-as-limit-orders) |
 | Stops and targets | none run in it | run in it while it is open |
 | Orders are marked | `openalgo-tui` | `openalgo-scalp` |
 
@@ -495,9 +495,9 @@ openalgo scalp --symbol RELIANCE --exchange NSE --product MIS --sl 0.5%
 openalgo scalp --symbol BTCUSDFUT --exchange CRYPTO --no-chart
 ```
 
-**One key press sends a market order,** which is real when OpenAlgo is in live mode. Learn the keys in sandbox mode first.
+**One key press sends an order,** which is real when OpenAlgo is in live mode. It is a market order, unless you choose [limit orders for entries](#entries-as-limit-orders). Learn the keys in sandbox mode first.
 
-It starts with scalping off. Press `a` and then Enter to turn it on, after reading the mode, symbol, product and quantity on the screen. Esc turns it off. It also turns itself off, and says why, when the mode changes, the feed or the server is lost, you choose another symbol, or the window loses the focus (in terminals that report it). Another strike, expiry, or call or put keeps it on. Turning it off never stops an exit or a stop.
+It starts with scalping off. Press `a` and then Enter to turn it on, after reading the mode, symbol, product, quantity and kind of entry on the screen. Esc turns it off. It also turns itself off, and says why, when the mode changes, the feed or the server is lost, you choose another symbol, or the window loses the focus (in terminals that report it). Another strike, expiry, or call or put keeps it on. Turning it off never stops an exit or a stop.
 
 | Flag | Meaning |
 |---|---|
@@ -517,6 +517,7 @@ It starts with scalping off. Press `a` and then Enter to turn it on, after readi
 | Right / Left | buy / sell the put, or the single symbol | choose call or put |
 | `a`, Enter | | turn scalping on |
 | Esc | turn it off | close a window on the screen |
+| `n` | | [entries](#entries-as-limit-orders) as market orders, or as limit orders with a cap |
 | `r` | reverse the selected position: close it, then enter the other way | |
 | `M` (Shift+m) or F8 | | switch the server between live and sandbox, after a question |
 | `T` (Shift+t) | | [color themes](#color-themes), the same ones as in the terminal |
@@ -543,6 +544,23 @@ An arrow against an open position reduces or closes it and never turns it around
 The switch between live and sandbox mode is refused, and says why, while an order is on its way or waits for approval, and in live mode also while an order placed here is open or a position has a stop that runs here.
 
 The first line names the exchange beside the symbol, and a position, an order or a chart on another exchange says which one. When a symbol you choose cannot be opened, the entry keys send nothing until you choose again: `1` opens the last one.
+
+### Entries as Limit Orders
+
+In a thin option a market order can fill far from the price on the screen. Press `n` while scalping is off, or in the window that turns it on, to send entries as limit orders with a cap: a buy fills at most that much above the ask, and a sell at most that much below the bid, as they are at the key press. Up chooses MARKET, Down LIMIT, and Enter saves the choice for all symbols and for the next start. The cap is a percentage from `0.1%` to `20%`. Market orders stay the default.
+
+The second line of the screen always says `MARKET`, or `LIMIT` with the cap. Beside each arrow key stands how far it can fill now, such as `BUY  max 114.60`.
+
+- **You can get a part or nothing.** What has not filled after 2 seconds is cancelled, and a message says what filled. `LAST ORDERS` shows `65 FILLED`, `NOT FILLED`, or `CANCELLED ?` as long as it is not known. A `?` behind the first two means that your broker has not named the quantity and more can still show up, for up to a minute. Your stop covers it when it does.
+- **Only entries are limit orders.** `x`, `h`, F6, stops, targets and an arrow against an open position always go to the market. Such an arrow shows `MARKET`.
+- **The cap does not limit the spread.** It counts from the ask for a buy and from the bid for a sell, however far apart the two are.
+- **Without a fresh price nothing is sent.** `no ask` or `no bid` means that nobody offers one, `not now` that the one on the screen is older than 5 seconds or has just jumped.
+- **A close waits a moment for the cancel.** When you press `x` or F6, or a stop is reached, while such an order is open, its cancel goes out first and the close follows after the answer, or after half a second at most. Otherwise your own order could be the one your close trades with.
+- **`r` closes at the market and enters with a limit order.** When that does not fill, the position is closed but not reversed, and a message says so. When there is no price for the limit, `r` is refused and closes nothing: press `x`.
+- **When this program is killed or the computer fails within the 2 seconds, the order stays at the broker** and can fill without a stop, until you cancel it there or start `openalgo scalp` again, which cancels it. `q` waits until the order has ended; press it again to leave at once. An order that can still fill then is named when the program ends.
+- **When the cancel does not work,** the alarm `A LIMIT ORDER COULD NOT BE CANCELLED` comes after 5 seconds, and the program goes on trying.
+- **The sandbox fills differently.** It goes by the last price, fills all or nothing, and always at the limit itself. So it can fill where the market would not, or the other way round, and your entry price there is worse than a real one by up to the cap.
+- **When the saved cap cannot be read,** entries are market orders again. A message and the turn-on window say so until you press `n` and choose.
 
 ### Stops, Targets and Trailing Stops
 

@@ -274,11 +274,7 @@ func (c *core) consider(a *contract, p *press) (result verdict, why string) {
 	if p.kind == pressOrder {
 		// Orders in the same direction may follow each other. An order that is not
 		// certain to add waits until nothing else is in flight.
-		low, high := a.span()
-		if p.side == trade.Sell {
-			low = high.Neg()
-		}
-		if !low.IsNegative() && !a.reduced {
+		if a.adds(p.side) && !a.reduced {
 			if !p.readFrom.IsZero() {
 				return pressRefused, "the position changed, look and press again" // it was to close, not to open
 			}

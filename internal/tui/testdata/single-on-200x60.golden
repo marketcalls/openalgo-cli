@@ -1,5 +1,5 @@
  broker1 │ [1;7m LIVE [m │ [1mRELIANCE[m NSE │ MIS │ feed ok                                                                                                                                             day +1,840 
-[1;7m KEYBOARD SCALPING ON   LIVE, real orders                                                                                                                                lots 100 (100)       Esc = off [m
+[1;7m KEYBOARD SCALPING ON   LIVE, real orders                                                                                                                        MARKET  lots 100 (100)       Esc = off [m
 ┏━[1m RELIANCE [m━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━ BUYERS ━━━━━━━━ BID ━━━━━━━━ ASK ━━━━ SELLERS ┓┏━[1m CHART RELIANCE 1m [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ t interval ━━━┓
 ┃ last [1m  1,284.55[m                   ┃         812     1,284.50     1,284.60          655 ┃┃1m  O 1,282.75  H 1,283.35  L 1,282.70  C 1,283.25  Vol 4550                                                ┃
 ┃ bid    1,284.50                   ┃        1450     1,284.45     1,284.65         1290 ┃┃===============================================================================================│SL  1,292.55┃

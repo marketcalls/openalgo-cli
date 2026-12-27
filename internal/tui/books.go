@@ -376,7 +376,7 @@ const shownOrders = 30
 // orderTexts writes an order into its columns, without the time, the side and the
 // reason.
 func (m *model) orderTexts(o engine.Order) []string {
-	state, average, slip := stateWords[o.State], "", ""
+	state, average, slip := orderState(o), "", ""
 	if o.WrongMode || m.leftOpen(o) {
 		state = "IN " + strings.ToUpper(string(o.Mode)) // where the trader did not want it, or does not look now
 	}
@@ -410,8 +410,12 @@ func (m *model) orderLines(width, height int) []string {
 			style = t.alarm
 		}
 		reason, n := "", m.orderTexts(o)
+		below, belowStyle := orderNote(o), t.warn
+		if o.Limit.IsPositive() && o.Reason == "" {
+			belowStyle = t.dim // it is no problem
+		}
 		if beside {
-			reason = "  " + flat(o.Reason)
+			reason = "  " + below
 		}
 		lines = append(lines, tableRow(columns, []cell{
 			{" " + o.PressedAt.Format("15:04:05"), t.dim},
@@ -423,13 +427,43 @@ func (m *model) orderLines(width, height int) []string {
 			{n[6], t.plain},
 			{n[7], t.dim},
 			{n[8], t.dim},
-			{reason, t.warn},
+			{reason, belowStyle},
 		}))
-		if o.Reason != "" && !beside && len(lines) < height {
-			lines = append(lines, strings.Repeat(" ", 10)+t.warn.Render(left(flat(o.Reason), width-10)))
+		if below != "" && !beside && len(lines) < height && (o.Reason != "" || o.State != engine.OrderFilled) {
+			lines = append(lines, strings.Repeat(" ", 10)+belowStyle.Render(left(below, width-10)))
 		}
 	}
 	return lines
+}
+
+// orderNote is what the table has no column for: the limit, and why an order did not work.
+func orderNote(o engine.Order) string {
+	var parts []string
+	if o.Limit.IsPositive() {
+		parts = append(parts, "limit "+price(o.Instrument, o.Limit))
+	}
+	if o.Reason != "" {
+		parts = append(parts, flat(o.Reason))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// orderState is the state of an order in few letters. Of a limit entry that was cancelled it
+// says how much filled, with a question mark as long as that can be more.
+func orderState(o engine.Order) string {
+	if o.State != engine.OrderCancelled || !o.Limit.IsPositive() {
+		return stateWords[o.State]
+	}
+	text := "CANCELLED ?"
+	if o.Filled.Valid {
+		if text = "NOT FILLED"; o.Filled.Decimal.IsPositive() {
+			text = o.Filled.Decimal.String() + " FILLED"
+		}
+		if o.MayGrow {
+			text += " ?"
+		}
+	}
+	return text
 }
 
 func (m *model) orderStyle(o engine.Order) lipgloss.Style {

@@ -31,7 +31,7 @@ Commands act at once. There are **no confirmation prompts**.
 5. **Never repeat an order after an error that starts with `outcome unknown`, after a timeout, or after a status of 500 or higher.** It may have reached the broker. A redirect, a web page and an empty or cut reply to an order count the same. Follow the hint: it names the list to look at, `openalgo gtt list` for standing orders. The same holds for a failed entry in `results` whose `message` says the order may have been placed. Look in `openalgo order list` and `openalgo order trades` first.
 6. **Whole-account commands need an explicit request from the user:** `position close-all` (squares off every position), `order cancel-all` (cancels every open order). `strategy close-all --strategy-id N` exits every leg of that strategy. `--strategy` is only a tag for the order book and does not limit the first two.
 7. **Never guess a symbol, expiry or lot size.** Look it up (see Symbols).
-8. **Never start `openalgo tui` or `openalgo scalp`.** They are full-screen programs for a person and give you nothing to read, and in `scalp` single key presses trade at the market. Use `order`, `position`, `data` and `stream` instead. When the user wants to trade by hand, watch prices or see charts in the terminal, tell them to run one of the two themselves.
+8. **Never start `openalgo tui` or `openalgo scalp`.** They are full-screen programs for a person and give you nothing to read, and in `scalp` single key presses send orders without a question. Use `order`, `position`, `data` and `stream` instead. When the user wants to trade by hand, watch prices or see charts in the terminal, tell them to run one of the two themselves.
 9. **Preview when unsure:** `--dry-run` on any state-changing command prints the request body and sends nothing.
 
 ## Install and update
@@ -295,12 +295,13 @@ openalgo api POST /quotes --body '{"symbol":"RELIANCE","exchange":"NSE"}'
 | | `openalgo tui`, the trading terminal | `openalgo scalp`, the keyboard scalper |
 |---|---|---|
 | For | market, account, orders of every kind | fast trades in one contract |
-| Orders | each one is reviewed, Enter sends it | one key sends a market order at once. The arrow keys only after `a` and Enter; Esc or another symbol turns them off |
+| Orders | each one is reviewed, Enter sends it | one key sends an order at once: a market order, or for entries a limit order with a cap when the user chose that with `n`. The arrow keys only after `a` and Enter; Esc or another symbol turns them off |
 | From one to the other | `K` opens the scalper with the selected symbol | `q` comes back, when `K` opened it |
 | Stops | runs none; only `SL`, `SL-M` or good-till-triggered orders protect a position | run inside it, only while it is open, awake and connected. A target or a trailing stop alone does not limit a loss |
 | Tag in the order book | `openalgo-tui` | `openalgo-scalp` |
 
 - **The stops of the scalper are not orders at the broker** and do not appear in `order list`. On quitting it offers to leave a stop order at the broker.
+- **A limit entry of the scalper is cancelled after 2 seconds** by the scalper itself. When it was killed in that time, the order can still be open in `order list` with the tag `openalgo-scalp`, and fill without a stop. Tell the user; starting `openalgo scalp` again cancels it.
 - **One window on a computer trades an account,** whichever of the two it is. A second one only watches. This lock does not cover you: `order` and `position` commands act on the same account at the same time.
 - **Do not close or change a position the user is trading there unless they ask**, and never close one again because a reply was slow.
 - The terminal has no key that closes all positions or cancels all orders. In Semi-Auto mode its orders wait for approval, and so do the exits of the scalper, which then protects nothing.

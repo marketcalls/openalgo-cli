@@ -1,5 +1,5 @@
  broker1 │ [1;7m LIVE [m │ [1mNIFTY[m NFO 24,512.40 │ 29DEC26 │ NRML │ feed ok   day +1,840 
-[1;7m KEYBOARD SCALPING ON   LIVE, real orders          lots 2 (130)       Esc = off [m
+[1;7m KEYBOARD SCALPING ON   LIVE, real orders  MARKET  lots 2 (130)       Esc = off [m
 ┏━[1m NIFTY NFO 29DEC26 [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ [1m24500 CE           112.35[m  bid    112.30  ask    112.40  [1mUp[m [1mBUY[m  [1mDown[m [1mSELL[m   ┃
 ┃ [1m24500 PE            98.60[m  bid     98.55  ask     98.65  [1mRight[m [1mBUY[m  [1mLeft[m [1mSELL[m┃

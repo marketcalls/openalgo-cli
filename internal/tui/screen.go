@@ -188,9 +188,9 @@ func (t theme) amount(sign int) lipgloss.Style {
 // bar says whether keys are orders. It is the one line that must never be wrong.
 func (m *model) bar() string {
 	t, s := m.theme, m.snap
-	lots := ""
+	kind, lots := entryKind(s), ""
 	if s.Setup.Kind != engine.SetupNone {
-		lots = fmt.Sprintf("lots %d (%s)", s.Setup.Lots, pressQuantity(s.Setup))
+		lots = fmt.Sprintf("  lots %d (%s)", s.Setup.Lots, pressQuantity(s.Setup))
 	}
 	switch {
 	case m.stale():
@@ -213,13 +213,18 @@ func (m *model) bar() string {
 	case s.Switch.Running:
 		return m.switchBar()
 	case s.Activation.On:
-		mode := "LIVE, real orders"
+		mode, real := "LIVE", ", real orders"
 		if s.Mode == trade.ModeSandbox {
-			mode = "SANDBOX, no real orders"
+			mode, real = "SANDBOX", ", no real orders"
 		}
-		text, rest := " KEYBOARD SCALPING ON   "+mode, "  "+lots+"       Esc = off "
-		if lipgloss.Width(text+rest) > m.width {
-			text = " SCALPING ON   " + mode
+		text, rest := "", ""
+		for _, try := range [][2]string{ // what goes first when it gets tight; the kind never does
+			{" KEYBOARD SCALPING ON   " + mode + real, "       "}, {" SCALPING ON   " + mode + real, "       "},
+			{" SCALPING ON   " + mode + real, "  "}, {" SCALPING ON   " + mode, "  "},
+		} {
+			if text, rest = try[0], "  "+kind+lots+try[1]+"Esc = off "; lipgloss.Width(text+rest) <= m.width {
+				break
+			}
 		}
 		return t.bar(s.Mode).Render(between(text, rest, m.width))
 	}
@@ -228,11 +233,17 @@ func (m *model) bar() string {
 	if s.Activation.Blocked != "" {
 		why, how = "Not now: "+s.Activation.Blocked, " "
 	}
-	text := t.bold.Render(" KEYBOARD SCALPING OFF") + "   " + t.dim.Render(flat(why))
-	if lipgloss.Width(text)+2+len(lots)+len(how) > m.width {
-		lots = "" // the reason matters more
+	if s.EntryCapUnread {
+		kind = t.warn.Render(kind)
 	}
-	return between(text, "  "+lots+t.key.Render(how), m.width)
+	text, rest := "", ""
+	for _, try := range [][2]string{{" KEYBOARD SCALPING OFF", lots}, {" KEYBOARD SCALPING OFF", ""}, {" SCALPING OFF", ""}} { // the reason matters more
+		text, rest = t.bold.Render(try[0])+"   "+t.dim.Render(flat(why)), "  "+kind+try[1]+t.key.Render(how)
+		if lipgloss.Width(text+rest) <= m.width {
+			break
+		}
+	}
+	return between(text, rest, m.width)
 }
 
 func pressQuantity(s engine.Setup) string {

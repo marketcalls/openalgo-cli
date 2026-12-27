@@ -208,6 +208,11 @@ func words(c engine.Command) string {
 		return "open " + c.Exchange + ":" + c.Symbol
 	case engine.Reply:
 		return fmt.Sprintf("answer %d %s", c.Question, c.Answer)
+	case engine.SetEntryCap:
+		if !c.Cap.IsSet() {
+			return "entries at the market"
+		}
+		return "entries with a cap of " + c.Cap.String()
 	case engine.SetProtection:
 		return fmt.Sprintf("protect %s SL %s TGT %s TRAIL %s", c.Key.Symbol, c.Protection.Stop, c.Protection.Target, c.Protection.Trail)
 	case engine.Search:

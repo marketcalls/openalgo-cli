@@ -13,7 +13,7 @@ Options scalpers want to enter and leave trades from the keyboard faster than a 
 - A stop never disappears silently, never fires on a bad price, and never reverses a position.
 - Options, futures, stocks and crypto, and exchanges that do not exist in OpenAlgo yet.
 
-**Non-goals:** watchlists, option chain with Greeks, indicators, order tickets for limit orders and GTT, which `openalgo tui` has; more than one account.
+**Non-goals:** watchlists, option chain with Greeks, indicators, order tickets for limit orders and GTT, which `openalgo tui` has (an entry can be a [limit order with a cap](2026-12-27-limit-entry-design.md)); more than one account.
 
 **Anti-goals:** a fast screen that lies about a fill; protection that looks active when it is not; more than one order from one key press.
 
@@ -29,7 +29,7 @@ Decided: same keys as the web scalper; two-step activation; Esc turns scalping o
 
 ```
  broker1 | LIVE | NIFTY NFO 24,512.40 | 29DEC26 | NRML | feed ok | day +1,840
- KEYBOARD SCALPING ON                      lots 2 (130)       Esc = off
+ KEYBOARD SCALPING ON              MARKET  lots 2 (130)       Esc = off
 +-- CALL 24500 -------+-- STRIKES ---------------+-- PUT 24500 --------+
 | 112.35              |  172.10   24400    58.20 | 98.60               |
 | bid 112.30          |  140.25   24450    76.40 | bid 98.55           |
@@ -66,6 +66,7 @@ When the chart has the screen, what can be traded is in two lines above it: the 
 | `[` `]`, `+` `-` | strike, lots | same |
 | Tab | select next position | same |
 | `s` | stop, target and trail settings | same |
+| `n` | refused: press Esc first | entries as market orders, or as [limit orders with a cap](2026-12-27-limit-entry-design.md) |
 | `/`, `1`-`9` | symbol search, recent symbols | same |
 | `e` `p` `t` | next expiry, product, chart interval | same |
 | `c` `o` | chart on or off, open in the web chart | same |
@@ -153,7 +154,7 @@ Libraries: `charm.land/bubbletea/v2` and `charm.land/lipgloss/v2` (Go 1.26), `gi
 
 When it is unclear whether an error came from OpenAlgo or the broker, it is unknown. A successful reply without a mode is live; `analyze` is sandbox. An order request stays open for up to 35 seconds, because the server can hold it that long and still place it.
 
-**Entry.** MARKET, with explicit product and price type. Before sending: whole lots; the position, counting entries in flight as filled, must stay within `--max-lots` (default 20) and within one freeze quantity when that is known. A second and third press wait their turn; one that has waited more than 750 ms is dropped with a message.
+**Entry.** MARKET, with explicit product and price type, or a LIMIT order when the trader has set a cap with `n`: see [limit entries](2026-12-27-limit-entry-design.md). Before sending: whole lots; the position, counting entries in flight as filled, must stay within `--max-lots` (default 20) and within one freeze quantity when that is known. A second and third press wait their turn; one that has waited more than 750 ms is dropped with a message.
 
 **A press against the position held** sends at most the quantity held, follows the rules for Half, and says so. Only `r` changes direction.
 

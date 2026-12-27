@@ -439,6 +439,44 @@ func TestArrowAgainstAPositionNeedsNoLimit(t *testing.T) {
 	b.wantFlat()
 }
 
+// An arrow against what is open goes to the market, whatever the entries are, and so does
+// one against what a limit entry may have filled. The screen has to say so.
+func TestThePanelSaysWhichArrowCloses(t *testing.T) {
+	var b *bench
+	want := func(when string, buy, sell bool) {
+		t.Helper()
+		if p := b.snapshot().Setup.Panels[0]; p.BuyCloses != buy || p.SellCloses != sell {
+			b.fail("%s: buy closes %v, sell closes %v", when, p.BuyCloses, p.SellCloses)
+		}
+		if p := b.snapshot().Setup.Panels[1]; p.BuyCloses || p.SellCloses {
+			b.fail("%s: an arrow of the put closes", when)
+		}
+	}
+	b = newBench(t)
+	b.limits("2%")
+	want("nothing is open", false, false)
+	b.turnOn()
+	b.buy()
+	b.wait(4)
+	b.wantHeld(call, 65)
+	want("65 are held", false, true)
+	b.close(call)
+	b.wait(4)
+	want("it is closed", false, false)
+	b.sell()
+	b.wait(4)
+	b.wantHeld(call, -65)
+	want("65 are sold", true, false)
+
+	b = newBench(t)
+	b.openLimit(fate{parts: []float64{}})
+	b.wait(1)
+	b.wantHeld(call, 0)
+	want("a limit entry is open", false, true)
+	b.wait(6)
+	want("it has filled nothing", false, false)
+}
+
 func TestTheLimitIsThatOfThePress(t *testing.T) {
 	b := newBench(t)
 	b.saveTakes = 300 * time.Millisecond

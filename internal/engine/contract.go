@@ -222,6 +222,15 @@ func (a *contract) span() (low, high decimal.Decimal) {
 	return low, high
 }
 
+// adds reports whether an order on this side can only add to the position, or open one.
+func (a *contract) adds(side trade.Side) bool {
+	low, high := a.span()
+	if side == trade.Sell {
+		return !high.IsPositive()
+	}
+	return !low.IsNegative()
+}
+
 // possible reports whether the position can have this size without anybody else
 // having traded.
 func (a *contract) possible(size decimal.Decimal) bool {

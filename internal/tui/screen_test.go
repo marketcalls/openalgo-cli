@@ -22,6 +22,7 @@ import (
 	"github.com/marketcalls/openalgo-cli/internal/store"
 	"github.com/marketcalls/openalgo-cli/internal/stream"
 	"github.com/marketcalls/openalgo-cli/internal/trade"
+	"github.com/shopspring/decimal"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden screens")
@@ -116,6 +117,29 @@ func scenes() []scene {
 		{"stops-new", offScene(), func(m *model) {
 			f := newProtectionForm(m.snap)
 			f.fields[2], f.at, f.problem = "10..5", 2, `"10..5" is not a number`
+			m.popup = f
+		}},
+		{"limit-on", limitScene(), nil},
+		{"limit-position", withCap(optionsScene(), "2%"), nil},
+		{"limit-no-price", with(withCap(flatScene(), "2%"), func(s *engine.Snapshot) {
+			s.Setup.Panels[0].Price.Ask, s.Setup.Panels[0].BuyLimit = decimal.Decimal{}, decimal.Decimal{}
+			s.Setup.Panels[1].Price.Bid, s.Setup.Panels[1].SellLimit = decimal.Decimal{}, decimal.Decimal{}
+		}), nil},
+		{"limit-off", withCap(offScene(), "0.5%"), nil},
+		{"limit-single", withCap(singleScene(), "0.1%"), nil},
+		{"limit-coin", withCap(coinScene(), "0.125%"), nil},
+		{"limit-chart", limitScene(), func(m *model) { m.fullChart = true }},
+		{"limit-single-chart", withCap(singleScene(), "0.1%"), func(m *model) { m.fullChart = true }},
+		{"limit-alarm", with(limitScene(), func(s *engine.Snapshot) { s.Alarms = []engine.Alarm{limitAlarm()} }), nil},
+		{"turn-on-limit-live", with(withCap(offScene(), "2%"), func(s *engine.Snapshot) { s.Mode = trade.ModeLive }), func(m *model) { measured(m); m.popup = &turnOn{} }},
+		{"turn-on-limit-sandbox", withCap(offScene(), "2%"), func(m *model) { m.popup = &turnOn{} }},
+		{"turn-on-cap-unread", with(offScene(), func(s *engine.Snapshot) { s.EntryCapUnread = true }), func(m *model) { m.popup = &turnOn{} }},
+		{"entry-orders-market", offScene(), func(m *model) { m.popup = newEntryOrders(m.snap, nil) }},
+		{"entry-orders-limit", withCap(offScene(), "2%"), func(m *model) { m.popup = newEntryOrders(m.snap, nil) }},
+		{"entry-orders-no-cap", offScene(), func(m *model) {
+			f := newEntryOrders(m.snap, nil)
+			f.limit = true
+			f.save(m)
 			m.popup = f
 		}},
 		{"search-recent", offScene(), func(m *model) { m.popup = &searchBox{choice: 1} }},
@@ -506,7 +530,7 @@ func TestNoColor(t *testing.T) {
 	}
 	for name, words := range map[string][]string{
 		"options-live-on":    {" LIVE ", "KEYBOARD SCALPING ON", "real orders", "━━━"},
-		"options-sandbox-on": {" SANDBOX ", "KEYBOARD SCALPING ON", "no real orders", "━━━"},
+		"options-sandbox-on": {" SANDBOX ", "SCALPING ON", "no real orders", "━━━"},
 		"options-off":        {" SANDBOX ", "KEYBOARD SCALPING OFF", "a = on", "───"},
 		"watching":           {"WATCHING ONLY", "4127"},
 		"stale":              {"NOT WORKING", "Stops may not run"},

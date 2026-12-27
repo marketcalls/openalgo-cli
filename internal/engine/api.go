@@ -513,6 +513,11 @@ type Panel struct {
 	// not current: such an entry is refused.
 	BuyLimit  decimal.Decimal
 	SellLimit decimal.Decimal
+	// BuyCloses and SellCloses are true when that arrow is against what is open here, or
+	// against what an open order may have filled by now. Then it opens nothing: it closes
+	// or reduces, at the market.
+	BuyCloses  bool
+	SellCloses bool
 	// Blocked is why entries in this contract are refused at the moment, or "".
 	// Exits still work.
 	Blocked string

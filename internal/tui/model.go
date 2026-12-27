@@ -53,6 +53,7 @@ const (
 	whyCaps     = "keys are lower-case, is Caps Lock on?"
 	whyModified = "keys with Shift, Ctrl or Alt send nothing"
 	whyNoTarget = "no position is selected"
+	whyEntryOn  = "scalping is on, press Esc first to change the entry orders"
 	whyMoved    = "that position has ended and another one is selected, press again"
 
 	// movedTime is how long a key about the selected position counts as meant for the

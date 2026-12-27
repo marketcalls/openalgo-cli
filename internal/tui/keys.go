@@ -168,6 +168,10 @@ func (m *model) escape() {
 	case q != nil:
 		m.answer(q, q.Esc)
 	default:
+		if f, ok := m.popup.(*entryOrders); ok {
+			m.popup = f.back
+			return
+		}
 		m.popup = nil
 	}
 }
@@ -479,7 +483,7 @@ func (m *model) pressMain(name, text string, repeat bool) tea.Cmd {
 		m.openThemes(name, repeat)
 		return nil
 	}
-	if lower, ok := upper(text); ok && strings.Contains("axhrseptcoq", lower) {
+	if lower, ok := upper(text); ok && strings.Contains("axhrsneptcoq", lower) {
 		m.refuse(whyCaps, text, 1)
 		return nil
 	}
@@ -523,6 +527,12 @@ func (m *model) pressMain(name, text string, repeat bool) tea.Cmd {
 		m.openTurnOn()
 	case "s":
 		m.popup = newProtectionForm(m.snap)
+	case "n":
+		if m.on() {
+			m.refuse(whyEntryOn, name, 1)
+			return nil
+		}
+		m.popup = newEntryOrders(m.snap, nil)
 	case "/":
 		m.popup = &searchBox{choice: -1}
 	case "?":

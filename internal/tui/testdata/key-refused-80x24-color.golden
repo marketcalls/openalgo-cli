@@ -1,5 +1,5 @@
  not known[38;2;75;83;99m │ [m[1;38;2;213;217;224;48;2;58;65;77m MODE NOT KNOWN [m[38;2;75;83;99m │ [mnothing open[38;2;75;83;99m │ [m[38;2;242;184;75mfeed down[m                 [38;2;139;147;161mday --[m 
-[1m KEYBOARD SCALPING OFF[m   [38;2;139;147;161mNot now: broker logged out, or a wrong key[m            [1;38;2;138;180;248m [m
+[1m KEYBOARD SCALPING OFF[m   [38;2;139;147;161mNot now: broker logged out, or a wrong key[m      MARKET[1;38;2;138;180;248m [m
 [38;2;75;83;99m┌[m[38;2;75;83;99m─[m[1m nothing open [m[38;2;75;83;99m───────────────────────────────────────────────────────────────┐[m
 [38;2;75;83;99m│[m                                                                              [38;2;75;83;99m│[m
 [38;2;75;83;99m│[m[38;2;242;184;75m   The server refused the key: either the broker login has ended or the key   [m[38;2;75;83;99m│[m

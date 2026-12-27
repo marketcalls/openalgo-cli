@@ -131,6 +131,9 @@ func (c *core) setupSnapshot() Setup {
 		}
 		panel.BuyLimit, _ = c.entryLimit(ref, trade.Buy)
 		panel.SellLimit, _ = c.entryLimit(ref, trade.Sell)
+		if a := c.find(c.mode, market.NewKey(ref, s.product)); a != nil {
+			panel.BuyCloses, panel.SellCloses = !a.adds(trade.Buy), !a.adds(trade.Sell)
+		}
 		out.Panels = append(out.Panels, panel)
 	}
 	return out
