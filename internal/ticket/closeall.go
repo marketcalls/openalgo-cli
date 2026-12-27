@@ -438,6 +438,9 @@ const (
 	// position may still be closed. That is longer than its books are waited for, since the
 	// server can be out of reach just then. A computer that slept is not to go on with it.
 	lineFor = 30 * time.Second
+	// answerSoon is how long the report still says that OpenAlgo takes no connection when a
+	// close has left again. Most attempts are over sooner.
+	answerSoon = 500 * time.Millisecond
 )
 
 // closeLine is one position of a CloseAll that is being closed.
@@ -653,7 +656,15 @@ func (s *sweep) tried(c *closeLine, now time.Time) (refused string, wait time.Du
 			break
 		}
 		if r != nil && r.State == Sending && !r.missedAt.IsZero() {
-			return "", sweepEvery // the next one would be without its stop as well
+			// The next one would be without its stop as well. An attempt that has left and is not
+			// back after the time for a connection has got one.
+			if !r.leftAt.After(r.missedAt) {
+				return "", sweepEvery
+			}
+			if wait = r.leftAt.Add(probeWait + sweepEvery).Sub(now); wait > 0 {
+				return "", wait
+			}
+			wait = 0
 		}
 		if r == nil || before.key().Exchange != c.key().Exchange || before.key().Product != c.key().Product {
 			continue
@@ -809,6 +820,10 @@ func (c *closeLine) next(now time.Time) (what verdict, l *sweepLine, at time.Tim
 	}
 
 	switch fills := c.sinceMade(); {
+	case len(waiting) > 0 && fills == someFilled && since(last) < patience+probeWait:
+		// The book that shows the fill was slow. The one that shows the end is on its way.
+		c.until = last.Add(patience + probeWait)
+		return waitForOrders, nil, at
 	case len(waiting) > 0 && fills == someFilled:
 		return leave(SweepUnknown, "one of its orders was filled, and it could not be seen whether another has ended. Look at both", false)
 	case len(waiting) > 0:
@@ -822,6 +837,7 @@ func (c *closeLine) next(now time.Time) (what verdict, l *sweepLine, at time.Tim
 	if c.endedAt.IsZero() {
 		c.endedAt = now
 	}
+	patience = max(patience, endFor+settleTime+sweepEvery) // a position book can take that long
 	c.until = c.endedAt.Add(patience)
 	switch waited := since(c.endedAt); {
 	case c.flat:
@@ -1230,14 +1246,30 @@ func (c *closeLine) end(now time.Time, last bool, whole Report) SweepLine {
 		}
 		return unknown(together, false)
 	}
+	// unanswered is for a close that got no connection before. The trader has seen that the
+	// position is open without its stop, and may be about to close it by hand.
+	unanswered := func(reason string, line SweepLine) SweepLine {
+		if !r.missedAt.IsZero() && c.risky(now) {
+			line = is(SweepUnanswered, reason, false)
+			line.Stop = true
+		}
+		return line
+	}
+	const noAnswer = "its close has left again, and there is no answer to it yet"
 	switch r.State {
 	case Sending:
-		if r.missedAt.IsZero() {
+		const again = "OpenAlgo takes no connection, so its close is tried again every second, for 30 seconds at most"
+		switch line := is(SweepSending, again, false); {
+		case r.missedAt.IsZero():
 			return is(SweepSending, "", false)
+		case r.leftAt.After(r.missedAt) && now.Sub(r.leftAt) >= answerSoon:
+			return unanswered(noAnswer, is(SweepSending, "", false))
+		case !stopGone:
+			return unanswered(again, line)
+		default:
+			line.Stop = true
+			return line
 		}
-		line := is(SweepSending, "OpenAlgo takes no connection, so its close is tried again every second, for 30 seconds at most", false)
-		line.Stop = stopGone
-		return line
 	case WrongMode:
 		reason := "its close was placed " + otherMode(whole.Mode, r.Result.Mode)
 		if stopGone {
@@ -1298,7 +1330,7 @@ func (c *closeLine) end(now time.Time, last bool, whole Report) SweepLine {
 		return look(SweepClosed, "")
 	}
 	if !last {
-		return is(SweepChecking, "", false)
+		return unanswered(noAnswer, is(SweepChecking, "", false))
 	}
 	switch {
 	case r.Astray != "":
@@ -1364,7 +1396,11 @@ func (r Report) sumUpCloses(of func(ends ...SweepEnd) []SweepLine) []string {
 		parts = append(parts, "OpenAlgo takes no connection, so the close is tried again.")
 	}
 	add(others, "IS STILL OPEN, and its orders were cancelled", "ARE STILL OPEN, and their orders were cancelled")
-	alarm(risky, "MAY BE OPEN WITHOUT ITS STOP", "MAY BE OPEN WITHOUT THEIR STOPS")
+	unanswered := of(SweepUnanswered)
+	alarm(append(unanswered, risky...), "MAY BE OPEN WITHOUT ITS STOP", "MAY BE OPEN WITHOUT THEIR STOPS")
+	if len(unanswered) > 0 {
+		parts = append(parts, "There is no answer to the close yet. Look at the position before you close it yourself.")
+	}
 	add(unknown, "UNKNOWN", "UNKNOWN")
 	add(of(SweepStillOpen), "STILL OPEN", "STILL OPEN")
 	add(of(SweepQueued), "waits for approval in OpenAlgo", "wait for approval in OpenAlgo")

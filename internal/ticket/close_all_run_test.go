@@ -615,6 +615,13 @@ func (b *bench) cancelsAndFails(outage time.Duration) {
 	b.cancelsAnd(20*time.Millisecond, outage, func(h *fakeoa.Behavior, on bool) { h.Unreachable = on })
 }
 
+// cancelsTakeTime lets a cancel work a moment after it was accepted. Otherwise the first order
+// book, which is asked for in the same instant, shows its end or not by the order of two
+// goroutines, and the close leaves sooner in one of the two.
+func (b *bench) cancelsTakeTime() {
+	b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 50 * time.Millisecond })
+}
+
 // cancelsAnd waits for the first cancel and a moment longer, and then something is wrong with
 // OpenAlgo for some time.
 func (b *bench) cancelsAnd(moment, outage time.Duration, wrong func(h *fakeoa.Behavior, on bool)) {
@@ -760,6 +767,7 @@ func TestCloseAllTellsOfTheStopWhileTheCloseGetsNoConnection(t *testing.T) {
 		b.leave(callStop)
 		id := b.readyToClose()
 		b.server.Inject("/orderbook", slices.Repeat([]fakeoa.Fault{fakeoa.Slow(300 * ms)}, 60)...)
+		b.cancelsTakeTime()
 		b.confirm(id)
 		var gone time.Time // since when OpenAlgo is away
 		alarm := func() bool {
@@ -845,6 +853,132 @@ func TestCloseAllGivesUpNoStopWhileACloseGetsNoConnection(t *testing.T) {
 			}
 		}
 	})
+}
+
+// The close leaves again after an outage, and its answer is slow or gets lost. From then on
+// nobody knows whether the position is still open. The report must not say that it is, since a
+// trader who then closes it by hand opens a new one, and it must not be quiet about it either.
+func TestCloseAllSaysThatTheCloseHasLeftAgain(t *testing.T) {
+	const ms = time.Millisecond
+	for name, tt := range map[string]struct {
+		fault fakeoa.Fault
+		held  string        // while there is no answer
+		alarm time.Duration // how long the report speaks of it at least
+		ends  []SweepEnd
+	}{
+		"a slow answer":  {fakeoa.Slow(25 * time.Second), "0", 24 * time.Second, []SweepEnd{SweepClosed}},
+		"a lost answer":  {fakeoa.LostReply(), "0", 0, []SweepEnd{SweepClosed, SweepUnknown}},
+		"a lost request": {fakeoa.LostRequest(), "130", 9 * time.Second, []SweepEnd{SweepBare, SweepUnknown}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBench(t, options{}, func(b *bench) {
+				b.hold(longCall)
+				b.leave(callStop)
+				id := b.readyToClose()
+				b.server.Inject("/placesmartorder", tt.fault)
+				b.server.Inject("/orderbook", slices.Repeat([]fakeoa.Fault{fakeoa.Slow(300 * ms)}, 60)...)
+				b.cancelsTakeTime()
+				b.confirm(id)
+				b.cancelsAnd(400*ms, 3*time.Second, func(h *fakeoa.Behavior, on bool) { h.Unreachable = on })
+				var left time.Time // when the close reached OpenAlgo
+				var spoke time.Duration
+				for end := time.Now().Add(time.Minute); ; b.wait(100 * ms) {
+					r := b.report(id)
+					if r.State.Ended() {
+						break
+					}
+					if time.Now().After(end) {
+						t.Fatalf("it is not over: %+v", r)
+					}
+					if left.IsZero() {
+						if len(b.server.Requests("/placesmartorder")) > 0 {
+							left = time.Now()
+						}
+						continue
+					}
+					since, l := time.Since(left), b.line(r, contract)
+					if since < answerSoon+sweepEvery {
+						continue
+					}
+					if strings.Contains(r.Text, "IS OPEN") || strings.Contains(r.Text, "takes no connection") {
+						t.Fatalf("%s after the close has arrived: %q", since, r.Text)
+					}
+					switch unanswered := l.End == SweepUnanswered; {
+					case unanswered:
+						spoke = since
+						if !l.Stop || r.State != Sending || !strings.HasPrefix(r.Text, "1 MAY BE OPEN WITHOUT ITS STOP: "+contract.Symbol+". There is no answer to the close yet.") {
+							t.Fatalf("%s: %q", told(l), r.Text)
+						}
+						b.holds(contract, market.ProductNRML, tt.held)
+					case since < tt.alarm:
+						t.Fatalf("no word about the stop after %s: %s, %q", since, told(l), r.Text)
+					}
+				}
+				if spoke < tt.alarm {
+					t.Errorf("it was told for %s, want %s", spoke, tt.alarm)
+				}
+				if l := b.line(b.report(id), contract); !slices.Contains(tt.ends, l.End) {
+					t.Error(told(l))
+				}
+				b.requests("/placesmartorder", 1)
+			})
+		})
+	}
+}
+
+// One close got no connection and then a slow answer. The next position waits for it a few
+// seconds, as for any other close, and not until the answer is there.
+func TestCloseAllGoesOnBesideACloseThatHasLeftAgain(t *testing.T) {
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall, shortPut)
+		b.leave(callStop, putStop)
+		id := b.readyToClose()
+		b.server.Inject("/placesmartorder", fakeoa.Slow(25*time.Second))
+		b.server.Inject("/orderbook", slices.Repeat([]fakeoa.Fault{fakeoa.Slow(300 * time.Millisecond)}, 60)...)
+		b.cancelsTakeTime()
+		b.confirm(id)
+		b.cancelsAnd(400*time.Millisecond, time.Second, func(h *fakeoa.Behavior, on bool) { h.Unreachable = on })
+		b.over(id, 2*time.Minute)
+		first, next := b.server.Requests("/placesmartorder")[0].At, b.server.Requests("/cancelorder")[1].At
+		if wait := next.Sub(first); wait < probeWait || wait > 9*time.Second {
+			t.Errorf("the next stop was cancelled %s after the first close", wait)
+		}
+		b.holds(contract, market.ProductNRML, "0")
+		b.holds(put, market.ProductNRML, "0")
+		b.requests("/placesmartorder", 2)
+	})
+}
+
+// A part of the stop fills during the review, and the books are slow. The first order book that
+// arrives is from before the cancel and shows only the fill. The next one shows the end of the
+// stop, and the position is closed then.
+func TestCloseAllWaitsForASlowBookAfterAFill(t *testing.T) {
+	for name, books := range map[string][]string{
+		"the order book":    {"/orderbook"},
+		"the position book": {"/positionbook"},
+		"all books":         {"/orderbook", "/positionbook", "/tradebook"},
+	} {
+		for slow := 5 * time.Second; slow <= 9500*time.Millisecond; slow += 500 * time.Millisecond {
+			for lead := time.Duration(0); lead <= 3*time.Second; lead += 600 * time.Millisecond {
+				onBench(t, options{}, func(b *bench) {
+					b.hold(longCall)
+					stop := b.leave(callStop)[0]
+					id := b.readyToClose()
+					b.server.FillPart(trade.ModeLive, stop, "65")
+					for _, book := range books {
+						b.server.Inject(book, slices.Repeat([]fakeoa.Fault{fakeoa.Slow(slow)}, 60)...)
+					}
+					b.wait(lead)
+					b.confirm(id)
+					r := b.over(id, 2*time.Minute)
+					held, l := b.server.Position(b.server.Mode(), contract, market.ProductNRML).Quantity, b.line(r, contract)
+					if !held.IsZero() && (l.End != SweepKept || !l.Stop || !b.working(stop)) {
+						t.Errorf("%s takes %s, for %s: %s are left, %s", name, slow, lead, held, told(l))
+					}
+				})
+			}
+		}
+	}
 }
 
 // A request that got no connection leaves again only as the close of a position that has lost
@@ -2511,11 +2645,13 @@ func randomCloses(t *testing.T, seed uint64) {
 				}
 			}
 			stopGone, stopLeft, ended := false, false, time.Time{}
+			var none time.Time // when the last of its stops ended, whoever or whatever did it
 			for i, id := range ids {
 				if market.NewKey(own[i].Ref, own[i].Product) != key || own[i].PriceType != trade.PriceStopMarket && own[i].PriceType != trade.PriceStopLimit {
 					continue
 				}
 				stopLeft = stopLeft || !truth[id].Status.Ended()
+				none = later(none, truth[id].EndedAt)
 				if truth[id].Status == trade.OrderCancelled && seen[id] > 0 && !refused[id] { // or else somebody else did it
 					stopGone, ended = true, later(ended, truth[id].EndedAt)
 				}
@@ -2524,8 +2660,8 @@ func randomCloses(t *testing.T, seed uint64) {
 				t.Errorf("%v has lost a stop, and the report says %s", key, told(l))
 			}
 			if now.IsPositive() && stopGone && !stopLeft && !moved[key] {
-				// The cancel can arrive when the run has read its last order book.
-				after := l.End == SweepKept && !ended.Before(lastBook)
+				// The last stop can be cancelled or filled when the run has read its last order book.
+				after := l.End == SweepKept && !none.Before(lastBook)
 				named := l.End == SweepBare || l.End == SweepUnknown || l.End == SweepWrongMode || after
 				if !named || !strings.Contains(got.Text, l.Position.Symbol) {
 					t.Errorf("%v is open without its stop, and the report says %s in %q", key, told(l), got.Text)

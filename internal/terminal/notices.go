@@ -187,14 +187,14 @@ func reportNotice(f Frame, r ticket.Report) notice {
 	// The word comes first: the end of a long line is cut.
 	mode := strings.ToUpper(modeWord(ticket.ModeOf(r.Request, r.Mode)))
 	n.text = stateOf(r).word + "  " + mode + Flat(r.Line) + ": " + what
-	bare := 0
-	for _, l := range r.Lines {
+	var bare []int
+	for i, l := range r.Lines {
 		if withoutStop(l) {
-			bare++
+			bare = append(bare, i)
 		}
 	}
-	if bare > 0 && r.State != ticket.WrongMode { // each one is news, whatever was put away before
-		n.id += fmt.Sprintf(" %d without a stop", bare)
+	if len(bare) > 0 && r.State != ticket.WrongMode { // each one is news, whatever was put away before
+		n.id += fmt.Sprint(" without a stop: ", bare)
 		n.level, n.text = ticket.LevelMustAccept, mode+what+" "+stateOf(r).word+"  "+Flat(r.Line)+"."
 	}
 	return n

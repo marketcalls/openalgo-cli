@@ -101,6 +101,7 @@ func (e *engine) takeTurn(r *sentRequest) (wait time.Duration) {
 		}
 		if wait <= 0 {
 			s.leaves(r.Request, now)
+			r.leftAt = now
 		}
 	})
 	return wait

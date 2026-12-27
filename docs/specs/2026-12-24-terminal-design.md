@@ -727,6 +727,14 @@ and one notice, nothing after a restart. What is different:
   When it got a connection and no answer, it may have arrived: it is not repeated, and the line is
   UNKNOWN. Positions that have not begun are not sent after such an
   outage.
+- **The alarm tells "takes no connection" from "no answer yet".** An attempt that is not back
+  after half a second has got a connection, so OpenAlgo may have the close already. From then on
+  the alarm says `MAY BE OPEN WITHOUT ITS STOP`, that there is no answer yet, and to look at the
+  position before closing it by hand: a second close would open a new position. The next position
+  waits for this one 6 seconds at most, as for any other close.
+- **After a part of an order was filled, a slow order book gets more time.** The first one can show
+  only the fill, and the next one the end of the order. It is waited for before the position is
+  given up.
 - **Many brokers do not say how much of a cancelled order was filled.** The trade book says it. It
   is read once for the list, before the position book, and once when the order has ended. When it
   cannot be read, or is empty, the position book has to show the same size twice, at least 1.1
@@ -738,7 +746,8 @@ and one notice, nothing after a restart. What is different:
   it on the same exchange and product. The rest is not sent for the same reasons as with
   cancelling all, and when a close waits for approval.
 - **A position that is left without its stop is an alarm.** Its notice comes before all others,
-  each one is named, and the report says why. It stays until it is dismissed, goes along to the
+  each one is named, and the report says why. It stays until it is dismissed, and comes back when
+  another position loses its stop. It goes along to the
   scalper and back, and is printed when the program has ended meanwhile. When nobody knows
   whether the stop is gone, it says that it may be.
 - **Only the position book says that a position is closed.** The size of a close can be wrong,

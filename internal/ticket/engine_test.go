@@ -83,33 +83,52 @@ func (f *fakeDesk) loseMode() {
 	})
 }
 
+// readMode reads the position book, which tells the mode. When that fails or takes its time
+// the mode is asked for by itself, as the real desk does.
 func (f *fakeDesk) readMode(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	limited, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	positions := f.server.Positions(ctx)
-	mode, told, unknown := positions.Mode, positions.SentAt, positions.Err
-	if positions.Err != nil {
-		told = time.Now()
-		mode, unknown = f.server.Mode(ctx)
+	probe := time.AfterFunc(2*time.Second, func() { f.probeMode(ctx) })
+	positions := f.server.Positions(limited)
+	if inTime := probe.Stop(); positions.Err != nil && inTime {
+		f.probeMode(ctx)
 	}
+	if positions.Err != nil {
+		return
+	}
+	f.tell(positions.Mode, positions.SentAt)
 	f.update(func(next *desk.Snapshot) {
-		if unknown == nil {
-			if next.Server.Mode != mode {
-				next.Server.Mode = mode
-				next.Server.ModeChanges++
-				if f.mode != mode {
-					next.Orders, next.GTTs = desk.Orders{}, desk.GTTs{}
-				}
-				f.mode = mode
-			}
-			f.told, next.Server.ModeAt, next.Server.Reach = told, told, desk.Up
+		next.Positions = desk.Positions{Read: desk.Read{At: positions.At, SentAt: positions.SentAt}, Mode: positions.Mode}
+		for _, row := range positions.Rows {
+			next.Positions.Rows = append(next.Positions.Rows, desk.Position{Position: row, Instrument: next.Instruments[row.Ref]})
 		}
-		if positions.Err == nil {
-			next.Positions = desk.Positions{Read: desk.Read{At: positions.At, SentAt: positions.SentAt}, Mode: positions.Mode}
-			for _, row := range positions.Rows {
-				next.Positions.Rows = append(next.Positions.Rows, desk.Position{Position: row, Instrument: next.Instruments[row.Ref]})
-			}
+	})
+}
+
+func (f *fakeDesk) probeMode(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	sent := time.Now()
+	if mode, err := f.server.Mode(ctx); err == nil {
+		f.tell(mode, sent)
+	}
+}
+
+// tell takes in the mode from a reply to a request that was sent at a moment.
+func (f *fakeDesk) tell(mode trade.Mode, sent time.Time) {
+	f.update(func(next *desk.Snapshot) {
+		if sent.Before(f.told) {
+			return
 		}
+		if next.Server.Mode != mode {
+			next.Server.Mode = mode
+			next.Server.ModeChanges++
+			if f.mode != mode {
+				next.Orders, next.GTTs = desk.Orders{}, desk.GTTs{}
+			}
+			f.mode = mode
+		}
+		f.told, next.Server.ModeAt, next.Server.Reach = sent, sent, desk.Up
 	})
 }
 

@@ -465,6 +465,35 @@ func TestNoticesOfCloseAll(t *testing.T) {
 		r.tickets(func(s *ticket.Snapshot) { s.Reports = []ticket.Report{two} })
 		loud("LIVE 2 ARE OPEN WITHOUT THEIR STOPS")
 	})
+	// The first position lost its stop and was closed after all. When the next one loses its stop
+	// too, one is without a stop again, and that is another one.
+	inRig(t, 200, 40, func(f *Frame) {
+		quiet(f)
+		f.Tickets.Reports = []ticket.Report{closingNow()}
+	}, func(r *rig) {
+		r.tap("esc")
+		for i, step := range []struct {
+			ends []ticket.SweepEnd
+			stop int // which one has lost it
+			loud bool
+		}{
+			{[]ticket.SweepEnd{ticket.SweepSending, ticket.SweepWaiting}, 0, true},
+			{[]ticket.SweepEnd{ticket.SweepUnanswered, ticket.SweepWaiting}, 0, false}, // put away already
+			{[]ticket.SweepEnd{ticket.SweepClosed, ticket.SweepSending}, -1, false},
+			{[]ticket.SweepEnd{ticket.SweepClosed, ticket.SweepUnanswered}, 1, true},
+		} {
+			now := closingNow()
+			for n, end := range step.ends {
+				now.Lines[n] = closing(n, end, n == step.stop, "", false)
+			}
+			r.tickets(func(s *ticket.Snapshot) { s.Reports = []ticket.Report{now} })
+			list := r.m.notices(r.m.drawn())
+			if loud := len(list) == 1 && list[0].level == ticket.LevelMustAccept; loud != step.loud {
+				t.Errorf("step %d: the notices are %+v", i+1, list)
+			}
+			r.tap("esc")
+		}
+	})
 	inRig(t, 80, 24, func(f *Frame) {
 		quiet(f)
 		f.Tickets.Reports = []ticket.Report{leftBare()}

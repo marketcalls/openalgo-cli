@@ -889,7 +889,7 @@ func (s *sweep) sum(last bool) {
 		}
 	}
 	switch {
-	case count[SweepWaiting]+count[SweepSending] > 0:
+	case count[SweepWaiting]+count[SweepSending]+count[SweepUnanswered] > 0:
 		r.State = Sending
 	case count[SweepChecking] > 0 || !last:
 		r.State = Looking
@@ -972,7 +972,7 @@ func (r Report) sumUp() string {
 
 // howFar adds how far it is while it runs.
 func (r Report) howFar(parts []string, of func(ends ...SweepEnd) []SweepLine) []string {
-	switch waiting, open := len(of(SweepWaiting)), len(of(SweepWaiting, SweepSending, SweepChecking)); {
+	switch waiting, open := len(of(SweepWaiting)), len(of(SweepWaiting, SweepSending, SweepUnanswered, SweepChecking)); {
 	case r.State == Sending:
 		parts = append(parts, fmt.Sprintf("Now at %d of %d.", len(r.Lines)-waiting, len(r.Lines)))
 	case open > 0:

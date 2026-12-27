@@ -56,7 +56,8 @@ type SweepLine struct {
 	End      SweepEnd
 	// Stop is about the stops among the orders of a position that is not closed. For SweepKept
 	// all of them still work, for SweepUnknown one may be gone, and otherwise it was cancelled.
-	// With SweepSending the close is still tried then, but gets no connection.
+	// With SweepSending the close is still tried then, but gets no connection. SweepUnanswered
+	// always has it.
 	Stop bool
 	// Reason says more about End, without a full stop. Private is true when it is a text
 	// of the server.
@@ -73,6 +74,9 @@ const (
 	SweepWaiting SweepEnd = iota
 	// SweepSending: there is no answer yet.
 	SweepSending
+	// SweepUnanswered: the close of a position whose stop may be gone has left again after it
+	// got no connection, and nobody can tell yet whether it has arrived.
+	SweepUnanswered
 	// SweepChecking: there is an answer, and the order book is being read.
 	SweepChecking
 	// SweepCancelled: the order book shows it as cancelled.

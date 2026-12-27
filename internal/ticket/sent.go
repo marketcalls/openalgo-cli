@@ -210,8 +210,9 @@ type sentRequest struct {
 	cut    bool         // one of these that the last program did not finish
 	bare   bool         // the close of a position whose orders were cancelled before
 	until  time.Time    // a bare one may leave before that
-	// missedAt is when its last attempt got no connection. It goes on until until.
-	missedAt time.Time
+	// leftAt is when its last attempt left, and missedAt when the last one that got no
+	// connection was over. It goes on until until.
+	leftAt, missedAt time.Time
 
 	// What was open on the contract when a book was first read after the position was
 	// closed, and still is. nil until then.

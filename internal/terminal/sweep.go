@@ -214,7 +214,7 @@ func runName(r ticket.Report) string {
 
 // withoutStop reports whether a position is open without its stop, or may be.
 func withoutStop(l ticket.SweepLine) bool {
-	return l.Stop && (l.End == ticket.SweepBare || l.End == ticket.SweepUnknown || l.End == ticket.SweepSending)
+	return l.Stop && slices.Contains([]ticket.SweepEnd{ticket.SweepBare, ticket.SweepUnknown, ticket.SweepSending, ticket.SweepUnanswered}, l.End)
 }
 
 // runStates are the words for the states of a report about many orders.
@@ -259,15 +259,16 @@ var runEnds = map[ticket.SweepEnd]runEnd{
 
 // closeEnds has the ends that only a position has, and those with other words for one.
 var closeEnds = map[ticket.SweepEnd]runEnd{
-	ticket.SweepSending:   {word: "closing, no answer yet"},
-	ticket.SweepChecking:  {word: "looked up in the books"},
-	ticket.SweepBefore:    {word: "was closed before", few: true},
-	ticket.SweepStillOpen: {word: "STILL OPEN", level: ticket.LevelWarning, alone: true},
-	ticket.SweepClosed:    {word: "closed", few: true},
-	ticket.SweepLook:      {word: "closed", level: ticket.LevelWarning, alone: true},
-	ticket.SweepKept:      {word: "not closed", level: ticket.LevelWarning, alone: true},
-	ticket.SweepBare:      {word: "STILL OPEN, and its orders were cancelled", level: ticket.LevelMustAccept, alone: true},
-	ticket.SweepQueued:    {word: "not closed, it waits for approval in OpenAlgo", level: ticket.LevelWarning, alone: true},
+	ticket.SweepSending:    {word: "closing, no answer yet"},
+	ticket.SweepChecking:   {word: "looked up in the books"},
+	ticket.SweepBefore:     {word: "was closed before", few: true},
+	ticket.SweepStillOpen:  {word: "STILL OPEN", level: ticket.LevelWarning, alone: true},
+	ticket.SweepClosed:     {word: "closed", few: true},
+	ticket.SweepLook:       {word: "closed", level: ticket.LevelWarning, alone: true},
+	ticket.SweepKept:       {word: "not closed", level: ticket.LevelWarning, alone: true},
+	ticket.SweepBare:       {word: "STILL OPEN, and its orders were cancelled", level: ticket.LevelMustAccept, alone: true},
+	ticket.SweepUnanswered: {word: "MAY BE OPEN WITHOUT ITS STOP", level: ticket.LevelMustAccept, alone: true},
+	ticket.SweepQueued:     {word: "not closed, it waits for approval in OpenAlgo", level: ticket.LevelWarning, alone: true},
 }
 
 // runFirst is the order in which the ends are told: first what needs the trader, and last
@@ -275,7 +276,7 @@ var closeEnds = map[ticket.SweepEnd]runEnd{
 var runFirst = []ticket.SweepEnd{
 	ticket.SweepBare, ticket.SweepWrongMode, ticket.SweepUnknown, ticket.SweepStillOpen, ticket.SweepQueued, ticket.SweepKept, ticket.SweepLook,
 	ticket.SweepFilled, ticket.SweepNotSent,
-	ticket.SweepSending, ticket.SweepChecking, ticket.SweepWaiting, ticket.SweepCancelled, ticket.SweepClosed, ticket.SweepBefore,
+	ticket.SweepUnanswered, ticket.SweepSending, ticket.SweepChecking, ticket.SweepWaiting, ticket.SweepCancelled, ticket.SweepClosed, ticket.SweepBefore,
 }
 
 // runNamed is how many orders are named at most in one place.
@@ -295,7 +296,7 @@ func toldAs(l ticket.SweepLine, closes bool) runEnd {
 		end.word = "OPEN WITHOUT ITS STOP"
 	case l.End == ticket.SweepSending && l.Stop:
 		end = runEnd{word: "OPEN WITHOUT ITS STOP", level: ticket.LevelMustAccept, alone: true}
-	case withoutStop(l):
+	case l.End == ticket.SweepUnknown && l.Stop:
 		end.word += ", it may be open without its stop"
 	case l.End == ticket.SweepKept && l.Stop:
 		end.word += ", and it kept its stop"
