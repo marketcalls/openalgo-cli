@@ -67,6 +67,9 @@ func loginWithAPIKey(cmd *cobra.Command) error {
 	if err := config.ValidateProfileName(name); err != nil {
 		return err
 	}
+	if err := config.CheckDir(); err != nil {
+		return err
+	}
 	// Profile commands skip the root PersistentPreRunE, so resolve the
 	// quiet setting (flag or OPENALGO_QUIET) here.
 	quiet := quietFlag || envBool("OPENALGO_QUIET")

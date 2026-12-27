@@ -155,6 +155,31 @@ func TestLogin_RejectsNonOpenAlgoHost(t *testing.T) {
 	}
 }
 
+// Without a home folder the key would end up in the folder the program was started in,
+// which can be a code repository.
+func TestLogin_NeedsAPlaceForTheKey(t *testing.T) {
+	isolateConfig(t)
+	silenceStderr(t)
+	captureColorOutput(t)
+	t.Setenv("OPENALGO_CONFIG_DIR", "")
+	for _, name := range []string{"HOME", "USERPROFILE", "home"} {
+		t.Setenv(name, "")
+	}
+	here := t.TempDir()
+	t.Chdir(here)
+
+	err := runLogin(t, "good-key\n", map[string]string{"host": "http://127.0.0.1:1", "no-validate": "true"})
+	if err == nil || !strings.Contains(err.Error(), "OPENALGO_CONFIG_DIR") {
+		t.Errorf("err = %v, want one that names OPENALGO_CONFIG_DIR", err)
+	}
+	if err := config.SaveProfile("default", &config.Profile{APIKey: "k"}); err == nil {
+		t.Error("SaveProfile saved a key without a home folder")
+	}
+	if left, err := os.ReadDir(here); err != nil || len(left) > 0 {
+		t.Errorf("written to the current folder: %v, %v", left, err)
+	}
+}
+
 // The key must not go to an address that only a redirect named.
 func TestLogin_DoesNotFollowRedirects(t *testing.T) {
 	for _, status := range []int{301, 302, 307, 308} {

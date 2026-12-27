@@ -71,6 +71,19 @@ func Dir() string {
 	return filepath.Join(home, ".config", "openalgo")
 }
 
+// CheckDir reports whether it is known where the settings belong. Without a home
+// folder, as in some services and containers, Dir is a path below the folder the
+// program was started in, which can be a code repository: no place for an API key.
+func CheckDir() error {
+	if os.Getenv("OPENALGO_CONFIG_DIR") != "" {
+		return nil
+	}
+	if _, err := os.UserHomeDir(); err != nil {
+		return fmt.Errorf("there is no home folder to save the API key in: %w\nHint: set OPENALGO_CONFIG_DIR to a folder that only you can read, or use OPENALGO_API_KEY and OPENALGO_HOST instead of a profile", err)
+	}
+	return nil
+}
+
 // Load resolves credentials and URLs from env vars and the named profile.
 //
 // Credentials resolve as an atomic bundle - the first complete source wins,
@@ -286,6 +299,9 @@ func loadProfile(name string) Profile {
 }
 
 func SaveGlobalConfig(cfg *Config) error {
+	if err := CheckDir(); err != nil {
+		return err
+	}
 	dir := Dir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -299,6 +315,9 @@ func SaveGlobalConfig(cfg *Config) error {
 
 func SaveProfile(name string, p *Profile) error {
 	if err := ValidateProfileName(name); err != nil {
+		return err
+	}
+	if err := CheckDir(); err != nil {
 		return err
 	}
 	dir := filepath.Join(Dir(), "profiles")
