@@ -255,8 +255,8 @@ func openTerminal(cmd *cobra.Command, signals context.Context, stopSignals func(
 	} else {
 		stopSignals() // from here on Ctrl+C ends the program at once
 	}
-	if tickets.Snapshot().Waiting() && !left.Scalper {
-		fmt.Fprintln(cmd.ErrOrStderr(), "Waiting for the answer to an order. Ctrl+C ends this; the next start looks for the order again.")
+	if state := tickets.Snapshot(); state.Waiting() && !left.Scalper {
+		fmt.Fprintln(cmd.ErrOrStderr(), waitingText(state))
 	}
 	switching := tickets.Snapshot().Switch.Running()
 	if switching {
@@ -403,4 +403,14 @@ func openTUILog(dir string) (*os.File, error) {
 		_ = os.Rename(path, path+".old") // when this fails, the log just grows
 	}
 	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+}
+
+// waitingText says what the program still does after the screen has closed.
+func waitingText(state *ticket.Snapshot) string {
+	for _, r := range state.Reports {
+		if r.Closes() && r.Running() {
+			return "Closing the position that has begun. Its stop may be cancelled already, so Ctrl+C can leave it open without one."
+		}
+	}
+	return "Waiting for the answer to an order. Ctrl+C ends this; the next start looks for the order again."
 }
