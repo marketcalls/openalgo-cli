@@ -478,7 +478,7 @@ have, such as the details of a long list, one a second.
 |---|---|---|
 | positions, and with them the mode | 3 s, or 1 s during a ticket, a review, a cancel all, a close all or an open question | always |
 | orders | 3 s, or 2 s while a cancel all runs and 1 s after its last answer; a close all asks when it needs one | on screen, one of these runs, or a notice says that some are left after a close |
-| trades | 5 s | on screen |
+| trades | 5 s | on screen; a close all asks when an order does not say how much of it was filled |
 | funds | 10 s | on screen |
 | standing orders | 15 s | on screen, or a notice says that some are left after a close |
 | holdings | 60 s | on screen |
@@ -619,10 +619,12 @@ answer success when a part failed. So each order gets one ordinary cancel by its
   when the program ends.
 - **The order book decides what became of each order**, not the answer to the cancel. It is
   read while this goes on, and for at most 10 seconds after the last answer. An order that was
-  filled before its cancel is always told, and so is one that is still open. What nobody knows
-  is UNKNOWN, and stays in the journal like any cancel without a certain answer.
+  filled before its cancel is always told, and so is one that is still open. A book that is more
+  than 5 seconds old does not show that an order is still open: its cancel may have arrived
+  since. What nobody knows is UNKNOWN, and stays in the journal like any cancel without a
+  certain answer.
 - **It is one report and one notice**, which change in place. It never goes on by itself after a
-  restart. Until it is over there is no second one, no switch of the mode and no way to the
+  restart, and then its notice comes before that of a single cancel that was sent for it. Until it is over there is no second one, no switch of the mode and no way to the
   scalper. Quitting says how many will not be sent.
 - **`Needs.Closely` is set** during the review and until it is over, and has to stay so. It is the
   sign for heavy reads, such as a wide option chain, to keep out of the way of the cancels.
@@ -647,17 +649,31 @@ and one notice, nothing after a restart. What is different:
   When a position moves to this list or back, or turns around, that line has to be on screen
   again before Enter works.
 - **One position after the other, and one that has begun is finished**, also when the program
-  ends. First its orders are cancelled one by one, the stops last. The close leaves when the
-  order book shows that all of them have ended. When one of them was filled, it also waits until
-  the position book shows that, and 1.1 seconds more, because the server works out the close from
-  a book that can be a second older. Two closes are at least 600 ms apart.
-- **An order that cannot be cancelled keeps its position open.** The close would leave a stop
-  that opens a new position. The line says so, and that the stop is still there when a book has
-  shown it since.
-- **When every cancel was accepted and no order book can be read for 10 seconds, the close leaves
-  all the same.** The stop is most probably gone then, and a position without one is the greater
-  risk. The server works out the size, so this close cannot open a position by itself. If the
-  order was filled at the same moment, the report says that the position has to be looked at.
+  ends. First its orders are cancelled, each one when the order before is known to have ended,
+  and the stops last. The close leaves when the order book shows that all of them have ended.
+  When one of them was filled, it also waits until the position book shows that, and 1.1 seconds
+  more, because the server works out the close from a book that can be a second older. Two closes
+  are at least 600 ms apart.
+- **An order that cannot be cancelled keeps its position open**, and the orders after it are not
+  touched. The close would leave a stop that opens a new position. The line says so. It says that
+  the stop is still there only when nothing was done to it, or when an order book from the last
+  5 seconds shows it. Such a line is looked at once more when the run is over.
+- **When every cancel was accepted and no order book has shown the order for some seconds, the
+  close leaves all the same**, 10 seconds after the cancel. The stop is most probably gone then,
+  and a position without one is the greater risk. The server works out the size from its own
+  position book. If the order was filled at the same moment, the report says that the position has
+  to be looked at.
+- **An outage after a cancel does not keep the close back.** The desk does not know the mode after
+  6 seconds without an answer, and counts that as a change. The close of a position whose orders
+  were cancelled does not go by this count: it waits until the server names its mode, for at most
+  30 seconds after the last cancel, and leaves when that is still the mode of the run. In the other
+  mode it is never sent. Positions that have not begun are not sent after such an outage.
+- **Many brokers do not say how much of a cancelled order was filled.** The trade book says it. It
+  is read once for the list, before the position book, and once when the order has ended. When it
+  cannot be read, or is empty, the position book has to show the same size twice, at least 1.1
+  seconds apart.
+- **Time is measured by the clock on the wall and by the one that only runs**, and the longer time
+  counts: the first can be set back, and the second stands still while the computer sleeps.
 - **A refused close stops the positions on the same exchange and product that have orders of
   their own**: they keep them. A position with orders waits up to 5 seconds for the close before
   it on the same exchange and product. The rest is not sent for the same reasons as with
@@ -666,8 +682,14 @@ and one notice, nothing after a restart. What is different:
   each one is named, and the report says why. It stays until it is dismissed, goes along to the
   scalper and back, and is printed when the program has ended meanwhile. When nobody knows
   whether the stop is gone, it says that it may be.
-- **What is closed is told by the books**: the order of the close is filled in full, or a position
-  book from after it shows nothing. What the books show against each other is UNKNOWN.
+- **Only the position book says that a position is closed.** The size of a close can be wrong,
+  since the server works it out from a book that can be old. So the position book is read 1.1
+  seconds or more after the close has filled, and until then the line is being checked. It is
+  closed when that book shows nothing. An empty book, or one that shows nothing although the fills
+  do not add up to that, has to say it twice. A size that cannot be from before the close and is
+  there twice is told as open, with the size. Any other size after 10 seconds, or no book at all,
+  is UNKNOWN. The next position does not wait for this. When the run is over the line can still
+  turn to closed, and to nothing else.
 
 **Standing orders with two triggers** need an extra key in live mode. Depending on the
 broker, they open a position at once, or leave the second side in place after the first
@@ -840,8 +862,9 @@ for orders and stops as when it was started by itself.
   missing calls in new files. Each of its faults is tried on each kind of order. The test
   counts the requests: one confirmation, at most one, for a cancel all at most one for
   each order, and for a close all at most one more for each position. Random books, faults, late
-  fills and lost answers are compared with the true account: no position may grow or turn around,
-  nothing outside the review may be touched, and one that is left without its stop is named.
+  fills and lost answers are compared with the true account: no position may grow, one that is
+  called closed holds nothing, no stop is cancelled before its target has ended, nothing outside
+  the review may be touched, and a position that is left without its stop is named.
 - One test runs a busy session for ten minutes of simulated time and checks that no
   second had more reads than the budget.
 - Every panel is drawn in several sizes, with and without data, and must fill its
