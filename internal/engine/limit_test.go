@@ -1310,3 +1310,20 @@ func TestRestartInTheOtherModeWithALimitEntry(t *testing.T) {
 		b.wantMessage("its limit order in the sandbox is cancelled when the server is back in SANDBOX mode")
 	})
 }
+
+// An entry with a limit whose answer was lost is looked for in the order book. A market
+// order there is another one, such as a close, so the entry goes on being looked for: it
+// can still be open.
+func TestALimitEntryIsNoMarketOrderInTheBook(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{unknown: true, notPlaced: true})
+	b.wait(0.5)
+	o := b.contract(call).orders[0]
+	row := trade.Order{ID: "7", Ref: call, Product: market.ProductNRML, Side: trade.Buy, Quantity: dec("130"), Status: trade.OrderComplete}
+	for kind, want := range map[trade.PriceType]bool{trade.PriceMarket: false, trade.PriceLimit: true, "": true, trade.PriceStopMarket: false} {
+		row.PriceType = kind
+		if got := b.core.matches(o, trade.ModeLive, row); got != want {
+			t.Errorf("a %q order fits: %v, want %v", kind, got, want)
+		}
+	}
+}

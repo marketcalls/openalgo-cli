@@ -619,6 +619,9 @@ type fate struct {
 	// zeroFilled: once it is cancelled, the server says that nothing filled, whatever did.
 	// Many brokers do, but the sandbox never.
 	zeroFilled bool
+	// hides: from the first fill on, the position book and the trade book are empty for
+	// this long, without an error.
+	hides time.Duration
 
 	trigger decimal.Decimal // of a stop order
 	limit   decimal.Decimal // of a limit order
@@ -729,6 +732,7 @@ type simServer struct {
 	noFlatRows bool                   // a closed position disappears from the book
 	badBook    bool                   // position reads fail
 	badTrades  bool                   // trade book reads fail
+	hidden     time.Time              // until then the position book and the trade book are empty
 	noOrders   bool                   // order book reads fail
 	blankBook  bool                   // the order book is one row without a word, whatever there is
 	oddMode    trade.Mode             // what the mode call says, when set
@@ -797,7 +801,7 @@ func (s *simServer) setBook(ref market.Ref, price simPrice) {
 	last := price.last
 	s.prices[ref] = price
 	kept := s.quotes[ref]
-	for len(kept) > 1 && s.b.now.Sub(kept[1].at) > 2*staleAfter {
+	for len(kept) > 1 && s.b.now.Sub(kept[1].at) > time.Minute {
 		kept = kept[1:]
 	}
 	s.quotes[ref] = append(kept, simQuote{s.b.now, price})
@@ -960,7 +964,7 @@ func (s *simServer) Positions(context.Context) trade.PositionBook {
 		return trade.PositionBook{Err: unreachable(), SentAt: s.sentAt}
 	}
 	book := trade.PositionBook{Mode: s.mode, SentAt: s.sentAt, At: at}
-	if s.emptyBook {
+	if s.booksEmpty() {
 		return book
 	}
 	held := s.account().book(s.b.now)
@@ -1060,11 +1064,16 @@ func (s *simServer) OrderBook(context.Context) trade.OrderBook {
 	return book
 }
 
+func (s *simServer) booksEmpty() bool { return s.emptyBook || s.b.now.Before(s.hidden) }
+
 func (s *simServer) TradeBook(context.Context) trade.TradeBook {
 	if s.down || s.badTrades {
 		return trade.TradeBook{Err: unreachable()}
 	}
 	book := trade.TradeBook{Mode: s.mode, At: s.b.now}
+	if s.b.now.Before(s.hidden) {
+		return book
+	}
 	for _, o := range s.account().orders {
 		if !o.fate.noPrice && !o.fate.unlisted {
 			book.Trades = append(book.Trades, o.trades...)
@@ -1119,11 +1128,13 @@ func (s *simServer) take(name string, ref market.Ref, product market.Product, si
 			o.PriceType = trade.PriceStopMarket
 		case f.limit.IsPositive():
 			o.PriceType = trade.PriceLimit
-			if !f.unknown && slices.ContainsFunc(account.orders, func(other *simOrder) bool {
-				return other.Ref == ref && !other.lost && !other.fate.unknown && other.fate.limit.IsPositive() && !other.Status.Ended()
+			if !f.unknown && placedIn == mode && slices.ContainsFunc(account.orders, func(other *simOrder) bool {
+				return other.Ref == ref && other.mode == other.meant && !other.lost && !other.fate.unknown && other.fate.limit.IsPositive() && !other.Status.Ended()
 			}) {
 				s.b.breaks("the limit entry %s went out beside another one that is open", id)
 			}
+		default:
+			o.PriceType = trade.PriceMarket
 		}
 		o.lost = placedIn != mode && f.unknown && (f.unread || f.unlisted || run != s.b.run)
 		if a := s.b.core.find(mode, market.NewKey(ref, product)); a != nil && name == "CLOSE" && !size.Equal(account.held(ref).Abs()) {
@@ -1229,6 +1240,9 @@ func (s *simServer) trade(o *simOrder, quantity, price decimal.Decimal) {
 	}
 	if limit := o.fate.limit; limit.IsPositive() && o.Side.Signed(price.Sub(limit)).IsPositive() {
 		s.b.breaks("the %s order %s filled at %s, beyond its limit %s", o.Side, o.ID, price, limit)
+	}
+	if o.fate.hides > 0 && o.Filled.Decimal.IsZero() {
+		s.hidden = s.b.now.Add(o.fate.hides)
 	}
 	account := s.accounts[o.mode]
 	was := account.held(o.Ref)
@@ -1380,7 +1394,7 @@ func (s *simServer) CloseFull(_ context.Context, order trade.FullClose) trade.Or
 			account.cached, account.cacheAt = account.book(s.b.now), s.b.now
 		}
 		held := account.cached[market.NewKey(order.Ref, order.Product)]
-		if s.emptyBook {
+		if s.booksEmpty() {
 			held = decimal.Zero
 		}
 		return trade.ClosingSide(held), held.Abs()

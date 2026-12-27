@@ -1272,7 +1272,7 @@ func (c *core) matches(o *order, mode trade.Mode, row trade.Order) bool {
 
 // fits is like matches, but says nothing about when the row appeared if the order
 // book had not been read before the order. A stop at the broker only fits an
-// order that is one.
+// order that is one, and a market order none with a limit.
 func (c *core) fits(o *order, mode trade.Mode, row trade.Order) bool {
 	owner := c.byID[orderKey{mode, row.ID}]
 	switch {
@@ -1282,6 +1282,8 @@ func (c *core) fits(o *order, mode trade.Mode, row trade.Order) bool {
 		return false // that one still waits, and this one is in the position already
 	case row.PriceType != "" && isStop(row.PriceType) != (o.purpose == store.PurposeBrokerStop):
 		return false
+	case o.limited() && row.PriceType == trade.PriceMarket:
+		return false // the other way round it is possible: some brokers make limit orders of market orders
 	case slices.ContainsFunc(c.contracts, func(a *contract) bool {
 		return a.mode == mode && a.atBroker != nil && a.atBroker.stop.OrderID == row.ID
 	}):
