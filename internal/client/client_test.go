@@ -390,6 +390,21 @@ func TestRawRequestNoRetryOn5xx(t *testing.T) {
 	}
 }
 
+// `openalgo api` with an operation that only reads places nothing, so its failure
+// must not send anybody to the order book.
+func TestRawReadIsNoOrder(t *testing.T) {
+	var attempts atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(500)
+	})
+	_, err := c.RawRead("POST", c.BaseURL+"/quotes", nil)
+	apiErr, ok := err.(*APIError)
+	if !ok || strings.Contains(apiErr.Message, "unknown") || strings.Contains(apiErr.Hint(), "order list") || attempts.Load() != 1 {
+		t.Errorf("got %T %v after %d attempts", err, err, attempts.Load())
+	}
+}
+
 // TestSlowOpNotRepeatedAfter504: a gateway that gave up on a slow operation
 // must not make the server start it again. Other reads are still retried.
 func TestSlowOpNotRepeatedAfter504(t *testing.T) {
@@ -566,12 +581,13 @@ func dropConnection(t *testing.T, w http.ResponseWriter, r *http.Request) {
 }
 
 // TestWriteFailuresPinned pins how DoWrite reports each failure of an order.
-// 502, 503 and 504 are "outcome unknown" even with an OpenAlgo error body:
-// for an order, wrongly saying "failed" can cause a duplicate.
+// 408 and every 5xx are "outcome unknown" even with an OpenAlgo error body: the
+// server answers 500 for any exception, also when only the broker's answer got
+// lost, and for an order, wrongly saying "failed" can cause a duplicate.
 func TestWriteFailuresPinned(t *testing.T) {
 	const (
 		envelope  = `{"status":"error","message":"no answer"}`
-		orderHint = "The request may have reached the server. Check `openalgo order list` / `openalgo order trades` before retrying."
+		orderHint = "The request may have reached the server. Look at the order book before sending it again: `openalgo order list` and `openalgo order trades`."
 		busyHint  = "Server or broker error. Check that OpenAlgo is running and the broker session is active (`openalgo doctor`)."
 	)
 	tests := []struct {
@@ -581,13 +597,24 @@ func TestWriteFailuresPinned(t *testing.T) {
 		wantMsg string
 		hint    string
 	}{
-		{"500 with error body", 500, envelope, "no answer", busyHint},
-		{"500 without error body", 500, "", "Internal Server Error", busyHint},
+		{"408", 408, "", "outcome unknown: Request Timeout", orderHint},
+		{"500 with error body", 500, envelope, "outcome unknown: no answer", orderHint},
+		{"500 without error body", 500, "", "outcome unknown: Internal Server Error", orderHint},
+		{"520 from a proxy", 520, "", "outcome unknown: ", orderHint},
 		{"502 with error body", 502, envelope, "outcome unknown: no answer", orderHint},
 		{"502 without error body", 502, "", "outcome unknown: Bad Gateway", orderHint},
 		{"503 with error body", 503, envelope, "outcome unknown: no answer", orderHint},
 		{"504 with error body", 504, envelope, "outcome unknown: no answer", orderHint},
 		{"connection lost", 0, "", "outcome unknown: ", orderHint},
+		// What OpenAlgo itself refuses before it contacts the broker stays a failure.
+		{"position not read", 500, `{"status":"error","message":"OpenAlgo could not read your open position from broker1, so no order was sent. Check your positions and try again."}`,
+			"OpenAlgo could not read your open position from broker1, so no order was sent. Check your positions and try again.", busyHint},
+		{"approval not read", 503, `{"status":"error","message":"OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment."}`,
+			"OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment.", busyHint},
+		{"no standing orders", 501, `{"status":"error","message":"GTT orders are not supported for broker 'broker1' yet"}`, "GTT orders are not supported for broker 'broker1' yet", ""},
+		// The same words under another status, or not from OpenAlgo, prove nothing.
+		{"the text under another status", 502, `{"status":"error","message":"GTT orders are not supported for broker 'broker1' yet"}`, "outcome unknown: GTT orders are not supported for broker 'broker1' yet", orderHint},
+		{"the text without OpenAlgo's reply", 501, "GTT orders are not supported for broker 'broker1' yet", "outcome unknown: GTT orders are not supported for broker 'broker1' yet", orderHint},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -620,6 +647,41 @@ func TestWriteFailuresPinned(t *testing.T) {
 				t.Errorf("attempts = %d, want 1", got)
 			}
 		})
+	}
+}
+
+// The hint names the commands that show what became of the request: a standing
+// order is not in the order book, and nothing is in it after a switch of the mode.
+func TestOutcomeUnknownHintFitsTheRequest(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+		_, _ = w.Write([]byte(`{"status":"error","message":"Failed due to internal error"}`))
+	})
+	for path, want := range map[string][]string{
+		"/placeorder":         {"order list", "order trades"},
+		"/placegttorder":      {"gtt list", "order list"},
+		"/modifygttorder":     {"gtt list"},
+		"/closeposition":      {"position list", "order list"},
+		"/analyzer/toggle":    {"analyzer status"},
+		"/strategy/close_all": {"strategy status", "order list"},
+	} {
+		_, err := c.DoWrite("POST", path, nil, nil)
+		apiErr, ok := err.(*APIError)
+		if !ok || apiErr.Message != "outcome unknown: Failed due to internal error" || apiErr.ExitCode() != ExitAPIError {
+			t.Errorf("%s: got %T %v", path, err, err)
+			continue
+		}
+		for _, w := range want {
+			if !strings.Contains(apiErr.Hint(), "`openalgo "+w+"`") {
+				t.Errorf("%s: hint = %q, want it to name %q", path, apiErr.Hint(), w)
+			}
+		}
+	}
+	// No broker stands behind a setting, so OpenAlgo's own word is enough.
+	for _, path := range []string{"/chart", "/telegram/start"} {
+		if _, err := c.DoWrite("POST", path, nil, nil); err == nil || strings.Contains(err.Error(), "unknown") {
+			t.Errorf("%s: err = %v, want the plain failure", path, err)
+		}
 	}
 }
 

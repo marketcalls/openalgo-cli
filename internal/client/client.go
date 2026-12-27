@@ -15,6 +15,7 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -193,11 +194,18 @@ func (c *Client) RawRequest(method, fullURL string, body any) (json.RawMessage, 
 	return c.request(method, fullURL, nil, body, writeRequest)
 }
 
+// RawRead is RawRequest for an operation that is known to change nothing, so that a
+// failure is not reported as an order that may have been placed.
+func (c *Client) RawRead(method, fullURL string, body any) (json.RawMessage, error) {
+	return c.request(method, fullURL, nil, body, rawReadRequest)
+}
+
 // requestKind decides what is retried and how a failure is reported.
 type requestKind int
 
 const (
-	readRequest requestKind = iota
+	readRequest    requestKind = iota
+	rawReadRequest             // a read that is not repeated after a server error
 	writeRequest
 	notifyRequest
 )
@@ -223,7 +231,7 @@ func (c *Client) request(method, reqURL string, params url.Values, body any, kin
 		}
 		if !retry || attempt == maxRetries-1 {
 			switch {
-			case ok && kind == readRequest && apiErr.timedOut:
+			case ok && (kind == readRequest || kind == rawReadRequest) && apiErr.timedOut:
 				apiErr.Message = fmt.Sprintf("no complete reply from %s within %g seconds", c.scrub(stripQuery(reqURL)), c.HTTP.Timeout.Seconds())
 				apiErr.hint = readTimeoutHint
 			case ok && kind == writeRequest:
@@ -334,29 +342,82 @@ const readTimeoutHint = "OpenAlgo was reached but did not finish in time. It may
 
 // outcomeUnknownHint is shown when a write may have been applied even though
 // the CLI saw an error. OpenAlgo has no idempotency key, so blindly repeating
-// the command can place a duplicate order.
-const outcomeUnknownHint = "The request may have reached the server. Check `openalgo order list` / `openalgo order trades` before retrying."
+// the command can place a duplicate order. It names the commands that show what
+// became of this request: a standing order, for one, is not in the order book.
+func outcomeUnknownHint(path string) string {
+	const start = "The request may have reached the server. "
+	switch {
+	case strings.Contains(path, "gttorder"):
+		return start + "Look at the standing orders and the order book before sending it again: `openalgo gtt list` and `openalgo order list`."
+	case strings.HasSuffix(path, "/closeposition"):
+		return start + "Look at the positions and the order book before sending it again: `openalgo position list` and `openalgo order list`."
+	case strings.HasSuffix(path, "/analyzer/toggle"):
+		return start + "Check with `openalgo analyzer status` whether orders go to the sandbox or to the broker before sending anything else."
+	case strings.Contains(path, "/strategy/"):
+		return start + "Look at the run and the order book before sending it again: `openalgo strategy status` and `openalgo order list`."
+	case isSetting(path):
+		return start + "Check it in OpenAlgo before sending it again."
+	}
+	return start + "Look at the order book before sending it again: `openalgo order list` and `openalgo order trades`."
+}
+
+// isSetting reports whether a write concerns only OpenAlgo itself, such as its chart
+// preferences, and can place no order.
+func isSetting(path string) bool {
+	return strings.Contains(path, "/telegram/") || strings.HasSuffix(path, "/chart")
+}
+
+// refusals are the server errors that OpenAlgo itself gives before it contacts the
+// broker, word for word from its source. A broker's error passes through the server
+// with the broker's own status and text, so a status alone proves nothing, and a text
+// counts only under its own status.
+var refusals = []struct {
+	code int
+	text *regexp.Regexp
+}{
+	{500, regexp.MustCompile(`^OpenAlgo could not read your open position from .+, so no order was sent\.`)},
+	{501, regexp.MustCompile(`^GTT orders are not supported for broker '`)},
+	{503, regexp.MustCompile(`^OpenAlgo could not read whether this account needs your approval for orders, so (?:nothing was sent|analyzer mode was not changed)\.`)},
+}
+
+// refusedByOpenAlgo reports whether a server error certainly means that nothing was
+// done.
+func refusedByOpenAlgo(e *APIError) bool {
+	if !e.envelope {
+		return false
+	}
+	if isSetting(e.Path) {
+		return true // no broker stands behind it, so OpenAlgo's own word is enough
+	}
+	for _, known := range refusals {
+		if known.code == e.StatusCode && known.text.MatchString(e.Message) {
+			return true
+		}
+	}
+	return false
+}
 
 // markOutcomeUnknown rewrites the error for a write whose outcome cannot be
 // known: the connection failed after the request may have been sent (timeout,
-// reset, EOF), a gateway answered 502/503/504 in place of OpenAlgo, or the reply
-// was a redirect, which OpenAlgo also sends after an error of its own. Dial
-// and DNS failures keep their "could not reach" wording since nothing was
-// sent.
+// reset, EOF), the server or a gateway in front of it answered 408 or 5xx, or the
+// reply was a redirect, which OpenAlgo also sends after an error of its own. A 500
+// is no better than a 502: OpenAlgo answers it for every exception, also when the
+// broker took the order and its answer got lost. Dial and DNS failures keep their
+// "could not reach" wording since nothing was sent.
 func markOutcomeUnknown(e *APIError) {
 	switch {
 	case e.transport && !e.unsent:
 		e.Message = "outcome unknown: " + strings.TrimPrefix(e.Message, "could not reach ")
-	case !e.transport && (e.StatusCode == 502 || e.StatusCode == 503 || e.StatusCode == 504):
+	case e.StatusCode == http.StatusRequestTimeout, e.StatusCode >= 500 && !refusedByOpenAlgo(e):
 		e.Message = "outcome unknown: " + e.Message
 	case isRedirect(e.StatusCode):
 		e.Message = "outcome unknown: " + e.Message + ". Nothing was confirmed"
-		e.hint = outcomeUnknownHint + " " + e.hint
+		e.hint = outcomeUnknownHint(e.Path) + " " + e.hint
 		return
 	default:
 		return
 	}
-	e.hint = outcomeUnknownHint
+	e.hint = outcomeUnknownHint(e.Path)
 }
 
 // markNotifyFailure does the same for a message to a chat channel, where any

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/marketcalls/openalgo-cli/internal/api"
 	"github.com/marketcalls/openalgo-cli/internal/cmdutil"
 	"github.com/marketcalls/openalgo-cli/internal/config"
 	"github.com/marketcalls/openalgo-cli/internal/output"
@@ -88,7 +89,11 @@ With --csv and no --jq, the response's data field is rendered as rows.`,
 			fullURL += sep + queryFlag
 		}
 
-		data, err := apiClient.RawRequest(method, fullURL, body)
+		send := apiClient.RawRequest
+		if op, known := opForRequest(method, path); method == http.MethodGet || known && !op.Mutating {
+			send = apiClient.RawRead
+		}
+		data, err := send(method, fullURL, body)
 		if err != nil {
 			return err
 		}
@@ -137,6 +142,18 @@ func apiPath(p string) string {
 		}
 	}
 	return p
+}
+
+// opForRequest returns the operation behind a raw call, if the CLI knows it.
+func opForRequest(method, path string) (api.Op, bool) {
+	path, _, _ = strings.Cut(apiPath(path), "?")
+	path = strings.TrimRight(path, "/")
+	for _, op := range api.AllOps {
+		if op.Method == method && op.Path == path {
+			return op, true
+		}
+	}
+	return api.Op{}, false
 }
 
 func decodeJSONObject(raw []byte) (map[string]any, error) {
