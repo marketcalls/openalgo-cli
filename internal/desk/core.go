@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/marketcalls/openalgo-cli/internal/market"
 	"github.com/marketcalls/openalgo-cli/internal/stream"
 	"github.com/marketcalls/openalgo-cli/internal/trade"
 )
@@ -202,7 +201,7 @@ func newCore(cfg Config, show func(*Snapshot)) *core {
 	c := &core{
 		cfg: cfg, show: show, now: now, began: now.Add(-running), answers: make(chan func()),
 		account: newAccount(), tape: newTape(), graphs: map[ChartKey]*graph{}, library: newLibrary(),
-		chain: chainState{expiries: map[market.Ref]*expiryList{}},
+		chain: newChainState(),
 	}
 	c.server.Since, c.feed.Since, c.heardAt = c.now, c.now, c.now
 	c.jobs = newJobs(c)
@@ -240,7 +239,7 @@ func (c *core) startAgain() {
 	}
 	server, refusals, keys, feed, rejected, searched := c.server, c.refusals, c.keys, c.feed, c.rejected, c.library.search.Text
 	c.account, c.tape, c.library = newAccount(), newTape(), newLibrary()
-	c.graphs, c.loading, c.chain = map[ChartKey]*graph{}, nil, chainState{expiries: map[market.Ref]*expiryList{}}
+	c.graphs, c.loading, c.chain = map[ChartKey]*graph{}, nil, newChainState()
 	c.jobs = newJobs(c)
 	c.loginAt = time.Time{}
 

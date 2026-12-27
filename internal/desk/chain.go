@@ -18,6 +18,16 @@ const (
 	sentNoPrices = "the server sent no prices"
 	// expiriesEvery is how often the list of expiries is read again.
 	expiriesEvery = time.Hour
+	// chainNear is how many strikes on each side of the money the first read of an expiry
+	// asks for, so that these are there soon, and chainWide the most that is ever asked for.
+	// The server quotes every contract of a chain at the broker, in a queue that the
+	// position book and orders can share: a whole chain could hold up a close for minutes.
+	chainNear = 10
+	chainWide = 50
+	// chainRest is how long the number of strikes must stay the same before it is read.
+	chainRest = time.Second
+	// chainWideAgain is when more than chainNear are tried again after that has failed.
+	chainWideAgain = 5 * time.Minute
 )
 
 // chainState is the option chain on screen.
@@ -26,6 +36,25 @@ type chainState struct {
 	wantedAt time.Time
 	legs     map[market.Ref]trade.Greeks // every contract of Rows
 	expiries map[market.Ref]*expiryList
+
+	asking int       // how many strikes on each side the newest request asks for
+	rests  time.Time // no other number is read before
+	wideAt time.Time // no more than chainNear are read before
+}
+
+func newChainState() chainState { return chainState{expiries: map[market.Ref]*expiryList{}} }
+
+// strikes is how many to read on each side of the money in the end.
+func (n ChainNeed) strikes() int { return min(max(n.Strikes, 1), chainWide) }
+
+// asks is how many the next read asks for: at first, and while more of them cannot be read,
+// only those near the money.
+func (c *core) asks() int {
+	strikes := c.chain.Need.strikes()
+	if c.chain.Width == 0 || c.now.Before(c.chain.wideAt) {
+		return min(chainNear, strikes)
+	}
+	return strikes
 }
 
 // expiryList is what is known about the options of one underlying.
@@ -61,18 +90,35 @@ func (c *core) keepChain() {
 func (c *core) showChain(need ChainNeed) {
 	last := c.chain.Need
 	c.chain.Need = need
-	if need.Underlying != last.Underlying || need.Expiry != last.Expiry {
-		c.clearChain()
-	}
 	if need.Underlying != last.Underlying {
 		c.drop(c.jobs.expiries)
 	}
-	c.drop(c.jobs.chain)
+	switch {
+	case need.Underlying != last.Underlying || need.Expiry != last.Expiry:
+		c.clearChain()
+	case need.strikes() != last.strikes():
+		c.otherWidth()
+	}
 }
 
+// otherWidth reads another number of strikes, once the trader has stopped changing it.
+func (c *core) otherWidth() {
+	c.chain.rests, c.chain.wideAt = c.now.Add(chainRest), time.Time{}
+	j, asks := c.jobs.chain, c.asks()
+	if j.trip != nil && c.chain.asking == asks {
+		return
+	}
+	c.drop(j) // the next one is due now
+	if asks == c.chain.Width {
+		j.next = j.sent.Add(ChainEvery) // this number is on screen already
+	}
+}
+
+// clearChain begins anew for another expiry. What is on its way is about the last one.
 func (c *core) clearChain() {
+	c.drop(c.jobs.chain)
 	c.chain.Chain = Chain{Need: c.chain.Need}
-	c.chain.legs = nil
+	c.chain.legs, c.chain.rests, c.chain.wideAt = nil, time.Time{}, time.Time{}
 	c.subscribe() // forgets the prices of its contracts
 }
 
@@ -97,7 +143,6 @@ func (c *core) chooseExpiry() {
 	}
 	if expiry != c.chain.Expiry {
 		c.clearChain()
-		c.drop(c.jobs.chain)
 	}
 	c.chain.Expiry, c.chain.Expiries = expiry, ahead
 	if expiry.IsZero() {
@@ -114,19 +159,35 @@ func (c *core) readChain() {
 	if (list == nil || c.now.Sub(list.readAt) >= expiriesEvery) && c.due(c.jobs.expiries) {
 		c.readExpiries(need.Underlying)
 	}
-	if c.chain.Expiry.IsZero() || !c.due(c.jobs.chain) {
+	j, asks := c.jobs.chain, c.asks()
+	switch {
+	case c.chain.Expiry.IsZero(), !c.due(j):
 		return
+	case c.chain.Width != 0 && c.now.Before(c.chain.rests):
+		return // the trader still changes the number
+	case asks > chainNear && c.needs.Closely:
+		return // an order goes first; what was read stays, with its age
 	}
-	request := trade.ChainRequest{Underlying: need.Underlying.Symbol, Exchange: need.Underlying.Exchange, Expiry: c.chain.Expiry, Strikes: need.Strikes}
+	c.chain.asking = asks
+	request := trade.ChainRequest{Underlying: need.Underlying.Symbol, Exchange: need.Underlying.Exchange, Expiry: c.chain.Expiry, Strikes: asks}
 	var chain trade.GreekChain
-	c.ask(c.jobs.chain, func(ctx context.Context) (err error) {
+	c.ask(j, func(ctx context.Context) (err error) {
 		chain, err = c.cfg.Records.GreekChain(ctx, request)
 		return err
 	}, func(sent time.Time, err error) bool {
 		if err != nil {
+			if asks > chainNear && c.chain.Width <= chainNear {
+				// The figures at the money must not grow old because of those far away.
+				c.chain.wideAt, j.light = c.now.Add(chainWideAgain), true
+			}
 			return false
 		}
 		c.gotChain(chain, sent)
+		c.chain.Width = asks
+		if len(chain.Rows) == 0 {
+			c.chain.Width = 0
+		}
+		j.again = c.chain.Width != 0 && c.asks() != asks // the rest does not wait for the next round
 		return true
 	})
 }

@@ -1,8 +1,10 @@
 package desk
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -267,6 +269,277 @@ func TestSlowBroker(t *testing.T) {
 		b.pass(30)
 		if n := b.asked("/positionbook") - positions; n < (seconds+30)/4 {
 			t.Errorf("the positions were read %d times in %d seconds", n, seconds+30)
+		}
+	})
+}
+
+// chainRead is one request for a chain.
+type chainRead struct {
+	strikes string // on each side of the money, or "" for all
+	expiry  string
+	at      time.Time
+}
+
+func (b *bench) chainReads() (reads []chainRead) {
+	for _, r := range b.server.Requests("/optionchain") {
+		read := chainRead{expiry: r.Body["expiry_date"].(string), at: r.At}
+		if n, there := r.Body["strike_count"]; there {
+			read.strikes = n.(json.Number).String()
+		}
+		reads = append(reads, read)
+	}
+	return reads
+}
+
+// numbers are the numbers of strikes asked for, one after the other.
+func numbers(reads []chainRead) (all []string) {
+	for _, r := range reads {
+		all = append(all, r.strikes)
+	}
+	return all
+}
+
+// slowChains makes every read of a chain take this long.
+func slowChains(s *fakeoa.Server, takes time.Duration) {
+	s.Inject("/optionchain", slices.Repeat([]fakeoa.Fault{fakeoa.Slow(takes)}, 200)...)
+}
+
+// The strikes near the money are there first, and the others do not wait for the next
+// round.
+func TestChainNearFirst(t *testing.T) {
+	for _, test := range []struct {
+		strikes int
+		asks    []string
+		rows    int
+	}{{5, []string{"5"}, 11}, {10, []string{"10"}, 21}, {15, []string{"10", "15"}, 31}, {50, []string{"10", "50"}, 101}} {
+		onDeskOf(t, ladder(214, expiry29), func(s *fakeoa.Server, _ *Config) { slowChains(s, time.Second) }, func(b *bench) {
+			b.Watch(Needs{Chain: &ChainNeed{Underlying: nifty, Strikes: test.strikes}})
+			first := min(test.strikes, 10)
+			if s := b.after(1500 * time.Millisecond); len(s.Chain.Rows) != 2*first+1 || s.Chain.Width != first || !s.Chain.AtTheMoney.Equal(dec("24500")) {
+				t.Errorf("%d: at first there are %d rows, asked for %d", test.strikes, len(s.Chain.Rows), s.Chain.Width)
+			}
+			if s := b.after(2 * time.Second); len(s.Chain.Rows) != test.rows || s.Chain.Width != test.strikes {
+				t.Errorf("%d: then there are %d rows, asked for %d", test.strikes, len(s.Chain.Rows), s.Chain.Width)
+			}
+			if got := numbers(b.chainReads()); !slices.Equal(got, test.asks) {
+				t.Errorf("%d: asked for %v, want %v", test.strikes, got, test.asks)
+			}
+			b.after(time.Minute)
+			last := strconv.Itoa(test.strikes)
+			if got := numbers(b.chainReads()); len(got) < 6 || slices.ContainsFunc(got[len(test.asks):], func(n string) bool { return n != last }) {
+				t.Errorf("%d: in a minute it asked for %v", test.strikes, got)
+			}
+		})
+	}
+}
+
+// The whole chain can take minutes at the broker, in a queue that a close waits in too.
+func TestNoWholeChain(t *testing.T) {
+	for _, need := range []ChainNeed{{Strikes: 50}, {Strikes: 0}, {Strikes: -3}, {Strikes: 500}} {
+		onDeskOf(t, ladder(214, expiry29), nil, func(b *bench) {
+			need.Underlying = nifty
+			b.Watch(Needs{Chain: &need})
+			b.after(10 * time.Minute)
+			reads := numbers(b.chainReads())
+			if len(reads) < 30 {
+				t.Errorf("%+v: only %d reads", need, len(reads))
+			}
+			for _, n := range reads {
+				if strikes, err := strconv.Atoi(n); err != nil || strikes < 1 || strikes > 50 {
+					t.Errorf("%+v: a read asked for %q strikes", need, n)
+					break
+				}
+			}
+		})
+	}
+}
+
+// foreign returns the contracts of a chain that are not of this expiry.
+func foreign(chain *Chain, expiry market.Date) (refs []market.Ref) {
+	for _, row := range chain.Rows {
+		for _, leg := range []*ChainLeg{row.Call, row.Put} {
+			if leg != nil && (leg.Instrument.Expiry != expiry || leg.Instrument.Underlying != nifty.Symbol || leg.Instrument.Exchange != nifty.Exchange) {
+				refs = append(refs, leg.Instrument.Ref)
+			}
+		}
+	}
+	return refs
+}
+
+// An answer that comes after the trader has gone on is not shown under the new expiry.
+func TestExpiryChangesDuringTheRest(t *testing.T) {
+	onDeskOf(t, ladder(214, expiry29, expiry05), func(s *fakeoa.Server, _ *Config) {
+		s.Inject("/optionchain", fakeoa.Slow(time.Second), fakeoa.Slow(20*time.Second), fakeoa.Slow(2*time.Second), fakeoa.Slow(20*time.Second))
+	}, func(b *bench) {
+		b.Watch(Needs{Chain: &ChainNeed{Underlying: nifty, Expiry: expiry29, Strikes: 50}})
+		if s := b.after(5 * time.Second); len(s.Chain.Rows) != 21 {
+			t.Errorf("%d rows while the wide read is on its way", len(s.Chain.Rows))
+		}
+		b.Watch(Needs{Chain: &ChainNeed{Underlying: nifty, Expiry: expiry05, Strikes: 50}})
+		for i := range 400 {
+			s := b.after(100 * time.Millisecond)
+			if wrong := foreign(s.Chain, expiry05); len(wrong) > 0 {
+				t.Errorf("after %d ms %v is shown", 100*i, wrong[0])
+				return
+			}
+		}
+		if s := b.Snapshot(); len(s.Chain.Rows) != 101 || s.Chain.Width != 50 {
+			t.Errorf("in the end there are %d rows", len(s.Chain.Rows))
+		}
+		if got := numbers(b.chainReads()); len(got) < 4 || !slices.Equal(got[:4], []string{"10", "50", "10", "50"}) {
+			t.Errorf("asked for %v", got)
+		}
+	})
+}
+
+// Who goes through the expiries costs the broker little.
+func TestTurningExpiries(t *testing.T) {
+	expiries := []market.Date{expiry29, expiry05}
+	for i := range 5 {
+		expiries = append(expiries, expiry05.AddDays(7*(i+1)))
+	}
+	onDeskOf(t, ladder(60, expiries...), nil, func(b *bench) {
+		b.Watch(Needs{Chain: &ChainNeed{Underlying: nifty, Expiry: expiries[0], Strikes: 50}})
+		b.after(5 * time.Second)
+		before := len(b.chainReads())
+		for _, expiry := range expiries[1:] {
+			b.Watch(Needs{Chain: &ChainNeed{Underlying: nifty, Expiry: expiry, Strikes: 50}})
+			b.after(1000 / 6 * time.Millisecond)
+		}
+		reads := numbers(b.chainReads()[before:])
+		if len(reads) > 3 || slices.ContainsFunc(reads, func(n string) bool { return n != "10" }) {
+			t.Errorf("six changes in a second asked for %v", reads)
+		}
+		if s := b.after(3 * time.Second); s.Chain.Expiry != expiries[6] || s.Chain.Width != 50 || len(foreign(s.Chain, expiries[6])) != 0 {
+			t.Errorf("in the end it shows %v, %d on each side", s.Chain.Expiry, s.Chain.Width)
+		}
+	})
+}
+
+// Each press of the key shows more at once, and only the last one is read.
+func TestManyPressesOneRead(t *testing.T) {
+	onDeskOf(t, ladder(214, expiry29), nil, func(b *bench) {
+		watch := func(strikes int) { b.Watch(Needs{Chain: &ChainNeed{Underlying: nifty, Strikes: strikes}}) }
+		watch(10)
+		b.after(3 * time.Second)
+		before := len(b.chainReads())
+		for strikes := 15; strikes <= 50; strikes += 5 {
+			watch(strikes)
+			if s := b.after(100 * time.Millisecond); len(s.Chain.Rows) != 21 || s.Chain.Width != 10 {
+				t.Errorf("%d: %d rows, %d on each side", strikes, len(s.Chain.Rows), s.Chain.Width)
+			}
+		}
+		pressed := time.Now()
+		b.after(1500 * time.Millisecond)
+		if reads := b.chainReads()[before:]; len(reads) != 1 || reads[0].strikes != "50" || pressed.Sub(reads[0].at) > -800*time.Millisecond {
+			t.Errorf("asked for %v", reads)
+		}
+		if s := b.Snapshot(); len(s.Chain.Rows) != 101 {
+			t.Errorf("%d rows", len(s.Chain.Rows))
+		}
+		// There and back again changes nothing, so nothing is read before its time.
+		watch(45)
+		b.after(100 * time.Millisecond)
+		watch(50)
+		if reads := b.chainReads()[before+1:]; len(reads) != 0 {
+			t.Errorf("after 45 and 50 again it asked for %v", reads)
+		}
+		if n := b.during(4*time.Second, "/optionchain"); n != 0 {
+			t.Errorf("then it asked %d times", n)
+		}
+	})
+	// The first read is about the money and is not thrown away for a press.
+	onDeskOf(t, ladder(214, expiry29), func(s *fakeoa.Server, _ *Config) { slowChains(s, 3*time.Second) }, func(b *bench) {
+		for strikes := 10; strikes <= 50; strikes += 5 {
+			b.Watch(Needs{Chain: &ChainNeed{Underlying: nifty, Strikes: strikes}})
+			b.after(400 * time.Millisecond)
+		}
+		b.after(4 * time.Second)
+		if got := numbers(b.chainReads()); !slices.Equal(got, []string{"10", "50"}) {
+			t.Errorf("asked for %v", got)
+		}
+	})
+}
+
+// What is far away must not make the figures at the money old.
+func TestWideReadFails(t *testing.T) {
+	for name, fault := range map[string]fakeoa.Fault{
+		"an error":   {Hold: 4 * time.Second, Status: http.StatusInternalServerError, Body: `{"status":"error","message":"The broker did not answer"}`, Ignore: true},
+		"a refusal":  {Status: http.StatusTooManyRequests, Body: `{"status":"error","message":"Rate limit exceeded"}`, Ignore: true},
+		"no answer":  {Hold: 5 * time.Minute, Ignore: true},
+		"a dead end": {Hold: 40 * time.Second, Drop: true, Ignore: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onDeskOf(t, ladder(214, expiry29), func(s *fakeoa.Server, _ *Config) {
+				s.Inject("/optionchain", fakeoa.Fault{}, fault)
+			}, func(b *bench) {
+				need := ChainNeed{Underlying: nifty, Strikes: 50}
+				b.Watch(Needs{Chain: &need})
+				b.after(2 * time.Minute) // the longest that a read of a chain may take, and a little
+				s := b.Snapshot()
+				if len(s.Chain.Rows) != 21 || s.Chain.Width != 10 || s.Chain.Problem != "" || s.At.Sub(s.Chain.At) > 11*time.Second {
+					t.Errorf("%d rows, %d on each side, read %v ago, problem %q", len(s.Chain.Rows), s.Chain.Width, s.At.Sub(s.Chain.At), s.Chain.Problem)
+				}
+				b.after(6 * time.Minute)
+				reads := b.chainReads()
+				if len(reads) < 20 || reads[1].strikes != "50" {
+					t.Errorf("asked for %v", numbers(reads))
+					return
+				}
+				next := slices.IndexFunc(reads[2:], func(r chainRead) bool { return r.strikes == "50" })
+				if next < 0 || reads[2+next].at.Sub(reads[1].at) < chainWideAgain || reads[2+next].at.Sub(reads[1].at) > chainWideAgain+110*time.Second {
+					t.Errorf("the next wide read is number %d", next)
+				}
+				if s := b.Snapshot(); s.Chain.Width != 50 || len(s.Chain.Rows) != 101 {
+					t.Errorf("after a good one: %d rows, %d on each side", len(s.Chain.Rows), s.Chain.Width)
+				}
+
+				// Once the wide rows are there, they stay when a read fails.
+				b.server.Refuse("/optionchain", http.StatusInternalServerError, "The broker did not answer")
+				before := len(b.chainReads())
+				if s := b.after(time.Minute); len(s.Chain.Rows) != 101 || s.Chain.Width != 50 || s.Chain.Problem == "" {
+					t.Errorf("with 101 rows on screen a failure leaves %d", len(s.Chain.Rows))
+				}
+				if got := numbers(b.chainReads()[before:]); len(got) < 4 || slices.Contains(got, "10") {
+					t.Errorf("asked for %v", got)
+				}
+			})
+		})
+	}
+	// Another number is a wish of the trader, and is tried.
+	onDeskOf(t, ladder(214, expiry29), func(s *fakeoa.Server, _ *Config) {
+		s.Inject("/optionchain", fakeoa.Fault{}, fakeoa.Fault{Status: http.StatusInternalServerError, Body: `{"status":"error","message":"no"}`, Ignore: true})
+	}, func(b *bench) {
+		b.Watch(Needs{Chain: &ChainNeed{Underlying: nifty, Strikes: 50}})
+		b.after(20 * time.Second)
+		b.Watch(Needs{Chain: &ChainNeed{Underlying: nifty, Strikes: 15}})
+		if s := b.after(2 * time.Second); s.Chain.Width != 15 {
+			t.Errorf("%d on each side after the trader asked for 15", s.Chain.Width)
+		}
+	})
+}
+
+// A big read holds up the queue at the broker that an order and the position book use.
+func TestTicketBeforeTheRest(t *testing.T) {
+	onDeskOf(t, ladder(214, expiry29), nil, func(b *bench) {
+		need := &ChainNeed{Underlying: nifty, Strikes: 50}
+		b.Watch(Needs{Chain: need, Closely: true})
+		b.after(3 * time.Second)
+		if s := b.Snapshot(); len(s.Chain.Rows) != 21 {
+			t.Errorf("the strikes near the money are not there: %d rows", len(s.Chain.Rows))
+		}
+		positions := b.during(30*time.Second, "/positionbook")
+		if got := numbers(b.chainReads()); positions < 28 || slices.Contains(got, "50") {
+			t.Errorf("during a ticket the positions were read %d times and the chain with %v", positions, got)
+		}
+		b.Watch(Needs{Chain: need})
+		if s := b.after(time.Second); s.Chain.Width != 50 {
+			t.Errorf("after the ticket there are %d on each side", s.Chain.Width)
+		}
+		// A ticket that opens later keeps the rows as they are, with their age.
+		b.Watch(Needs{Chain: need, Closely: true})
+		if s := b.after(3 * time.Minute); len(s.Chain.Rows) != 101 || s.At.Sub(s.Chain.At) < 2*time.Minute {
+			t.Errorf("%d rows, read %v ago", len(s.Chain.Rows), s.At.Sub(s.Chain.At))
 		}
 	})
 }

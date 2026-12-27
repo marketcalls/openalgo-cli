@@ -457,10 +457,20 @@ Rules that come from how the server and its brokers behave:
   the row, the figure stays as the server sent it and is marked.
 - **Order updates** change the order table at once. Many brokers send none, so the book
   is read by a timer as well.
-- **Option chain**: the first read can take over 20 seconds, because the server may ask
-  the broker for each contract. Between reads, prices are live, and open interest,
+- **Option chain**: a read can take over 20 seconds, because the server may ask the broker
+  for each contract. So the first read of an expiry asks for 10 strikes on each side of the
+  money, and the next one, right after it, for all the trader wants, up to 50. The title
+  says `10 of 50 each side` until then. Between reads, prices are live, and open interest,
   volatility and Greeks are from the last read, with their age. What is at the money
   follows the live price of the instrument the server names as the reference.
+- **A big chain never comes before an order.** The queue at the broker can be the one that a
+  close waits in. So the whole chain is never asked for, and no read above 10 strikes begins
+  while `Needs.Closely` is set: during a ticket, a review, and while an order has no answer.
+  With a setting above 10 that means no read at all, since 10 would take the others off the
+  screen. The age in the foot becomes a warning after 2 minutes. When a big read fails,
+  those near the money are read as before, and the big one is tried again after 5 minutes,
+  or when the trader changes the number. Another number is read once it has stood for a
+  second.
 - **A row that comes back on screen** can have a price from minutes ago. That price is dimmed,
   has its age, and makes a review warn, until a tick or a quote has confirmed it. Rows of the
   chain are subscribed together once they have stood still for 250 ms, or after a second
@@ -494,7 +504,7 @@ have, such as the details of a long list, one a second.
 | standing orders | 15 s | on screen, or a notice says that some are left after a close |
 | holdings | 60 s | on screen |
 | strategies and their runs | 5 s | on screen |
-| option chain | 10 s, or five times its last duration | on screen |
+| option chain | 10 s, or five times its last duration; after the first 10 strikes of an expiry the rest at once | on screen, and above 10 strikes on each side only without a ticket or an open question |
 | history for each chart | 30 s | on screen |
 | quotes for prices that stopped, or that nothing has confirmed yet | 2 s, up to 50 in one request | needed, and on screen |
 | margin and charges | once for each review | a review is open |
@@ -793,7 +803,8 @@ for orders and stops as when it was started by itself.
 10. There is no "cancel all" and no "close all". The server's versions act on orders of
     other programs too, and some brokers answer success when a part failed.
 11. Alerts work only while the terminal is open. A message is not sent twice.
-12. Open interest and Greeks are as old as the last chain read, and say so.
+12. Open interest and Greeks are as old as the last chain read, and say so. They can be
+    minutes old while a ticket is open, because an order goes before a big read.
 13. Where the terminal does not report held keys, a second Enter needs a pause of 2 seconds.
 14. A price that OpenAlgo rounded is never sent back; the trader types it again.
 15. Orders that are left after a close are named, and never cancelled by the program.

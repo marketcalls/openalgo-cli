@@ -207,6 +207,9 @@ type Chain struct {
 	// AtTheMoney is the strike nearest to the live price of Reference, or zero when
 	// it is not known.
 	AtTheMoney decimal.Decimal
+	// Width is how many strikes on each side of the money the newest read asked for, or 0
+	// before the first one. It is less than what is wanted until the wide read is there.
+	Width int
 	// Rows is sorted by strike, lowest first. Prices are in Snapshot.Prices.
 	Rows []ChainRow
 }

@@ -397,6 +397,23 @@ func TestChainCaption(t *testing.T) {
 	if got := p.Caption(h.drawing()); got != "NFO:NIFTY  29DEC26  5 days  10 each side" {
 		t.Errorf("%q", got)
 	}
+	for _, test := range []struct {
+		strikes, width int
+		want           string
+	}{
+		{50, 10, "10 of 50 each side"}, // the rest is on its way, or cannot be read
+		{50, 50, "50 each side"},
+		{15, 50, "15 each side"}, // for the moment until they are read again
+		{5, 5, "5 each side"},
+		{50, 0, "50 each side"}, // nothing has been read yet
+	} {
+		chain := *h.f.Desk.Chain
+		chain.Width = test.width
+		h.f.Desk.Chain, h.f.Prefs.Chain.Strikes = &chain, test.strikes
+		if got := p.Caption(h.drawing()); !strings.HasSuffix(got, "5 days  "+test.want) {
+			t.Errorf("%d wanted and %d read: %q", test.strikes, test.width, got)
+		}
+	}
 	h.f.Now = time.Date(2026, time.December, 28, 20, 0, 0, 0, time.UTC) // the 29th at the exchange
 	if got := p.Caption(h.drawing()); !strings.Contains(got, "expires today") {
 		t.Errorf("%q", got)
@@ -441,6 +458,20 @@ func TestChainFoot(t *testing.T) {
 	h.f.Desk.Chain = &chain
 	wants(t, h.view(), "OI not known")
 	lacks(t, h.view(), "OI from")
+
+	// While a ticket is open nothing is read beyond the money. An order must not be decided
+	// on figures that look new.
+	for _, test := range []struct {
+		age  time.Duration
+		text string
+		warn bool
+	}{{119 * time.Second, "OI from 1m ago", false}, {2 * time.Minute, "OI from 2m ago", true}, {time.Hour, "OI from 1h ago", true}} {
+		chain.Read = desk.Read{At: sampleTime.Add(-test.age)}
+		if got := strings.Contains(h.panel.View(h.drawing()), h.f.Theme.Warn.Render(test.text)); got != test.warn {
+			t.Errorf("%q is a warning: %t", test.text, got)
+		}
+		wants(t, h.view(), test.text)
+	}
 }
 
 // longChain gives a frame the strikes from one to before another, 50 apart. Strike 110

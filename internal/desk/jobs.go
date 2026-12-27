@@ -67,6 +67,7 @@ type job struct {
 	logged   string // why, so that a log line is written once for each reason
 	again    bool   // it was asked for after the request on its way had left
 	once     bool   // read it even if it is not on screen
+	light    bool   // the next request is smaller, so how long the last one took says nothing about it
 }
 
 // trip is one request on its way.
@@ -164,7 +165,7 @@ func (c *core) drop(j *job) {
 func (c *core) ask(j *job, send func(ctx context.Context) error, use func(sent time.Time, err error) bool) {
 	ctx, stop := context.WithCancel(c.ctx)
 	t := &trip{stop: stop}
-	j.trip, j.again, j.once = t, false, false
+	j.trip, j.again, j.once, j.light = t, false, false, false
 	if j.read != nil && j.read.At.IsZero() {
 		j.read.Busy, c.urgent = true, true
 	}
@@ -238,7 +239,7 @@ func (c *core) got(j *job, t *trip, sent time.Time, took time.Duration, use func
 	} else {
 		j.logged = ""
 	}
-	if j.heavy {
+	if j.heavy && !j.light {
 		wait = max(wait, 5*took)
 	}
 	if err == nil && !taken {

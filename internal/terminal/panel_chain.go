@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/marketcalls/openalgo-cli/internal/chart"
@@ -84,6 +85,9 @@ const (
 	chainMost   = 50
 	chainStep   = 5
 )
+
+// chainOld is the age from which open interest and Greeks are shown as a warning.
+const chainOld = 2 * time.Minute
 
 var chainQuotes = []chainColumn{
 	{title: "LAST", write: chainLast},
@@ -279,11 +283,20 @@ func (p *chainPanel) Caption(f Frame) string {
 		return text + "  " + f.Fresh(chain.Read)
 	}
 	today := market.DateOf(f.Now, market.Lookup(p.of.Underlying.Exchange).Location)
-	text += "  " + chain.Expiry.Compact() + "  " + chainDays(today, chain.Expiry) + fmt.Sprintf("  %d each side", f.Prefs.Chain.Strikes)
+	text += "  " + chain.Expiry.Compact() + "  " + chainDays(today, chain.Expiry) + "  " + chainShown(f, chain)
 	if chain.Problem != "" {
 		text += "  " + f.Fresh(chain.Read)
 	}
 	return text
+}
+
+// chainShown says how many strikes there are, and how many are still missing.
+func chainShown(f Frame, chain desk.Chain) string {
+	each := f.Prefs.Chain.Strikes
+	if chain.Width > 0 && chain.Width < each {
+		return fmt.Sprintf("%d of %d each side", chain.Width, each)
+	}
+	return fmt.Sprintf("%d each side", each)
 }
 
 // chainDays counts the days from one date to another in words.
@@ -523,12 +536,14 @@ func (p *chainPanel) foot(f Frame, chain desk.Chain) []string {
 	}
 	return []string{
 		f.Theme.Bold.Render(Left("  "+contract, f.Width)),
-		f.Theme.Dim.Render(chainMoney(f, chain)),
+		chainMoney(f, chain),
 	}
 }
 
 // chainMoney is the line with the price of the underlying and the age of the open
-// interest. Where there is no room for all of it, the words give way and never the price.
+// interest, in the color of a warning once it has been read long ago: while a ticket is
+// open, nothing beyond the money is read. Where there is no room for all of it, the words
+// give way and never the price.
 func chainMoney(f Frame, chain desk.Chain) string {
 	price, words := "at the money: not known", []string{""}
 	if last := f.Desk.Prices[chain.Reference]; chain.AtTheMoney.IsPositive() && last.Last.IsPositive() {
@@ -538,25 +553,31 @@ func chainMoney(f Frame, chain desk.Chain) string {
 		}
 		words = []string{"* at the money, ", "* money, ", "* "}
 	}
-	ages := []string{"OI not known"}
+	ages, tone := []string{"OI not known"}, f.Theme.Dim
 	if !chain.At.IsZero() {
-		age := Age(f.Now.Sub(chain.At))
-		ages = []string{"OI from " + age + " ago", "OI " + age}
+		age := f.Now.Sub(chain.At)
+		ages = []string{"OI from " + Age(age) + " ago", "OI " + Age(age)}
+		if age >= chainOld {
+			tone = f.Theme.Warn
+		}
+	}
+	between := func(money, age string) string {
+		return f.Theme.Dim.Render(Left(money, f.Width-lipgloss.Width(age))) + tone.Render(age)
 	}
 	money := func(words string) string { return strings.Repeat(" ", sheetMargin) + words + price }
 	if f.Prefs.Chain.Greeks {
 		if all := "Greeks and " + ages[0]; lipgloss.Width(money(words[0])+all) < f.Width {
-			return Between(money(words[0]), all, f.Width)
+			return between(money(words[0]), all)
 		}
 	}
 	for _, age := range ages {
 		for _, word := range words {
 			if lipgloss.Width(money(word)+age) < f.Width {
-				return Between(money(word), age, f.Width)
+				return between(money(word), age)
 			}
 		}
 	}
-	return Left(money(words[len(words)-1]), f.Width)
+	return f.Theme.Dim.Render(Left(money(words[len(words)-1]), f.Width))
 }
 
 // chainSheet is the part of the chain on screen as text.
