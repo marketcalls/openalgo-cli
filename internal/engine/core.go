@@ -285,6 +285,7 @@ func (c *core) price(now time.Time, t stream.Tick) {
 func (c *core) work() {
 	for _, a := range slices.Clone(c.contracts) {
 		if pending(a.in) {
+			c.safely("the orders in "+a.key.Symbol, func() { c.callBack(a) })
 			continue // it is not known yet how to read its row in the position book
 		}
 		c.safely("the position in "+a.key.Symbol, func() {

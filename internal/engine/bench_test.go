@@ -743,6 +743,7 @@ type simServer struct {
 	blankBook  bool                   // the order book is one row without a word, whatever there is
 	oddMode    trade.Mode             // what the mode call says, when set
 	noQuotes   bool                   // quotes fail
+	noLookup   bool                   // instruments cannot be looked up
 	feedDown   bool                   // no ticks
 	history    func(trade.HistoryRequest) ([]market.Candle, error)
 	intervals  string                    // the codes of the chart intervals
@@ -1602,7 +1603,7 @@ func (s *simServer) Instrument(_ context.Context, ref market.Ref) (market.Instru
 	if s.refuses {
 		return market.Instrument{}, refused()
 	}
-	if s.down {
+	if s.down || s.noLookup {
 		return market.Instrument{}, unreachable()
 	}
 	in, ok := s.list[ref]

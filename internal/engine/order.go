@@ -918,6 +918,18 @@ func (c *core) tend(a *contract) {
 	}
 }
 
+// callBack cancels what is left of limit entries. That needs nothing but their ids.
+func (c *core) callBack(a *contract) {
+	if c.frozen(a) {
+		return
+	}
+	for _, o := range a.flying() {
+		if o.overdue(c.now) {
+			c.cancel(o)
+		}
+	}
+}
+
 // unchanged reports whether the position, or the wallet, was read after the
 // order and shows no sign of it.
 func (c *core) unchanged(a *contract, o *order) bool {

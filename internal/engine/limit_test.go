@@ -455,6 +455,33 @@ func TestLostLimitEntryThatWasTakenForFilled(t *testing.T) {
 	}
 }
 
+// After a restart it has to be looked up first whether this is a coin, which decides how its
+// row in the position book is read. A cancel does not wait for that. Seed 608816 of the
+// random sessions found this.
+func TestRestartWithALimitEntryInAnUnknownInstrument(t *testing.T) {
+	b := newBench(t, withStart(Start{Symbol: perp.Symbol, Exchange: perp.Exchange, Lots: 1, Protection: ptr(protection("5%", "", ""))}))
+	b.limits("2%")
+	b.turnOn()
+	b.next(fate{parts: []float64{}, noPush: true})
+	b.press(perp, trade.Buy)
+	b.until("it is accepted", func() bool { return len(b.core.history) == 1 && b.core.history[0].phase == phaseAccepted })
+	b.wait(0.2)
+	b.kill()
+	b.server.noLookup = true
+	b.boot()
+	b.wait(3)
+	if a := b.contract(perp); a == nil || !pending(a.in) {
+		b.fail("the instrument is known: %+v", a)
+	}
+	if status := b.server.account().orders[0].Status; status != trade.OrderCancelled {
+		b.fail("the order is %v at the broker, %d cancels were sent", status, b.server.cancels)
+	}
+	b.server.noLookup = false
+	b.wait(70)
+	b.wantHeld(perp, 0)
+	b.wantNoAlarm()
+}
+
 func TestLimitEntryWithOddAnswers(t *testing.T) {
 	for name, f := range map[string]fate{
 		"an id that means nothing": {parts: []float64{0.5}, junkID: "x"},
