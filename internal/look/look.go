@@ -32,7 +32,8 @@ type Styles struct {
 	Warn  lipgloss.Style
 	Alarm lipgloss.Style // a block for what needs the trader now
 	Pick  lipgloss.Style // the selected row or choice of the focused pane
-	Mark  lipgloss.Style // the selected row of a pane without focus, and at the money
+	Mark  lipgloss.Style // the selected row of a pane without focus
+	Money lipgloss.Style // the block with the strike at the money
 
 	Live    lipgloss.Style // the block that says LIVE: the same in every theme
 	Sandbox lipgloss.Style // the block that says SANDBOX: the same in every theme
@@ -65,7 +66,7 @@ func New(p prefs.Palette, on Canvas) Styles {
 		block := bold.Reverse(true)
 		return Styles{
 			Name: p.Name, Dark: on.Dark, Plain: base, Bold: bold, Dim: base, Key: bold, Gain: base, Loss: base, Warn: bold,
-			Alarm: block, Pick: block, Mark: bold, Live: block, Sandbox: bold, Quiet: base, Border: base, Focused: bold,
+			Alarm: block, Pick: block, Mark: bold, Money: bold, Live: block, Sandbox: bold, Quiet: base, Border: base, Focused: bold,
 			Indicators: slices.Repeat([]lipgloss.Style{base}, prefs.MaxIndicators),
 		}
 	}
@@ -97,6 +98,7 @@ func New(p prefs.Palette, on Canvas) Styles {
 	if on.Only16 {
 		s.byName(p)
 	}
+	s.Money = s.Key.Reverse(true) // as easy to read as a key: the two colors are the same
 	s.Chart = chart.Styles{
 		Rising: s.Gain, Falling: s.Loss, Axis: s.Dim, Last: bold,
 		Entry: s.Key, Stop: s.Loss.Bold(true), Target: s.Gain.Bold(true), Notice: s.Dim,

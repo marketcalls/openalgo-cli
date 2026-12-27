@@ -50,6 +50,10 @@ type contract struct {
 	past      []decimal.Decimal
 	pastUntil time.Time
 
+	// ownUntil is until when an order of the last session can still have opened what
+	// appears here.
+	ownUntil time.Time
+
 	trusted  time.Time // when the trader said to go by what the server shows next, or zero
 	settling time.Time // since when an ended order has not been seen in the book, or zero
 	reduced  bool      // one of those orders reduced the position
@@ -84,10 +88,16 @@ type contract struct {
 	keep      bool            // the trader decided to keep the stop of a missing position
 	atBroker  *brokerStop
 	unclaimed bool        // it appeared unexplained, although an order of ours may have opened it
+	puzzle    *order      // the wallet has had more since this order than the orders explain, or nil
+	puzzled   time.Time   // since when that has been so
 	doubted   *brokerStop // a stop order that may be at the broker although nobody can find it
 
-	dropped  *dropped // what the position had when it was last believed closed
-	vanished vanished // the last position opened here that was taken for closed without an order that did it
+	unseen []decimal.Decimal // sales of a coin that the wallet has not shown yet
+	peak   decimal.Decimal   // the most it has shown since before the first of them
+	listed bool              // the server listed the wallet before the first of them, so peak is known
+
+	dropped  []*dropped // what may still turn out to be there, the newest last
+	vanished vanished   // the last position opened here that was taken for closed without an order that did it
 
 	waiting    []*press
 	exit       *exit
@@ -107,12 +117,45 @@ type vanished struct {
 }
 
 // dropped is what a position had when it was believed closed although our own
-// orders did not close it. A server that answers with an old book for a moment
-// must not cost the trader the stop.
+// orders did not close it, or what a limit entry may have opened although neither
+// its status nor a book said so. A server that answers with an old or an empty book
+// for a moment must not cost the trader the stop.
 type dropped struct {
-	stop store.Stop
-	here decimal.Decimal
+	stop *store.Stop
+	want market.Protection // what to set up when stop is nil
+	long bool
+	here decimal.Decimal // the signed part that was, or would be, opened here
 	at   time.Time
+	// entry is the limit entry, or nil. What it opened comes on top of what is held.
+	entry *order
+	told  bool // the trader was told that nobody can say what the entry bought
+	// looked is set once the wallet of a coin could be compared with the orders. Until then
+	// it is not known whether the entry bought more, however long that takes.
+	looked bool
+}
+
+// drop keeps what may still turn out to be there, and forgets what is too old for that.
+func (a *contract) drop(d *dropped) {
+	a.dropped = append(slices.DeleteFunc(a.dropped, func(old *dropped) bool { return d.at.Sub(old.at) > restoreFor && !a.open(old) }), d)
+}
+
+// mayAppear reports whether something may still turn out to be there.
+func (a *contract) mayAppear(now time.Time) bool {
+	return slices.ContainsFunc(a.dropped, func(d *dropped) bool { return now.Sub(d.at) <= restoreFor || a.open(d) })
+}
+
+// open reports whether a cancelled limit entry may have bought more of a coin than was
+// counted, and the wallet has not answered that yet.
+func (a *contract) open(d *dropped) bool {
+	return a.spot() && d.entry != nil && !d.here.IsZero() && !d.looked
+}
+
+// doubts lists the limit entries that may have filled more than was seen so far, the oldest
+// first.
+func (a *contract) doubts(now time.Time) []*dropped {
+	return slices.DeleteFunc(slices.Clone(a.dropped), func(d *dropped) bool {
+		return d.entry == nil || d.here.IsZero() || now.Sub(d.at) > restoreFor
+	})
 }
 
 // sighting is a run of reads that all showed the same.
@@ -203,6 +246,15 @@ func (a *contract) span() (low, high decimal.Decimal) {
 	return low, high
 }
 
+// adds reports whether an order on this side can only add to the position, or open one.
+func (a *contract) adds(side trade.Side) bool {
+	low, high := a.span()
+	if side == trade.Sell {
+		return !high.IsPositive()
+	}
+	return !low.IsNegative()
+}
+
 // possible reports whether the position can have this size without anybody else
 // having traded.
 func (a *contract) possible(size decimal.Decimal) bool {
@@ -237,14 +289,20 @@ func (a *contract) fillsKnown() bool {
 // behind reports whether an entry has filled that the book has not shown yet. A
 // flat read then says that the book is late, not that the position is closed.
 func (a *contract) behind() bool {
-	return !a.point().IsZero() && slices.ContainsFunc(a.booked, func(o *order) bool { return o.entered() && !o.inBook })
+	return !a.point().IsZero() && slices.ContainsFunc(slices.Concat(a.booked, a.orders), func(o *order) bool {
+		return o.phase == phaseEnded && o.entered() && !o.inBook
+	})
 }
 
 // shows notes which filled entries a size in the position book includes. After a
-// close that is not certain: an old size can be larger than the new one.
+// close that is not certain: an old size can be larger than the new one. It says nothing
+// about an order of which nobody knows yet that it has filled.
 func (a *contract) shows(size decimal.Decimal) {
 	total := a.base
-	for _, o := range a.booked {
+	for _, o := range slices.Concat(a.booked, a.orders) {
+		if o.phase != phaseEnded || o.signedFill().IsZero() {
+			continue
+		}
 		total = total.Add(o.signedFill())
 		if !a.reduced && size.Sign() == total.Sign() && size.Abs().GreaterThanOrEqual(total.Abs()) {
 			o.inBook = true
@@ -417,10 +475,14 @@ func (a *contract) exposed() bool {
 }
 
 // idle reports whether nothing is left to remember about the contract.
-func (a *contract) idle(now time.Time) bool {
-	return !a.exposed() && a.stop == nil && a.exit == nil && a.atBroker == nil && a.doubted == nil && a.here.IsZero() && !a.unclaimed &&
+func (a *contract) idle(now time.Time) bool { return a.unused(now) && now.After(a.ownUntil) }
+
+// unused reports whether nothing is left of the contract but that an order of the last
+// session was for it.
+func (a *contract) unused(now time.Time) bool {
+	return !a.exposed() && a.stop == nil && a.exit == nil && a.atBroker == nil && a.doubted == nil && a.here.IsZero() && !a.unclaimed && a.puzzle == nil &&
 		len(a.orders) == 0 && len(a.waiting) == 0 && a.settling.IsZero() && now.After(a.closeAfter) && now.After(a.pastUntil) &&
-		(a.dropped == nil || now.Sub(a.dropped.at) > restoreFor)
+		!a.mayAppear(now)
 }
 
 // find returns what is known about a position in a mode, or nil.
@@ -482,6 +544,10 @@ func (c *core) observe(a *contract, read trade.PositionRead) {
 		}
 	} else if a.missing.IsZero() {
 		a.missing = read.At
+	}
+	if a.spot() {
+		a.seeSales(size, reported, c.now)
+		c.lateCoins(a)
 	}
 	if a.spot() || pending(a.in) || read.SentAt.Before(a.touched) {
 		return
@@ -560,6 +626,7 @@ func (c *core) conclude(a *contract, size decimal.Decimal, reported bool, sent, 
 		// Only entries have ended, and the book has long shown something else. A
 		// full close can only close too little here, so believing it is safe.
 		if !c.adopt(a, size) {
+			c.appeared(a, size.Sub(point))
 			c.settle(a, size, at)
 		}
 	}
@@ -609,6 +676,7 @@ func (c *core) concludeInFlight(a *contract, flying []*order, size decimal.Decim
 	if a.baseKnown && a.fillsKnown() && a.settling.IsZero() && !filling && !a.possible(size) && !a.repeats(size, at) {
 		// Somebody else has traded while an entry is looked for.
 		if !c.adopt(a, size) {
+			c.appeared(a, size.Sub(a.point()))
 			c.settleAround(a, size, at)
 		}
 		return
@@ -643,6 +711,7 @@ func (c *core) caughtUp(a *contract) {
 // firstSize takes in the first size after a start, when it is not known what the
 // position was before.
 func (c *core) firstSize(a *contract, size decimal.Decimal, reported, twice bool, at time.Time) {
+	twice = twice || size.IsZero() && a.unused(c.now) // nothing was open here, and nothing can be late
 	switch {
 	case !reported:
 		// Nothing was held and nothing has filled, so there is nothing to report.
@@ -669,6 +738,9 @@ func (c *core) changedElsewhere(a *contract, size decimal.Decimal, reported, twi
 	switch {
 	case reported && a.repeats(size, at):
 		// an old book, not a change
+		if a.disputed(c.now) {
+			c.saveSoon(a.mode) // a restart must know that this may be ours
+		}
 	case !reported:
 		if twice && at.Sub(a.missing) >= notReportedFor && a.here.IsZero() && a.stop == nil {
 			c.settle(a, decimal.Zero, at) // opened elsewhere, without a stop: nothing depends on it
@@ -676,23 +748,249 @@ func (c *core) changedElsewhere(a *contract, size decimal.Decimal, reported, twi
 	case size.Equal(a.base):
 	case size.IsZero(), turned:
 		if twice && !c.adopt(a, size) {
+			c.appeared(a, size.Sub(a.base))
 			c.settle(a, size, at)
 		}
 	default:
 		if c.adopt(a, size) {
 			return
 		}
-		if d := a.dropped; d != nil && a.base.IsZero() && d.stop.Long == size.IsPositive() && c.now.Sub(d.at) <= restoreFor {
-			c.warn("%s is reported again: its stop is back", c.name(a.ref()))
-			stop := d.stop
-			a.here, a.stop, a.verify, a.filled, a.dropped = within(d.here, size), &stop, true, true, nil
-			a.anchor = stop.Best
-		}
-		if a.stop != nil {
+		if !c.appeared(a, size.Sub(a.base)) && a.stop != nil {
 			c.warn("%s changed outside this terminal: the stop now covers %s", c.name(a.ref()), size)
 		}
 		c.settle(a, size, at)
 	}
+}
+
+// appeared looks for an explanation of a change that no order explains among what may
+// still turn out to be there, and gives it back its stop. It reports whether it found one.
+func (c *core) appeared(a *contract, change decimal.Decimal) bool {
+	fresh := a.point().IsZero()
+	found := false
+	for _, d := range slices.Backward(slices.Clone(a.dropped)) {
+		if c.now.Sub(d.at) > restoreFor || d.long != change.IsPositive() || change.IsZero() || d.entry == nil && !fresh {
+			continue
+		}
+		found = true
+		part := within(d.here, change)
+		change, d.here = change.Sub(part), d.here.Sub(part)
+		a.here = a.here.Add(part)
+		if d.entry != nil {
+			if d.entry.quote.IsZero() {
+				d.entry.quote = c.reference(a, part.IsNegative())
+			}
+			d.entry.filled = decimal.NewNullDecimal(d.entry.filled.Decimal.Add(part.Abs()))
+			if fresh && !a.spot() && d.entry.rough.IsZero() {
+				d.entry.rough = c.averageOf(a, d.entry, change.Add(part)) // the position is this order alone
+			}
+			c.bookFill(a, d.entry, part)
+		}
+		if d.entry == nil || d.here.IsZero() {
+			a.dropped = slices.DeleteFunc(a.dropped, func(other *dropped) bool { return other == d })
+		}
+		c.giveBack(a, d)
+	}
+	return found
+}
+
+// mayGrow reports whether a limit entry that was cancelled, or any when o is nil, can still
+// turn out to have filled more than the books showed.
+func (a *contract) mayGrow(o *order, now time.Time) bool {
+	return slices.ContainsFunc(a.dropped, func(d *dropped) bool {
+		return d.entry != nil && (o == nil || d.entry == o) && !d.here.IsZero() && now.Sub(d.at) <= restoreFor
+	})
+}
+
+// giveBack sets the stop up again that belongs to what has appeared.
+func (c *core) giveBack(a *contract, d *dropped) {
+	what := " is reported again: "
+	if d.entry != nil {
+		what = ": the limit order that was cancelled has filled after all, "
+	}
+	a.filled = true
+	switch {
+	case a.stop != nil:
+		c.warn("%s%sthe stop covers it too", c.name(a.ref()), what)
+		return
+	case d.stop != nil:
+		stop := *d.stop
+		a.stop, a.anchor, a.verify = &stop, stop.Best, true
+	case d.want.IsSet():
+		a.want, a.verify = &wanted{d.want, d.long}, true
+	default:
+		c.warn("%s%sno stop is set for it", c.name(a.ref()), what)
+		return
+	}
+	c.warn("%s%sits stop is back", c.name(a.ref()), what)
+}
+
+// doubt keeps what a cancelled limit entry may have filled in spite of what the books
+// showed.
+func (c *core) doubt(a *contract, o *order, left decimal.Decimal) {
+	if !left.IsPositive() {
+		return
+	}
+	d := &dropped{want: o.protection, long: o.side == trade.Buy, here: o.side.Signed(left), at: c.now, entry: o}
+	switch {
+	case a.stop == nil || a.stop.Long != d.long:
+	case a.point().IsZero():
+		stop := *a.stop
+		d.stop = &stop
+	default:
+		d.want = a.stop.Protection
+	}
+	a.drop(d)
+}
+
+// seeSales compares the wallet with the sales it has to show: each is in it once the balance
+// has gone down by as much. After a while any lower balance will do, because something can
+// have been bought at the same time. When the server did not list the wallet before the sale,
+// there is nothing to compare with, and one that was read long enough after it will do.
+func (a *contract) seeSales(balance decimal.Decimal, reported bool, now time.Time) {
+	if len(a.unseen) == 0 && len(a.orders) == 0 {
+		a.peak, a.listed = balance, reported
+		return
+	}
+	if reported && len(a.unseen) == 0 && !slices.ContainsFunc(a.orders, (*order).reduces) {
+		a.listed = true
+	}
+	a.peak = decimal.Max(a.peak, balance)
+	for len(a.unseen) > 0 && a.peak.Sub(balance).GreaterThanOrEqual(a.unseen[0]) {
+		a.peak, a.unseen = a.peak.Sub(a.unseen[0]), a.unseen[1:]
+	}
+	if len(a.orders) == 0 && balance.LessThan(a.peak) && now.Sub(a.touched) >= bookLate {
+		a.unseen = nil
+	}
+	if len(a.orders) == 0 && reported && !a.listed && a.seenBy.Sub(a.touched) >= bookLate {
+		a.unseen = nil
+	}
+}
+
+// lateCoins looks in the wallet for coins that cancelled limit entries have bought after
+// all. No row of the position book would show them. While the wallet does not show a sale
+// yet, the coins that were sold look just like that.
+func (c *core) lateCoins(a *contract) {
+	doubts := a.doubts(c.now)
+	if len(a.orders) > 0 || c.book.Find(a.mode, a.ref(), a.product).Reading != trade.Reported {
+		return
+	}
+	puzzle := c.puzzleIn(a)
+	if puzzle != nil && a.puzzle == nil {
+		a.puzzled = c.now
+	}
+	a.puzzle = puzzle
+	if len(a.unseen) > 0 {
+		if len(doubts) == 0 {
+			return
+		}
+		if last := doubts[len(doubts)-1]; c.now.Sub(last.at) > restoreFor-bookLate && !last.told {
+			last.told = true
+			c.warn("%s: the wallet does not show your last sale, so it is not known whether the limit order before it bought more. Look at your broker", c.name(a.ref()))
+		}
+		return
+	}
+	for _, d := range a.dropped {
+		if d.entry != nil && (!d.entry.wallet.Valid || c.comparable(a, d.entry)) {
+			d.looked = true
+		}
+	}
+	// An order that was given up can have bought them as well. It names them itself when it is
+	// found, so they are not given to another one.
+	if len(doubts) == 0 || c.ghostTraded(a, trade.Buy) {
+		return
+	}
+	more, room := c.moreCoins(a, doubts[0].entry), decimal.Zero
+	was := make([]decimal.Decimal, len(doubts))
+	for i, d := range doubts {
+		was[i], room = d.here, room.Add(d.here)
+	}
+	if !more.IsPositive() || more.LessThan(a.in.LotSize) || more.GreaterThan(room) {
+		return
+	}
+	c.appeared(a, more)
+	a.base, a.ours = a.base.Add(more), a.here
+	for i, d := range doubts {
+		bought := was[i].Sub(d.here)
+		if !bought.IsPositive() {
+			continue
+		}
+		o := d.entry
+		o.quote = c.reference(a, false)
+		a.legs = append(a.legs, leg{order: o, quantity: bought})
+		c.reprice(a, o)
+	}
+	c.save(a.mode)
+}
+
+// puzzleIn returns the order since which the wallet has had coins that no order explains
+// although one that was given up can have bought them, or nil. A cancelled limit entry counts
+// too while nothing else looks for what it bought: a sale is not seen in the wallet, or the
+// time for it is over. The trader is told for as long as the coins are there, also when that
+// order is not looked for any more.
+func (c *core) puzzleIn(a *contract) *order {
+	extra := func(o *order) decimal.Decimal {
+		if !o.wallet.Valid {
+			return decimal.Zero
+		}
+		return c.extraCoins(a, o)
+	}
+	if a.puzzle != nil && !extra(a.puzzle).LessThan(a.in.LotSize) {
+		return a.puzzle
+	}
+	var candidates []*order
+	room := decimal.Zero // more than this is not from here
+	for _, o := range c.ghosts {
+		if o.mode == a.mode && o.key == a.key && o.side == trade.Buy {
+			candidates, room = append(candidates, o), room.Add(o.quantity)
+		}
+	}
+	doubts := a.doubts(c.now)
+	searched := len(candidates) == 0 && len(a.unseen) == 0 // lateCoins finds them itself
+	var entries []*order
+	for _, d := range a.dropped {
+		over := a.open(d) && !slices.Contains(doubts, d)
+		if searched = searched && !over; over || slices.Contains(doubts, d) {
+			entries, room = append(entries, d.entry), room.Add(d.here)
+		}
+	}
+	switch {
+	case len(entries) == 0:
+	case extra(entries[0]).GreaterThan(room):
+		// What the wallet held before the oldest one was not known, but the others can tell.
+		candidates = append(candidates, entries...)
+	case !searched:
+		candidates = append(candidates, entries[0])
+	}
+	index := slices.IndexFunc(candidates, func(o *order) bool {
+		more := extra(o)
+		return !more.LessThan(a.in.LotSize) && !more.GreaterThan(room)
+	})
+	if index < 0 {
+		return nil
+	}
+	return candidates[index]
+}
+
+// moreCoins returns how much more of a coin the wallet holds than the orders since then
+// explain, that one included. It is zero when that cannot be told now.
+func (c *core) moreCoins(a *contract, first *order) decimal.Decimal {
+	if !first.wallet.Valid || !c.comparable(a, first) {
+		return decimal.Zero
+	}
+	return c.extraCoins(a, first)
+}
+
+// comparable reports whether the newest wallet was read long enough after an order and those
+// since then to show all of them.
+func (c *core) comparable(a *contract, first *order) bool {
+	_, ended := c.walletGain(a, first, c.othersOf(first))
+	return c.book.SentAt.After(later(first.endedAt.Add(twoReads), ended.Add(bookLate)))
+}
+
+// extraCoins is the same from the newest wallet, which can be late.
+func (c *core) extraCoins(a *contract, first *order) decimal.Decimal {
+	change, _ := c.walletGain(a, first, c.othersOf(first))
+	return change.Sub(first.signedFill())
 }
 
 // attribute gives a change of the position to the ended orders that did not say
@@ -702,12 +1000,16 @@ func (c *core) attribute(a *contract, change decimal.Decimal) {
 		if o.phase != phaseEnded {
 			continue
 		}
-		filled := decimal.Max(decimal.Zero, o.side.Signed(change))
+		filled := decimal.Max(decimal.Zero, o.side.Signed(change)).Add(o.least)
 		if !o.quantity.IsZero() {
 			filled = decimal.Min(filled, o.quantity)
 		}
+		change = change.Sub(o.side.Signed(filled.Sub(o.least)))
+		if o.limited() && !o.filled.Valid {
+			o.unsaid = true
+			c.doubt(a, o, o.quantity.Sub(filled))
+		}
 		o.filled = decimal.NewNullDecimal(filled)
-		change = change.Sub(o.side.Signed(filled))
 		c.count(a, o)
 	}
 }
@@ -718,14 +1020,20 @@ func (c *core) settle(a *contract, size decimal.Decimal, at time.Time) {
 	if a.spot() && size.LessThan(a.in.LotSize) {
 		size = decimal.Zero // less than one step cannot be sold
 	}
+	if slices.ContainsFunc(a.orders, func(o *order) bool { return o.phase == phaseEnded && o.limited() }) {
+		c.attribute(a, size.Sub(a.point())) // it was not asked how much of it filled
+	}
 	if a.reduced {
 		a.closeAfter = later(a.closeAfter, at.Add(twoReads))
 	}
-	if size.IsZero() && a.stop != nil && a.exit == nil && !a.reduced && (a.filled || !a.base.IsZero()) {
+	// After a restart the stop is there from before, also when its limit entry fills nothing.
+	never := a.point().IsZero() && slices.ContainsFunc(a.booked, (*order).limited)
+	if size.IsZero() && a.stop != nil && a.exit == nil && !a.reduced && !never && (a.filled || !a.base.IsZero()) {
 		c.warn("%s was closed outside this terminal: its stop is dropped", c.name(a.ref()))
 	}
 	if size.IsZero() && a.stop != nil && !a.point().IsZero() && a.filled {
-		a.dropped = &dropped{stop: *a.stop, here: a.here, at: c.now}
+		stop := *a.stop
+		a.drop(&dropped{stop: &stop, long: stop.Long, here: a.here, at: c.now})
 	}
 	if size.IsZero() && a.filled && (a.exit == nil || !a.reduced) && !a.point().IsZero() {
 		a.vanished = vanished{long: a.point().IsPositive(), at: c.now}
@@ -778,12 +1086,27 @@ func (c *core) settle(a *contract, size decimal.Decimal, at time.Time) {
 // ever learned for certain what became of it. One that the other mode is known to
 // have cannot.
 func (c *core) mayBeOurs(mode trade.Mode, key market.Key) bool {
+	if a := c.find(mode, key); a != nil && c.now.Before(a.ownUntil) {
+		return true
+	}
 	return slices.ContainsFunc(slices.Concat(c.history, c.ghosts), func(o *order) bool {
 		if o.key != key || o.final == OrderNotSent || o.final == OrderNothing || o.mode != mode && o.found {
 			return false
 		}
 		return !o.found || o.phase != phaseEnded || c.now.Sub(o.endedAt) <= restoreFor
 	})
+}
+
+// ownUntil is until when an order of ours that has ended can have opened what appears in
+// the contract, for the next start, which knows nothing of these orders.
+func (c *core) ownUntil(a *contract) time.Time {
+	until := a.ownUntil
+	for _, o := range c.history {
+		if o.key == a.key && o.mode == a.mode && o.phase == phaseEnded && o.final != OrderNotSent && o.final != OrderNothing {
+			until = later(until, o.endedAt.Add(restoreFor))
+		}
+	}
+	return until
 }
 
 // settleAround accepts a size although orders are still in flight. What they are
@@ -848,8 +1171,10 @@ func (c *core) forget(a *contract) {
 var roundedAway = decimal.New(1, -2)
 
 // coarse reports whether prices rounded to two decimals are useless here.
-func (a *contract) coarse() bool {
-	return a.in.TickSize.IsPositive() && a.in.TickSize.LessThan(decimal.New(1, -2))
+func (a *contract) coarse() bool { return coarse(a.in) }
+
+func coarse(in market.Instrument) bool {
+	return in.TickSize.IsPositive() && in.TickSize.LessThan(decimal.New(1, -2))
 }
 
 // bookAverage returns the average price from the position book, or zero when it

@@ -19,6 +19,7 @@ type books struct {
 
 	days          map[market.Ref]Day
 	noChainPrices bool
+	pricedStrikes int // more than this on each side get no prices; 0 is any number
 
 	gtts          map[trade.Mode][]trade.GTT
 	noGTT         bool

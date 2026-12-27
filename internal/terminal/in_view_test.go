@@ -16,8 +16,8 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// manyRows fills every table with more rows than any window has lines. The symbols are
-// short, so that a narrow pane does not cut them.
+// manyRows fills every table with more rows than any window has lines, and the option chain
+// with 300 strikes. The symbols are short, so that a narrow pane does not cut them.
 func manyRows(f *Frame, from, to int) {
 	account := f.Desk
 	account.Positions.Rows, account.Orders.Rows, account.Trades.Rows, account.Holdings.Book.Rows = nil, nil, nil, nil
@@ -34,7 +34,8 @@ func manyRows(f *Frame, from, to int) {
 		account.Holdings.Book.Rows = append(account.Holdings.Book.Rows, trade.Holding{Ref: ref, Product: market.ProductCNC, Quantity: decimal.NewNullDecimal(one)})
 		account.GTTs.Rows = append(account.GTTs.Rows, trade.GTT{ID: id, Active: true, Ref: ref, Kind: trade.GTTSingle, Triggers: []decimal.Decimal{one}, Legs: []trade.GTTLeg{{Side: trade.Buy, Quantity: one, Product: market.ProductCNC}}})
 		f.Prefs.Watchlists[0].Symbols = append(f.Prefs.Watchlists[0].Symbols, ref)
-
+	}
+	for i := from; i < from+300; i++ {
 		strike := decimal.NewFromInt(int64(20000 + 50*i))
 		leg := func(right market.Right) *desk.ChainLeg {
 			return &desk.ChainLeg{Instrument: market.NewInstrument(market.Row{

@@ -143,8 +143,8 @@ const (
 	// WarnPartFilled (note, private, for a change): how much of the order is filled
 	// already. The change is about the rest, and the cost about all of it.
 	WarnPartFilled WarningKind = "part_filled"
-	// WarnOldBook (warning, for a change): the order book could not be read since the
-	// review began. A change of the quantity is then blocked.
+	// WarnOldBook (warning, for a change of an order): the order book could not be read
+	// since the review began, or for a while. A change of the quantity is then blocked.
 	WarnOldBook WarningKind = "old_book"
 	// WarnDisclosed (note, for a change): the order book does not say whether part
 	// of the quantity was hidden. The change shows all of it.
@@ -153,6 +153,13 @@ const (
 	// depending on the broker, it may first open the position at the market, and one
 	// side may stay when the other has traded. The server does not say which applies.
 	WarnPair WarningKind = "pair"
+	// WarnLimitSide (must accept, for a stop with a limit): the limit is on the side of the
+	// trigger where it does not trade at once. That can be meant, but it is no stop.
+	WarnLimitSide WarningKind = "limit_side"
+	// WarnStandingMarket (must accept, for a standing order at the market): some brokers
+	// make it a limit order whose limit comes from the price of now, so a stop may not
+	// trade when its trigger is reached. The server does not say which applies.
+	WarnStandingMarket WarningKind = "standing_market"
 	// WarnRunMode (must accept, for a live run): the run sends real orders at once,
 	// also while the server is in sandbox mode.
 	WarnRunMode WarningKind = "run_mode"
@@ -165,6 +172,33 @@ const (
 	// WarnOvershoot (must accept, for a split that closes a position): the pieces are
 	// plain orders, which open a position the other way if this one changes first.
 	WarnOvershoot WarningKind = "overshoot"
+	// WarnStopsGo (must accept, for cancelling all): some of the orders are stops of open
+	// positions, which have none then.
+	WarnStopsGo WarningKind = "stops_go"
+	// WarnStrategies (warning for cancelling all, must accept for closing all): strategies
+	// are running. Their orders can be in the list, and they can send new ones: an exit that
+	// comes after its position was closed opens another.
+	WarnStrategies WarningKind = "strategies"
+	// WarnAppeared (warning, for cancelling or closing all): what came after the list was
+	// made stays open.
+	WarnAppeared WarningKind = "appeared"
+	// WarnMore (warning, for cancelling or closing all): there is more than one list holds,
+	// or something that cannot be cancelled or closed from here.
+	WarnMore WarningKind = "more"
+	// WarnNotRead (warning, for cancelling or closing all): the positions, the standing
+	// orders or the strategies could not be read, so what they would say is not known.
+	WarnNotRead WarningKind = "not_read"
+	// WarnStanding (note, for cancelling all): standing orders stay.
+	WarnStanding WarningKind = "standing"
+	// WarnGap (warning, for closing all): positions have open orders of their own, which are
+	// cancelled first.
+	WarnGap WarningKind = "gap"
+	// WarnOthersOpen (warning, for closing all): open orders on other contracts, or on another
+	// product of the same one, stay and can open a new position.
+	WarnOthersOpen WarningKind = "others_open"
+	// WarnEmptyBook (warning, for closing all): the order book lists nothing at all, which
+	// many brokers also answer when it could not be read.
+	WarnEmptyBook WarningKind = "empty_book"
 	// WarnSellAll (must accept, for closing a coin): it sells the whole free balance.
 	WarnSellAll WarningKind = "sell_all"
 	// WarnApproval (must accept, for a new order): the server kept an earlier one for

@@ -64,6 +64,7 @@ func (c *core) logError(what string, err error) {
 var alarmOrder = []AlarmKind{
 	AlarmNobodyTrades, AlarmExitFailed, AlarmExitUnknown, AlarmExitQueued, AlarmNotCancelled, AlarmNoPrice, AlarmPastStop, AlarmNoStop,
 	AlarmWrongMode, AlarmModeChanged, AlarmPositionLate, AlarmNotReported, AlarmFault, AlarmStateNotSaved,
+	AlarmLossLimit,
 }
 
 type alarmID struct {
@@ -97,6 +98,15 @@ func (c *core) alarms() []Alarm {
 	for _, a := range c.contracts {
 		c.contractAlarms(a, raise)
 	}
+	for _, o := range append(c.astray(), c.ghosts...) {
+		// The wait for it was ended before the order book showed one like it, or it was meant
+		// for the other mode and may have been placed in this one.
+		waiting := o.phase != phaseEnded && c.now.Sub(o.sentAt) < unseenFor
+		if o.limited() && o.alikeOpen && !o.denied && !waiting && !c.suspect && !c.watching() {
+			raise(AlarmNotCancelled, c.mode, o.key, mayBeOpen, oneAlike,
+				o.side, c.name(o.key.Ref()), reach(o), c.instrument(o.key.Ref()).FormatPrice(o.limit), c.find(c.mode, o.key).coverage())
+		}
+	}
 	c.strays = slices.DeleteFunc(c.strays, func(o *order) bool {
 		if o.phase != phaseEnded || c.mode != o.mode || c.suspect || c.now.Sub(o.endedAt) <= strayShown {
 			return false
@@ -129,11 +139,26 @@ func (c *core) alarms() []Alarm {
 		raise(AlarmFault, "", keyOfNothing, "PART OF THIS PROGRAM FAILED",
 			"%s. Check your positions at your broker, and restart this program.", c.fault)
 	}
+	c.limitAlarm(raise)
 	c.alarmSince = since
 	slices.SortStableFunc(out, func(a, b Alarm) int {
 		return slices.Index(alarmOrder, a.Kind) - slices.Index(alarmOrder, b.Kind)
 	})
 	return out
+}
+
+// An order that another program may have placed is never cancelled on a guess.
+const (
+	mayBeOpen = "A LIMIT ORDER MAY BE OPEN AT YOUR BROKER"
+	oneAlike  = "There is no telling whether the %s order of %s was placed. The order book has an open one like it, which can be of another program, so it is not cancelled from here. If it is yours, it can fill %s %s. %s Look at your broker and cancel it there."
+)
+
+// coverage says what happens to what a limit entry still fills.
+func (a *contract) coverage() string {
+	if a != nil && (a.stop != nil || a.want != nil) {
+		return "A stop here covers what fills."
+	}
+	return "What fills has NO stop."
 }
 
 type raiser func(kind AlarmKind, mode trade.Mode, key market.Key, title, format string, args ...any)
@@ -151,10 +176,20 @@ func (c *core) contractAlarms(a *contract, raise raiser) {
 			raise(AlarmModeChanged, a.mode, a.key, "STOPS ARE FROZEN",
 				"%s belongs to %s mode. Its stop does nothing until the server is back in that mode.", name, a.mode)
 		}
+		if c.suspect || c.mode == trade.ModeUnknown || a.mode != trade.ModeLive {
+			return
+		}
+		for _, o := range a.flying() {
+			if o.limited() && (o.phase == phaseAccepted || o.phase == phaseUnknown) {
+				raise(AlarmNotCancelled, a.mode, a.key, notCancelled,
+					"The %s order%s of %s belongs to LIVE mode and can still fill there %s %s. It cannot be cancelled from here now. Cancel it at your broker.",
+					o.side, named(o), name, reach(o), a.in.FormatPrice(o.limit))
+			}
+		}
 		return
 	}
 
-	x := a.exit
+	x, covers := a.exit, a.coverage()
 	for _, o := range a.flying() {
 		switch {
 		case o.phase == phaseQueued && o.reduces():
@@ -167,6 +202,32 @@ func (c *core) contractAlarms(a *contract, raise raiser) {
 			}
 			raise(AlarmExitUnknown, a.mode, a.key, "NO ANSWER TO YOUR EXIT",
 				"There is no telling whether the order to close %s was placed. %s", name, hint)
+		case o.limited() && (o.phase == phaseSending || o.phase == phaseUnknown) && (o.cancelled.IsZero() || o.restored && !o.found):
+			// It is cancelled when it is found. As long as nobody can look, it can rest there. A
+			// blank order book does not count: it can be one that could not be read. One with an
+			// id is asked for by its id too, and can be from an earlier day.
+			since, looked := o.sentAt, c.orderBookAt
+			switch {
+			case o.orderID != "":
+				since, looked = o.acceptedAt, c.ordersReplyAt
+			case o.restored:
+				since = o.repliedAt // when this program started
+			}
+			switch {
+			case c.now.Sub(later(since, looked)) >= unseenFor:
+				raise(AlarmNotCancelled, a.mode, a.key, mayBeOpen,
+					"There is no telling whether the %s order%s of %s is open there: the order book does not say. If it is, it can fill %s %s. %s It is cancelled when it is found. Look for it at your broker and cancel it there.",
+					o.side, named(o), name, reach(o), a.in.FormatPrice(o.limit), covers)
+			case o.alikeOpen && c.now.Sub(since) >= unseenFor:
+				raise(AlarmNotCancelled, a.mode, a.key, mayBeOpen, oneAlike, o.side, name, reach(o), a.in.FormatPrice(o.limit), covers)
+			}
+		case o.limited():
+			// One of the last session can be from an earlier day, which the server does not know.
+			if !o.cancelled.IsZero() && c.now.Sub(o.cancelled) >= cancelWithin && (o.found || !o.restored) {
+				raise(AlarmNotCancelled, a.mode, a.key, notCancelled,
+					"The %s order%s of %s can still fill %s %s. It is cancelled again every 2 seconds. %s Cancel it at your broker.",
+					o.side, named(o), name, reach(o), a.in.FormatPrice(o.limit), covers)
+			}
 		case !o.cancelled.IsZero() && c.now.Sub(o.cancelled) >= cancelWithin && (o.reduces() || x != nil):
 			raise(AlarmNotCancelled, a.mode, a.key, "AN ORDER COULD NOT BE CANCELLED",
 				"The %s order %s in %s may still fill. Nothing more is sent until it has ended. Cancel it at your broker.", o.side, o.orderID, name)
@@ -191,6 +252,10 @@ func (c *core) contractAlarms(a *contract, raise raiser) {
 	if a.unclaimed && a.stop == nil && a.want == nil && x == nil && !a.held().IsZero() {
 		raise(AlarmNoStop, a.mode, a.key, "A POSITION HAS NO STOP",
 			"%s of %s is open, and one of your last orders here may have opened it. Nothing protects it. Choose it with Tab, then press s to set a stop or x to close it.", a.held(), name)
+	}
+	if a.puzzle != nil && c.now.Sub(a.puzzled) >= bookLate {
+		raise(AlarmNoStop, a.mode, a.key, "COINS MAY HAVE NO STOP",
+			"The wallet has more of %s than your orders here explain. An order that was not found, or one that was cancelled, may have bought it. Nothing protects it. Look at your broker, and sell it there if you do not want it.", name)
 	}
 	if a.late(c.now) && (a.stop != nil || x != nil || !a.here.IsZero() || !a.seen.Decimal.IsZero()) {
 		raise(AlarmPositionLate, a.mode, a.key, "THE POSITION IS NOT UP TO DATE",
@@ -228,6 +293,24 @@ func (c *core) contractAlarms(a *contract, raise raiser) {
 		raise(AlarmNoPrice, a.mode, a.key, "STOPS ARE NOT WORKING",
 			"The positions cannot be read, so the stop of %s waits.", name)
 	}
+}
+
+const notCancelled = "A LIMIT ORDER COULD NOT BE CANCELLED"
+
+// named returns the id of an order for a text, or nothing while it has none.
+func named(o *order) string {
+	if o.orderID == "" {
+		return ""
+	}
+	return " " + o.orderID
+}
+
+// reach says on which side of its limit an order fills.
+func reach(o *order) string {
+	if o.side == trade.Sell {
+		return "down to"
+	}
+	return "up to"
 }
 
 // exitProblem says in words what holds a close up.
@@ -562,15 +645,18 @@ func level(a *contract, price decimal.Decimal) string {
 }
 
 // drop forgets a position because the trader says that it is closed. An entry that
-// is still working could open it again, so it is cancelled and followed.
+// is still working could open it again, so it is cancelled and followed. The answer says
+// nothing about a limit entry nobody has found yet: it can rest at the broker, so it is
+// looked for as before.
 func (c *core) drop(a *contract) {
 	var past []decimal.Decimal
 	if a.closing() != nil {
 		past = a.between(decimal.Zero, false) // the close may have worked, and the book may be late
 	}
+	c.callOff(a)
 	for _, o := range a.flying() {
 		c.cancel(o)
-		if o.phase == phaseAccepted && !o.reduces() {
+		if o.limited() || o.phase == phaseAccepted && !o.reduces() {
 			continue
 		}
 		if o.phase != phaseAccepted {

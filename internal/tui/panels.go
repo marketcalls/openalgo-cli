@@ -130,7 +130,7 @@ func (m *model) panel(p engine.Panel, keys [2]pair, width, height int) []string 
 		}
 	default:
 		for i, k := range keys {
-			lines[last+i] = m.keyLine(k, p.Quantity)
+			lines[last+i] = m.keyLine(k, p, width)
 		}
 	}
 	for i := range lines {
@@ -139,25 +139,46 @@ func (m *model) panel(p engine.Panel, keys [2]pair, width, height int) []string 
 	return lines
 }
 
-// keyLine says what a key does now: Up BUY 130 while keys are orders, and
-// nothing that looks live otherwise.
-func (m *model) keyLine(k pair, size decimal.Decimal) string {
+// keyLine says what a key does now: Up BUY 130 while keys are orders, or how far a limit
+// order can fill, and nothing that looks live otherwise. A price is never cut.
+func (m *model) keyLine(k pair, p engine.Panel, width int) string {
 	t := m.theme
 	if !m.snap.Activation.On || m.stale() {
 		return " " + t.dim.Render(left(k.key, 6)+strings.ToLower(string(k.side))+" (off)")
 	}
-	text := string(k.side)
-	if size.IsPositive() {
-		text = left(text, 5) + size.String()
+	text, size, style := string(k.side), "", t.side(k.side).Bold(true)
+	if p.Quantity.IsPositive() {
+		size = p.Quantity.String()
 	}
-	return " " + t.key.Render(left(k.key, 6)) + t.side(k.side).Bold(true).Render(text)
+	key := " " + t.key.Render(left(k.key, 6))
+	if !m.snap.EntryCap.IsSet() {
+		if size != "" {
+			text = left(text, 5) + size
+		}
+		return key + style.Render(text)
+	}
+	words, usable := limitWords(p, k.side)
+	if !usable {
+		return key + t.warn.Render(left(text, 5)+words)
+	}
+	text = left(text, 5) + words
+	if with := left(string(k.side), 5) + size + " " + words; size != "" && width >= sizeFrom && 7+len(with) <= width {
+		text = with
+	}
+	if 7+len(text) > width {
+		text = left(string(k.side), 5) + "LIMIT"
+	}
+	return key + style.Render(text)
 }
+
+// sizeFrom is how wide a panel must be to name the quantity beside the limit.
+const sizeFrom = 30
 
 // freshness says when a price is old or comes from a slower source.
 func (m *model) freshness(p engine.Price) string {
 	switch {
 	case p.Stale && p.At.IsZero():
-		return m.theme.warn.Render("none")
+		return m.theme.warn.Render(none)
 	case p.Stale:
 		return m.theme.warn.Render("old " + age(m.snap.At.Sub(p.At)))
 	case p.Source == engine.PriceQuote:
@@ -283,31 +304,65 @@ func (m *model) panelLines(width int) []string {
 	t, setup := m.theme, m.snap.Setup
 	if len(setup.Panels) == 1 {
 		p := setup.Panels[0]
-		keys := m.keyLine(firstPairs[0], p.Quantity) + "  " + m.keyLine(firstPairs[1], p.Quantity)
+		keys := m.keyLine(firstPairs[0], p, width/2) + "  " + m.keyLine(firstPairs[1], p, width/2)
 		if p.Blocked != "" {
 			keys = " " + t.warn.Render("blocked: "+flat(p.Blocked))
 		}
 		return []string{m.priceLine(p, width), keys}
 	}
+	keys, room := m.shortKeys(width)
 	var lines []string
 	for i, p := range setup.Panels {
-		keys := firstPairs
-		if i > 0 {
-			keys = secondPairs
-		}
-		text := m.priceLine(p, width-len("  Right BUY  Left SELL"))
+		text := m.priceLine(p, width-room)
 		if p.Blocked != "" {
 			lines = append(lines, text+"  "+t.warn.Render("blocked: "+flat(p.Blocked)))
 			continue
 		}
-		for _, k := range keys {
-			if m.snap.Activation.On {
-				text += "  " + t.key.Render(k.key) + " " + t.side(k.side).Bold(true).Render(string(k.side))
-			}
-		}
-		lines = append(lines, left(text, width))
+		lines = append(lines, left(text+keys[i], width))
 	}
 	return lines
+}
+
+// shortKeys is what the keys of each panel do, for the lines with the prices, and the room
+// that takes. How far a limit order can fill is there when nothing else has to give way.
+// That it is one is in the second line of the screen.
+func (m *model) shortKeys(width int) (keys []string, room int) {
+	t, s := m.theme, m.snap
+	least := len("  Right BUY  Left SELL")
+	if !s.Activation.On {
+		return make([]string, len(s.Setup.Panels)), least
+	}
+	prices := 0
+	for _, p := range s.Setup.Panels {
+		prices = max(prices, lipgloss.Width(m.priceLine(p, 2*width)))
+	}
+	for _, whole := range []bool{true, false} {
+		keys, room = nil, least
+		for i, p := range s.Setup.Panels {
+			pairs, text := firstPairs, ""
+			if i > 0 {
+				pairs = secondPairs
+			}
+			for _, k := range pairs {
+				words, style := string(k.side), t.side(k.side).Bold(true)
+				if s.EntryCap.IsSet() {
+					limit, usable := limitWords(p, k.side)
+					switch {
+					case !usable:
+						words, style = limit, t.warn
+					case whole:
+						words += " " + limit
+					}
+				}
+				text += "  " + t.key.Render(k.key) + " " + style.Render(words)
+			}
+			keys, room = append(keys, text), max(room, lipgloss.Width(text))
+		}
+		if prices+room <= width {
+			break
+		}
+	}
+	return keys, room
 }
 
 // priceLine is the name and the prices of a contract in at most width cells. The numbers

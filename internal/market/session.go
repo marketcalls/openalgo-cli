@@ -1,6 +1,7 @@
 package market
 
 import (
+	"slices"
 	"strconv"
 	"time"
 
@@ -28,14 +29,16 @@ const (
 // StateAt says whether an exchange is open at a moment, from the sessions the
 // server reported for the dates around it. An exchange the server did not list
 // is MarketUnknown: the server leaves out exchanges it has no hours for as well
-// as those with a holiday.
+// as those with a holiday. One without hours of its own has those of
+// [Exchange.HoursOf].
 func StateAt(sessions []Session, exchange string, at time.Time) MarketState {
 	if Lookup(exchange).AlwaysOpen {
 		return MarketOpen
 	}
+	listed := listedAs(sessions, exchange)
 	state := MarketUnknown
 	for _, s := range sessions {
-		if s.Exchange != exchange {
+		if s.Exchange != listed {
 			continue
 		}
 		if !at.Before(s.Open) && at.Before(s.Close) {
@@ -44,6 +47,49 @@ func StateAt(sessions []Session, exchange string, at time.Time) MarketState {
 		state = MarketClosed
 	}
 	return state
+}
+
+// LastOpen returns when the newest session of an exchange began that has begun at
+// this moment, or zero when the server reported none.
+func LastOpen(sessions []Session, exchange string, at time.Time) (open time.Time) {
+	listed := listedAs(sessions, exchange)
+	for _, s := range sessions {
+		if s.Exchange == listed && !s.Open.After(at) && s.Open.After(open) {
+			open = s.Open
+		}
+	}
+	return open
+}
+
+// DayOf returns the trading day at an exchange and the moment it ends. That is the date
+// there, or while a session is running the date on which that one opened: a session across
+// midnight is one day.
+func DayOf(sessions []Session, exchange string, at time.Time) (day Date, until time.Time) {
+	zone, listed := Lookup(exchange).Location, listedAs(sessions, exchange)
+	day = DateOf(at, zone)
+	for _, s := range sessions {
+		if s.Exchange == listed && !at.Before(s.Open) && at.Before(s.Close) {
+			day = DateOf(s.Open, zone)
+		}
+	}
+	until = day.End(zone)
+	for _, s := range sessions {
+		if s.Exchange == listed && s.Open.Before(until) && until.Before(s.Close) {
+			until = s.Close
+			break
+		}
+	}
+	return day, until
+}
+
+// listedAs returns the exchange whose sessions are those of this one: itself when
+// the server lists it, or else the one it has its hours from.
+func listedAs(sessions []Session, exchange string) string {
+	of := Lookup(exchange).HoursOf
+	if of == "" || slices.ContainsFunc(sessions, func(s Session) bool { return s.Exchange == exchange }) {
+		return exchange
+	}
+	return of
 }
 
 // Interval is a chart interval in the server's spelling, such as "5m" or "D".

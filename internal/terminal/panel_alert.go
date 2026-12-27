@@ -232,7 +232,7 @@ func (p *alertPanel) View(f Frame) string {
 	p.begin(f)
 	in, price := sheetInstrument(f, p.of), f.Desk.Prices[p.of]
 	last := "last " + Price(in, price.Last)
-	if price.Stale {
+	if price.Stale && price.Last.IsPositive() {
 		last += "  from " + Age(f.Now.Sub(price.At)) + " ago"
 	}
 	lines := []string{

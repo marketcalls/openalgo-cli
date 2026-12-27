@@ -22,6 +22,7 @@ import (
 	"github.com/marketcalls/openalgo-cli/internal/store"
 	"github.com/marketcalls/openalgo-cli/internal/stream"
 	"github.com/marketcalls/openalgo-cli/internal/trade"
+	"github.com/shopspring/decimal"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden screens")
@@ -118,8 +119,64 @@ func scenes() []scene {
 			f.fields[2], f.at, f.problem = "10..5", 2, `"10..5" is not a number`
 			m.popup = f
 		}},
+		{"limit-on", limitScene(), nil},
+		{"limit-position", withCap(optionsScene(), "2%"), nil},
+		{"limit-no-price", with(withCap(flatScene(), "2%"), func(s *engine.Snapshot) {
+			s.Setup.Panels[0].Price.Ask, s.Setup.Panels[0].BuyLimit = decimal.Decimal{}, decimal.Decimal{}
+			s.Setup.Panels[1].Price.Bid, s.Setup.Panels[1].SellLimit = decimal.Decimal{}, decimal.Decimal{}
+		}), nil},
+		{"limit-off", withCap(offScene(), "0.5%"), nil},
+		{"limit-single", withCap(singleScene(), "0.1%"), nil},
+		{"limit-coin", withCap(coinScene(), "0.125%"), nil},
+		{"limit-chart", limitScene(), func(m *model) { m.fullChart = true }},
+		{"limit-single-chart", withCap(singleScene(), "0.1%"), func(m *model) { m.fullChart = true }},
+		{"limit-alarm", with(limitScene(), func(s *engine.Snapshot) { s.Alarms = []engine.Alarm{limitAlarm()} }), nil},
+		{"turn-on-limit-live", with(withCap(offScene(), "2%"), func(s *engine.Snapshot) { s.Mode = trade.ModeLive }), func(m *model) { measured(m); m.popup = &turnOn{} }},
+		{"turn-on-limit-sandbox", withCap(offScene(), "2%"), func(m *model) { m.popup = &turnOn{} }},
+		{"turn-on-cap-unread", with(offScene(), func(s *engine.Snapshot) { s.EntryCapUnread = true }), func(m *model) { m.popup = &turnOn{} }},
+		{"entry-orders-market", offScene(), func(m *model) { m.popup = newEntryOrders(m.snap, nil) }},
+		{"entry-orders-limit", withCap(offScene(), "2%"), func(m *model) { m.popup = newEntryOrders(m.snap, nil) }},
+		{"entry-orders-no-cap", offScene(), func(m *model) {
+			f := newEntryOrders(m.snap, nil)
+			f.limit = true
+			f.save(m)
+			m.popup = f
+		}},
 		{"search-recent", offScene(), func(m *model) { m.popup = &searchBox{choice: 1} }},
 		{"search-found", with(offScene(), found), func(m *model) { m.popup = &searchBox{text: "NIFTY", choice: -1} }},
+		{"loss-counting", withLoss(optionsScene(), engine.LimitCounting, "3120.75"), nil},
+		{"loss-near", withLoss(optionsScene(), engine.LimitNear, "4050", func(l *engine.Limit) { l.Approximate = true }), nil},
+		{"loss-checking", withLoss(optionsScene(), engine.LimitChecking, "5010"), nil},
+		{"loss-locked", withLoss(offScene(), engine.LimitLocked, "5010"), nil},
+		{"loss-locked-position", withLoss(optionsScene(), engine.LimitLocked, "5010"), nil},
+		{"loss-alarm", with(withLoss(optionsScene(), engine.LimitLocked, "5010"), func(s *engine.Snapshot) { s.Alarms = []engine.Alarm{lossAlarm()} }), nil},
+		{"loss-no-price", withLoss(optionsScene(), engine.LimitNotWorking, "3120", func(l *engine.Limit) { l.NoPrice = "NIFTY29DEC2624500CE" }), nil},
+		{"loss-not-counted", withLoss(optionsScene(), engine.LimitCounting, "3120", func(l *engine.Limit) { l.NotCounted = []market.Ref{{Exchange: "MCX", Symbol: "GOLD05FEB27FUT"}} }), nil},
+		{"loss-chart", withLoss(optionsScene(), engine.LimitNear, "4050"), func(m *model) { m.fullChart = true }},
+		{"loss-window", offScene(), func(m *model) { m.openLossLimit(nil) }},
+		{"loss-window-set", withLoss(optionsScene(), engine.LimitNear, "4050", func(l *engine.Limit) {
+			l.NotCounted = []market.Ref{{Exchange: "CRYPTO", Symbol: "BTCUSDFUT"}}
+		}), func(m *model) { m.openLossLimit(nil) }},
+		{"loss-window-lost-already", withLoss(offScene(), engine.LimitCounting, "3120"), func(m *model) {
+			m.openLossLimit(nil)
+			m.popup.press(m, "3", "3", false)
+		}},
+		{"loss-window-remove", withLoss(offScene(), engine.LimitCounting, "3120"), func(m *model) {
+			m.openLossLimit(nil)
+			for range 4 {
+				m.popup.press(m, keyBack, "", false)
+			}
+		}},
+		{"loss-window-refused", with(offScene(), func(s *engine.Snapshot) {
+			s.Limit.Unset = "the loss in GOLD05FEB27FUT cannot be counted in money, so a limit would not protect you here"
+		}), func(m *model) { m.openLossLimit(nil) }},
+		{"loss-raise-waits", raising(47 * time.Second), func(m *model) { openRaise(m) }},
+		{"loss-raise-ready", raising(0), func(m *model) { openRaise(m) }},
+		{"turn-on-loss-limit", withLoss(withCap(with(offScene(), func(s *engine.Snapshot) { s.Mode = trade.ModeLive }), "2%"), engine.LimitCounting, "3120"), func(m *model) { m.popup = &turnOn{} }},
+		{"turn-on-loss-limit-sandbox", withLoss(withCap(offScene(), "2%"), engine.LimitCounting, "3120", func(l *engine.Limit) {
+			l.NotCounted = []market.Ref{{Exchange: "CRYPTO", Symbol: "BTCUSDFUT"}}
+		}), func(m *model) { m.popup = &turnOn{} }},
+		{"turn-on-loss-locked", withLoss(offScene(), engine.LimitLocked, "5010"), func(m *model) { m.popup = &turnOn{} }},
 		{"help", offScene(), func(m *model) { m.popup = &help{} }},
 		{"themes", offScene(), func(m *model) {
 			m.prefs.Themes = []prefs.OwnTheme{`{"name":"my desk","base":"midnight","gain":"green"}`, `{"name":"ocean"}`}
@@ -127,6 +184,19 @@ func scenes() []scene {
 		}},
 		{"leave", with(optionsScene(), func(s *engine.Snapshot) { s.At = clock(11, 2, 20) }), func(m *model) { m.popup = &leaveAnyway{} }},
 	}
+}
+
+// raising is a scene in which the limit is reached and the wait to raise it goes on.
+func raising(left time.Duration) engine.Snapshot {
+	return withLoss(offScene(), engine.LimitLocked, "5010", func(l *engine.Limit) {
+		l.Raising = &engine.Raising{Number: 3, To: dec("8000"), ReadyAt: sceneTime.Add(left)}
+	})
+}
+
+func openRaise(m *model) {
+	m.openLossLimit(nil)
+	w := m.popup.(*lossWindow)
+	w.amount, w.typed, w.raising = "8000", true, true
 }
 
 // watchingScene is a second terminal beside the one that trades, while a position is
@@ -506,7 +576,7 @@ func TestNoColor(t *testing.T) {
 	}
 	for name, words := range map[string][]string{
 		"options-live-on":    {" LIVE ", "KEYBOARD SCALPING ON", "real orders", "━━━"},
-		"options-sandbox-on": {" SANDBOX ", "KEYBOARD SCALPING ON", "no real orders", "━━━"},
+		"options-sandbox-on": {" SANDBOX ", "SCALPING ON", "no real orders", "━━━"},
 		"options-off":        {" SANDBOX ", "KEYBOARD SCALPING OFF", "a = on", "───"},
 		"watching":           {"WATCHING ONLY", "4127"},
 		"stale":              {"NOT WORKING", "Stops may not run"},

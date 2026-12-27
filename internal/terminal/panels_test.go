@@ -211,8 +211,11 @@ func TestWatchlistNeeds(t *testing.T) {
 	if n := len(s.panel.Needs(s.host.frame).Prices); n != 93 {
 		t.Errorf("%d prices for a list of 93 that is sorted by them", n)
 	}
-	if n := len(s.panel.Needs(s.host.frame).Details); n > 20 {
-		t.Errorf("the details of %d symbols are read for 11 rows", n)
+	// Details go before the chart and the quotes, so a long list must not ask for all.
+	s.press("down")
+	s.draw()
+	if got := s.panel.Needs(s.host.frame).Details; len(got) != 1 || got[0] != s.panel.(Selector).Selected(s.host.frame) {
+		t.Errorf("the details of %v are urgent, want only those of the selected row", got)
 	}
 }
 
@@ -276,6 +279,28 @@ func TestChart(t *testing.T) {
 	s.has("/")
 	if needs := s.panel.Needs(s.host.frame); len(needs.Charts) != 0 {
 		t.Errorf("a chart of nothing is asked for: %+v", needs)
+	}
+}
+
+// The last candle of a day stands still between two reads, while the price beside it
+// moves.
+func TestDailyChartSaysHowOldItIs(t *testing.T) {
+	f := sampleFrame(90, 30, false)
+	s := newStage(t, PanelChart, f)
+	caption := func() string { return s.panel.(Captioned).Caption(s.host.frame) }
+	if got := caption(); strings.Contains(got, "not live") {
+		t.Errorf("a chart that takes live prices says %q", got)
+	}
+	key := desk.ChartKey{Ref: sampleStock, Interval: "D"}
+	s.host.frame.Prefs.Chart.Interval = key.Interval
+	if got := caption(); got != "NSE:ABC  D" {
+		t.Errorf("before its history is there it says %q", got)
+	}
+	days := f.Desk.Charts[desk.ChartKey{Ref: sampleStock, Interval: "5m"}]
+	days.Series.Interval, days.At = market.Interval{Code: "D"}, sampleTime.Add(-4*time.Minute)
+	f.Desk.Charts[key] = days
+	if got := caption(); got != "NSE:ABC  D  not live, read 4m ago" {
+		t.Errorf("the title says %q", got)
 	}
 }
 

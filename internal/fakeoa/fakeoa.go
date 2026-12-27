@@ -69,7 +69,8 @@ type Server struct {
 	queued   int
 	plans    []Plan
 
-	books    books // everything of the calls in records.go
+	books    books     // everything of the calls in records.go
+	queueEnd time.Time // when the broker has done all that waits in its queue
 	faults   map[string][]Fault
 	requests []Request
 	clients  map[*feedClient]bool
@@ -95,6 +96,9 @@ type Behavior struct {
 	BookDelay time.Duration
 	// HideFilled leaves the filled quantity out of live orders.
 	HideFilled bool
+	// ZeroFilled reports 0 as the filled quantity of a cancelled live order, whatever
+	// has filled, as many brokers do.
+	ZeroFilled bool
 	// IgnoreCancels accepts a cancel and lets the order carry on.
 	IgnoreCancels bool
 	// CancelDelay is the time between accepting a cancel and the order ending.
@@ -104,6 +108,16 @@ type Behavior struct {
 	// Unreachable refuses every new connection, and drops requests that come in on
 	// an open one. A WebSocket that is open stays so until DropFeed.
 	Unreachable bool
+	// Queue is how long the broker takes for one contract, one book or one order. It does
+	// one after the other, whoever asks, and goes on for a client that has gone. 0 is no
+	// time.
+	Queue time.Duration
+	// SearchMost is how many instruments one search finds at most, or 0 for the 500 of a
+	// real server.
+	SearchMost int
+	// Hangs takes connections and requests, does nothing about them, and never answers. A
+	// request that came in then stays without an answer also when this is over.
+	Hangs bool
 	// Shapes are how the books of the broker look.
 	Shapes Shapes
 	// Sessions gives the trading hours of a date. Nil means open all day.
@@ -128,6 +142,9 @@ type Feed struct {
 	BrokerDown bool // authentication works, but the broker's feed does not
 	Silent     bool // everything looks well, but nothing is sent
 	NoOrders   bool // order updates cannot be subscribed
+	// NoFirst sends nothing for a new subscription until the price changes, as brokers
+	// do that have no picture of the market to begin with.
+	NoFirst bool
 	// Apart sends quotes without bid and ask, and order books without the last
 	// price, each to those who asked for that level, as some brokers do.
 	Apart bool

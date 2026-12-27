@@ -176,7 +176,7 @@ func alertsCells(f Frame, a alert.Alert) []sheetCell {
 	}
 	price := f.Desk.Prices[a.Ref]
 	now := sheetCell{text: Price(sheetInstrument(f, a.Ref), price.Last)}
-	if price.Stale {
+	if price.Stale && price.Last.IsPositive() {
 		now = sheetCell{now.text + " " + Age(f.Now.Sub(price.At)), &f.Theme.Dim}
 	}
 	return []sheetCell{

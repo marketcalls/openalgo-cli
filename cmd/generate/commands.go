@@ -42,6 +42,10 @@ const orderNotes = " When --product or --pricetype is omitted the server uses MI
 // share one request.
 const backtestNotes = " --brokerage-pct is a fraction (0.001 is 0.1 percent), unlike 'openalgo sip backtest', which takes a percent. It can take longer than most commands, so the timeout is 180 seconds unless --timeout is given."
 
+// listNotes is appended to the help of the commands that send several orders. The
+// server answers such a list with success whatever became of the orders in it.
+const listNotes = " Every order has its own status in results. When some of them failed the exit code is 3, and 1 when all of them did."
+
 // webhookNotes is appended to the help of the Slack and Discord sends.
 const webhookNotes = " Without --wait-for-delivery=true, success only means the message was queued. Returns 409 when the channel is turned off or has no webhook saved."
 
@@ -158,6 +162,7 @@ var cmdRegistry = map[string]cmdDef{
 		use:      "basket",
 		defaults: strategyDefault,
 		rowsPath: "results",
+		long:     "Place multiple independent orders in one request; BUY orders are processed before SELL orders." + listNotes,
 		examples: `  openalgo order basket --orders '[{"symbol":"SBIN","exchange":"NSE","action":"BUY","quantity":1,"pricetype":"MARKET","product":"CNC"},{"symbol":"INFY","exchange":"NSE","action":"BUY","quantity":1,"pricetype":"MARKET","product":"CNC"}]'
   openalgo order basket --orders @basket.json`,
 	},
@@ -166,7 +171,7 @@ var cmdRegistry = map[string]cmdDef{
 		use:      "split",
 		defaults: strategyDefault,
 		rowsPath: "results",
-		long:     "Place a large quantity as sequential child orders of --splitsize each, with the remainder in the last order. At most 100 child orders are allowed per request." + orderNotes,
+		long:     "Place a large quantity as sequential child orders of --splitsize each, with the remainder in the last order. At most 100 child orders are allowed per request." + listNotes + orderNotes,
 		examples: `  openalgo order split --symbol YESBANK --exchange NSE --action BUY --quantity 105 --splitsize 20 --product CNC
   openalgo order split --symbol NIFTY27OCT26FUT --exchange NFO --action BUY --quantity 650 --splitsize 130 --product NRML`,
 	},
@@ -432,7 +437,7 @@ var cmdRegistry = map[string]cmdDef{
 		parent:   "option",
 		use:      "order",
 		defaults: strategyDefault,
-		long:     "Resolve an option symbol from the underlying, expiry and ATM/ITM/OTM offset, then place the order. Index underlyings are placed on NFO or BFO; --splitsize greater than 0 returns per-child results. --quantity must be a multiple of the lot size shown by 'openalgo option symbol'. --expiry-date takes DDMMMYY (27OCT26); DD-MMM-YY from 'openalgo symbol expiry' is converted.",
+		long:     "Resolve an option symbol from the underlying, expiry and ATM/ITM/OTM offset, then place the order. Index underlyings are placed on NFO or BFO; --splitsize greater than 0 places several orders." + listNotes + " --quantity must be a multiple of the lot size shown by 'openalgo option symbol'. --expiry-date takes DDMMMYY (27OCT26); DD-MMM-YY from 'openalgo symbol expiry' is converted.",
 		examples: `  openalgo option order --underlying NIFTY --exchange NSE_INDEX --expiry-date 27OCT26 --offset ATM --option-type CE --action BUY --quantity 65 --product NRML
   openalgo option order --underlying BANKNIFTY --exchange NSE_INDEX --expiry-date 27OCT26 --offset OTM2 --option-type PE --action SELL --quantity 30 --product NRML --pricetype LIMIT --price 120`,
 	},
@@ -440,7 +445,7 @@ var cmdRegistry = map[string]cmdDef{
 		parent:   "option",
 		use:      "multi-order",
 		defaults: strategyDefault,
-		long:     "Place 1 to 20 option legs sharing a common underlying, each resolved from its strike offset. BUY legs execute before SELL legs and a failed leg does not stop later legs. Leg quantities must be a multiple of the lot size shown by 'openalgo option symbol'.",
+		long:     "Place 1 to 20 option legs sharing a common underlying, each resolved from its strike offset. BUY legs execute before SELL legs and a failed leg does not stop later legs." + listNotes + " Leg quantities must be a multiple of the lot size shown by 'openalgo option symbol'.",
 		examples: `  openalgo option multi-order --underlying NIFTY --exchange NSE_INDEX --expiry-date 27OCT26 --legs '[{"offset":"OTM2","option_type":"CE","action":"BUY","quantity":65,"product":"NRML"},{"offset":"OTM2","option_type":"PE","action":"BUY","quantity":65,"product":"NRML"},{"offset":"ATM","option_type":"CE","action":"SELL","quantity":65,"product":"NRML"},{"offset":"ATM","option_type":"PE","action":"SELL","quantity":65,"product":"NRML"}]'
   openalgo option multi-order --underlying NIFTY --exchange NSE_INDEX --expiry-date 27OCT26 --legs @legs.json`,
 	},

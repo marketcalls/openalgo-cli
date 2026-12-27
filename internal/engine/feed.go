@@ -15,8 +15,17 @@ const (
 	quoteEvery      = time.Second
 	quoteSoon       = 200 * time.Millisecond
 	quoteLimit      = 4 * time.Second
+	depthOld        = 3 * time.Second // the live connection may just have nothing new to say
+	depthEvery      = time.Second     // for all contracts together
+	depthRetry      = 5 * time.Second
+	depthAfter      = 10 * time.Second // how long quotes that could not be read come first
+	depthLimit      = 4 * time.Second
 	timingsEvery    = time.Hour
+	timingsAgain    = 10 * time.Minute // while an exchange in use is closed all day
 	timingsRetry    = 30 * time.Second
+	timingsTries    = 5 // readings of a day without any hours until it counts as closed for now
+	timingsLimit    = 15 * time.Second
+	timingsBack     = 10 // days, which is more than the longest holidays
 	subscribeEvery  = 250 * time.Millisecond
 	forgetPriceless = time.Minute
 )
@@ -53,7 +62,7 @@ func (c *core) tick(t stream.Tick) {
 	if p.stream(t, at) {
 		c.priced(t.Ref)
 	}
-	c.chart.tick(t, p)
+	c.chart.tick(t, p, at)
 }
 
 // priced checks everything that depends on the price of an instrument.
@@ -151,14 +160,79 @@ func (c *core) readQuotes() {
 func (c *core) gotQuotes(found map[market.Ref]trade.Quote, sent time.Time, err error) {
 	c.readingQuotes = false
 	c.logError("quotes not read", err)
+	if err != nil || found == nil {
+		c.quotesFailed = c.now
+	}
 	for ref, quote := range found {
 		p := c.prices[ref]
 		if p == nil || p.from.After(sent) || p.source == PriceStream && p.at().After(sent) && !p.holding(false) && !c.onBook(ref) {
 			continue // the live price is newer
 		}
-		if p.quote(quote, c.now) {
+		if p.quote(quote, sent, c.now) {
 			c.priced(ref)
 		}
+	}
+}
+
+// readDepth asks for the order book of a contract on screen when the live connection has
+// said nothing for a while about the bid or the ask. A limit is worked out from these, many
+// connections send nothing while nothing changes, and quotes often leave them out. Stops
+// can need the quotes, so after a failure those come first.
+func (c *core) readDepth() {
+	if c.watching() || !c.entryCap.IsSet() || c.feed.Status != stream.Connected || c.readingDepth || c.now.Before(c.depthAt) ||
+		!c.quotesFailed.IsZero() && c.now.Sub(c.quotesFailed) < depthAfter {
+		return
+	}
+	var next market.Ref
+	for _, ref := range c.setup.panels() {
+		if ref.Symbol == "" || c.marketOf(ref.Exchange) == market.MarketClosed {
+			continue
+		}
+		p := c.priceOf(ref)
+		if c.now.Sub(c.currentAt(ref, &p.bid)) <= depthOld && c.now.Sub(c.currentAt(ref, &p.ask)) <= depthOld {
+			continue
+		}
+		if next.Symbol == "" || next == c.depthOf {
+			next = ref // not the one that was asked for last, when there is another
+		}
+	}
+	if next.Symbol == "" {
+		return
+	}
+	c.readingDepth, c.depthOf, c.depthAt = true, next, c.now.Add(depthEvery)
+	sent := c.now
+	c.read("depth", depthLimit, func(ctx context.Context) func() {
+		depth, err := c.gw.Depth(ctx, next)
+		return func() { c.gotDepth(next, depth, sent, err) }
+	}, func() { c.gotDepth(next, trade.Depth{}, sent, context.Canceled) })
+}
+
+// gotDepth takes in both sides of an order book, unless the live connection has named a
+// price since. A side with nobody there changes nothing: the old price ends by its age.
+func (c *core) gotDepth(ref market.Ref, depth trade.Depth, sent time.Time, err error) {
+	c.readingDepth = false
+	if err != nil {
+		c.logError("order book not read", err)
+		c.depthAt = c.now.Add(depthRetry)
+		return
+	}
+	p := c.prices[ref]
+	if p == nil || p.from.After(sent) {
+		return
+	}
+	changed := false
+	for _, side := range []struct {
+		f      *field
+		levels []trade.Level
+	}{{&p.bid, depth.Bids}, {&p.ask, depth.Asks}} {
+		if len(side.levels) > 0 && !c.currentAt(ref, side.f).After(sent) {
+			changed = side.f.quoted(side.levels[0].Price, sent, c.now) || changed
+		}
+	}
+	if changed {
+		p.bids, p.asks = depth.Bids, depth.Asks
+		c.dirty = true
+		c.priced(ref)
 	}
 }
 
@@ -222,35 +296,115 @@ func rank(level stream.Level) int {
 	return slices.Index([]stream.Level{stream.ModeLTP, stream.ModeQuote, stream.ModeDepth}, level)
 }
 
-// readTimings reads when the exchanges are open: today, and yesterday for a
-// session that crosses midnight.
+// readTimings reads when the exchanges in use are open: today, yesterday for a session
+// that crosses midnight, and further back until each of them had a session. The server
+// leaves out an exchange that is closed all day and one it has no hours for. The last
+// day of trading tells them apart, also at the end of a long weekend.
 func (c *core) readTimings() {
-	today := market.DateOf(c.now, market.Lookup(c.setup.exchange).Location)
-	if c.readingTimings || c.now.Before(c.timingsAt) && today == c.timingsFor {
+	inUse := c.exchangesInUse()
+	if c.readingTimings || len(inUse) == 0 {
 		return
 	}
-	c.readingTimings = true
-	c.read("market hours", 15*time.Second, func(ctx context.Context) func() {
-		now, err := c.gw.Timings(ctx, today)
-		before, errBefore := c.gw.Timings(ctx, today.AddDays(-1))
-		if err == nil {
-			err = errBefore
+	// It can be another day at each of them. Without its hours of today an open exchange
+	// would look closed.
+	var first, last market.Date
+	missing := false
+	for _, exchange := range inUse {
+		ex := market.Lookup(exchange)
+		today := market.DateOf(c.now, ex.Location)
+		if first.IsZero() || today.Before(first) {
+			first = today
 		}
-		return func() { c.gotTimings(today, slices.Concat(before, now), err) }
-	}, func() { c.gotTimings(today, nil, nil) })
+		if !ex.ZoneKnown {
+			today = today.AddDays(1) // where it is, the next day can have begun
+		}
+		if last.Before(today) {
+			last = today
+		}
+		missing = missing || !slices.Contains(c.timingsOf, exchange) && c.marketOf(exchange) == market.MarketUnknown
+	}
+	if c.now.Before(c.timingsAt) && last == c.timingsFor && !missing {
+		return
+	}
+	c.readingTimings, c.timingsOf = true, inUse
+	at := c.now
+	c.read("market hours", timingsLimit, func(ctx context.Context) func() {
+		var sessions []market.Session
+		unlisted := func(exchange string) bool { return market.StateAt(sessions, exchange, at) == market.MarketUnknown }
+		allDay, nothing := false, true
+		for day := last; ; day = day.AddDays(-1) {
+			before, err := c.gw.Timings(ctx, day)
+			if err != nil {
+				if !day.Before(first) {
+					sessions = nil // the hours of other days say nothing about this one
+				}
+				return func() { c.gotTimings(last, sessions, false, false, err) }
+			}
+			sessions = append(before, sessions...)
+			nothing = nothing && (day.Before(first) || len(before) == 0)
+			missing := slices.ContainsFunc(inUse, unlisted)
+			allDay = allDay || missing && day == first
+			if day.Before(first) && (!missing || !first.AddDays(-timingsBack).Before(day)) {
+				return func() { c.gotTimings(last, sessions, allDay, nothing, nil) }
+			}
+		}
+	}, func() { c.gotTimings(last, nil, false, false, context.Canceled) })
 }
 
-func (c *core) gotTimings(date market.Date, sessions []market.Session, err error) {
+// exchangesInUse lists the exchanges of every position and of what is on screen.
+func (c *core) exchangesInUse() []string {
+	var names []string
+	add := func(exchange string) {
+		if exchange != "" && !slices.Contains(names, exchange) {
+			names = append(names, exchange)
+		}
+	}
+	for _, a := range c.contracts {
+		add(a.key.Exchange)
+	}
+	add(c.setup.exchange)
+	for _, ref := range c.setup.panels() {
+		add(ref.Exchange)
+	}
+	if c.setup.kind == SetupOptions {
+		add(c.setup.chain.reference.Exchange)
+	}
+	for _, mode := range []trade.Mode{trade.ModeLive, trade.ModeSandbox} {
+		if c.limited(mode) {
+			add(c.days[mode].clock) // its hours say when the limit counts from zero
+		}
+	}
+	return names
+}
+
+// gotTimings takes in the hours of a day and those before it. closed says that an
+// exchange in use has none on that day, and nothing that no exchange at all has.
+func (c *core) gotTimings(date market.Date, sessions []market.Session, closed, nothing bool, err error) {
 	c.readingTimings = false
+	known := c.timingsFor == date
 	c.timingsFor = date
-	if err != nil {
+	if !known {
+		c.emptyTimings = 0
+	}
+	switch {
+	case err != nil:
 		c.logError("market hours not read", err)
 		c.timingsAt = c.now.Add(timingsRetry)
-		if len(sessions) == 0 {
-			return
+		if len(sessions) == 0 && known {
+			return // those read before are of the same day
 		}
-	} else {
+	case closed && nothing && c.emptyTimings < timingsTries-1:
+		// The server lists nothing either when it fails to read its calendar. An open
+		// market must not be taken for a closed one for long, since that silences the alarm.
+		c.emptyTimings++
+		c.timingsAt = c.now.Add(timingsRetry)
+	case closed:
+		c.timingsAt = c.now.Add(timingsAgain)
+	default:
 		c.timingsAt = c.now.Add(timingsEvery)
+	}
+	if err == nil {
+		c.hoursFor, c.hoursOf = date, c.timingsOf
 	}
 	c.sessions = sessions
 }

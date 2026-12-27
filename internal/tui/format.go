@@ -12,7 +12,10 @@ import (
 )
 
 // unknown stands for every value that is not known. It is never written as 0.
-const unknown = "--"
+const (
+	unknown = "--"
+	none    = "none"
+)
 
 // price writes a price, or "--" when it is zero, which means not known.
 func price(in market.Instrument, p decimal.Decimal) string {
@@ -109,7 +112,7 @@ func lotsLabel(s engine.Setup) string {
 
 func protectionLabel(p market.Protection) string {
 	if !p.IsSet() {
-		return "none"
+		return none
 	}
 	var parts []string
 	for _, o := range []struct {

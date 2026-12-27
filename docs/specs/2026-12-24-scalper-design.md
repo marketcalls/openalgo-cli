@@ -13,7 +13,7 @@ Options scalpers want to enter and leave trades from the keyboard faster than a 
 - A stop never disappears silently, never fires on a bad price, and never reverses a position.
 - Options, futures, stocks and crypto, and exchanges that do not exist in OpenAlgo yet.
 
-**Non-goals:** watchlists, option chain with Greeks, indicators, order tickets for limit orders and GTT, which `openalgo tui` has; more than one account.
+**Non-goals:** watchlists, option chain with Greeks, indicators, order tickets for limit orders and GTT, which `openalgo tui` has (an entry can be a [limit order with a cap](2026-12-27-limit-entry-design.md)); more than one account.
 
 **Anti-goals:** a fast screen that lies about a fill; protection that looks active when it is not; more than one order from one key press.
 
@@ -29,7 +29,7 @@ Decided: same keys as the web scalper; two-step activation; Esc turns scalping o
 
 ```
  broker1 | LIVE | NIFTY NFO 24,512.40 | 29DEC26 | NRML | feed ok | day +1,840
- KEYBOARD SCALPING ON                      lots 2 (130)       Esc = off
+ KEYBOARD SCALPING ON              MARKET  lots 2 (130)       Esc = off
 +-- CALL 24500 -------+-- STRIKES ---------------+-- PUT 24500 --------+
 | 112.35              |  172.10   24400    58.20 | 98.60               |
 | bid 112.30          |  140.25   24450    76.40 | bid 98.55           |
@@ -66,6 +66,8 @@ When the chart has the screen, what can be traded is in two lines above it: the 
 | `[` `]`, `+` `-` | strike, lots | same |
 | Tab | select next position | same |
 | `s` | stop, target and trail settings | same |
+| `l` | the [loss limit of the day](2026-12-27-loss-limit-design.md): set, lower, remove | the same, and raise it |
+| `n` | refused: press Esc first | entries as market orders, or as [limit orders with a cap](2026-12-27-limit-entry-design.md) |
 | `/`, `1`-`9` | symbol search, recent symbols | same |
 | `e` `p` `t` | next expiry, product, chart interval | same |
 | `c` `o` | chart on or off, open in the web chart | same |
@@ -73,7 +75,7 @@ When the chart has the screen, what can be traded is in two lines above it: the 
 | `T` | refused: press Esc first | choose a color theme, shown on the whole screen while its window is open |
 | `?` `q` | help, quit; back to the trading terminal when its `K` opened the scalper | same |
 
-Scalping turns itself off when: the live/sandbox mode changes, the price feed or the server is lost, the terminal loses focus (when it reports that), an order comes back queued for approval or lands in the wrong mode, a key goes on like one that is held, or the trader chooses another symbol. Each time, say why on screen. Turning off never stops protection or exits.
+Scalping turns itself off when: the live/sandbox mode changes, the price feed or the server is lost, the terminal loses focus (when it reports that), an order comes back queued for approval or lands in the wrong mode, a key goes on like one that is held, the [loss limit of the day](2026-12-27-loss-limit-design.md) is reached, or the trader chooses another symbol. Each time, say why on screen. Turning off never stops protection or exits.
 
 ### Color themes
 
@@ -97,12 +99,13 @@ Entry keys are the arrows and `r`. Exit keys are `x`, `h` and F6.
 - When an order key keeps coming at even gaps that the measurement does not explain, it is held and the measurement is wrong. Three even gaps (within 10 ms, or 20 ms on Windows, whose clock moves in steps) drop the press with the reason. Five mean that the key is held, and so do eight that differ by up to 20 ms more, because a busy computer delays repeats a little: turn scalping off, forget the measurement and ask for a new one. Up to four orders can have gone out by then when the repeats are even. In a simulation it was at most 11 with repeats that come late by 5 ms (one standard deviation), and 30 with 8 ms. A hand that taps quickly seldom keeps such a beat: simulated taps whose gaps vary by 5% lost one press in about 5 of 100 series of four, or 20 of 100 on the coarse clock of Windows. A series of four cannot turn scalping off. A series of eight did in 1 of 200, or in 8 of 100 on that clock.
 - A press that is not sent is always reported on screen with the reason. Never drop one silently. The reason stands in whatever is on top: a window, the alarm page, or the page of a window that is too small. A capital `X`, `H`, `R` or `Q` is named as Caps Lock everywhere except where text is typed.
 - During a paste, and for 100 ms after an unrecognised key sequence, ignore every letter and digit key as well as the entry keys. Ignore entry keys in a burst of printable keys arriving together, and when the program itself was blocked for more than 250 ms ("input was delayed, press again"). Exit keys still work in the last case.
+- When the end of a paste gets lost, Esc, Ctrl+C or F6 ends it once no text has come for one second. Nothing of that paste is used, and the scalper says so.
 - The mouse wheel must never trade. Many terminals turn it into Up and Down on a full-screen page: turn on mouse reporting, turn off the terminal's "wheel sends arrows" mode, and ignore wheel events.
 - Enter does not confirm anything in the first 300 ms after a popup opens, nor within the silence time (1 second, or 2 without a measurement) of an Enter that was for another window. So holding Enter on an alarm confirms nothing behind it.
 - Match lower-case letters exactly. Never bind an order to a key release, a modifier or an upper-case letter. Never suspend the process on Ctrl+Z. Ctrl+C behaves like `q`, except that no trading terminal comes back after it.
 - Until the first mode, broker and position checks have finished, scalping cannot be turned on.
 - When the selected position ends by itself, as by its stop, another one is selected. For one second `x`, `h` and `r` then do nothing and say so: they were meant for the one that ended. After `x` has closed a position, the next `x` is for the next one.
-- Choosing another symbol turns scalping off, also one of the same kind. The same lots and stop distance are another amount of money there, and the confirming window shows them. Strikes, expiries and call or put can be changed while scalping is on.
+- Choosing another symbol turns scalping off, also one of the same kind. The same lots and stop distance are another amount of money there, and the confirming window shows them. Strikes, expiries and call or put can be changed while scalping is on. A new lot size from the server for a contract on screen turns it off as well.
 - While scalping is on, the strike on screen never moves by itself. Show how far it is from the money instead. The contract just traded becomes the selected position.
 
 ## Architecture
@@ -125,8 +128,8 @@ Libraries: `charm.land/bubbletea/v2` and `charm.land/lipgloss/v2` (Go 1.26), `gi
 ### Market data rules
 
 - Exchange facts live only in `internal/market`: kind (equity, derivative, index, crypto), time zone, default product, whether it can be traded, which price drives stops. An unknown exchange is usable with everything marked unknown.
-- Prices and quantities are decimals. Lot size, tick size, freeze quantity and contract multiplier come from the server per contract. Freeze quantity 0 means unknown. A missing lot size means the contract cannot be traded here.
-- Session hours come from the server's market timings call.
+- Prices and quantities are decimals. Lot size, tick size, freeze quantity and contract multiplier come from the server per contract. Freeze quantity 0 means unknown. A missing lot size means the contract cannot be traded here. They are read again every 10 minutes for what is on screen or held, because the server loads a new list on every trading day and does not say when. They never change while an order is on its way, and an answer with a part missing changes nothing.
+- Session hours come from the server's market timings call: today, yesterday, and up to 10 days further back until every exchange in use had a session. The server lists neither an exchange that is closed all day nor one it has no hours for, and the last trading day tells them apart. A day without any hours at all is asked for again a few times, 30 seconds apart, because the server answers the same when it fails to read its calendar. When the hours of today cannot be read, those of other days are not used, and the hours count as unknown.
 - Money is shown in the instrument's currency, or without a symbol when the server does not say. Never add P&L across currencies. When the multiplier is not known, show price points, not money.
 
 ### Prices
@@ -152,7 +155,7 @@ Libraries: `charm.land/bubbletea/v2` and `charm.land/lipgloss/v2` (Go 1.26), `gi
 
 When it is unclear whether an error came from OpenAlgo or the broker, it is unknown. A successful reply without a mode is live; `analyze` is sandbox. An order request stays open for up to 35 seconds, because the server can hold it that long and still place it.
 
-**Entry.** MARKET, with explicit product and price type. Before sending: whole lots; the position, counting entries in flight as filled, must stay within `--max-lots` (default 20) and within one freeze quantity when that is known. A second and third press wait their turn; one that has waited more than 750 ms is dropped with a message.
+**Entry.** MARKET, with explicit product and price type, or a LIMIT order when the trader has set a cap with `n`: see [limit entries](2026-12-27-limit-entry-design.md). Before sending: whole lots; the position, counting entries in flight as filled, must stay within `--max-lots` (default 20) and within one freeze quantity when that is known. A second and third press wait their turn; one that has waited more than 750 ms is dropped with a message.
 
 **A press against the position held** sends at most the quantity held, follows the rules for Half, and says so. Only `r` changes direction.
 
@@ -173,6 +176,7 @@ When it is unclear whether an error came from OpenAlgo or the broker, it is unkn
 
 **Finding our own order.** Live order rows carry no tag of ours. An order is ours when its id was returned to us, or when the order book shows an id we had not seen before sending, with the same contract, side, product and quantity.
 
+- An entry with a limit is told from another one by its limit, when the row names a price. Some brokers put the average price of what has filled there. That is never worse than the limit, so a worse price always means another order. A better one does so only when the row says that nothing has filled, or when it is the limit of another order that is looked for.
 - To know which orders are old, read the order book every 30 seconds while scalping is on or a position is open. When the last read is more than 40 seconds old, or from before a sleep, send no entry. A press made while that read is on its way, as after a quiet time, waits for it like one that waits for the order before it. A close goes out, but a row that only looks like it is not taken for it: ask the trader.
 - An order found by its looks while its own request is still open can be another program's. An entry goes on counting against the limit until the request is answered. When the answer names another id, follow that order too.
 - Some brokers send a blank order book when they could not read it, and others when there is no order yet. It is not a list of orders with one blank order. For an hour after an order was seen, a blank book is a failed read. Later it can be the empty book of a new day, but a close is still not sent again because of it. An entry sent before the order book was ever read cannot be told from an old one like it. The position book settles that; for a coin the wallet does, once it holds more by what was bought.
@@ -211,7 +215,7 @@ After 3 failed attempts raise the full-screen alarm, and for "not sent" and "rej
 
 ## Stops, targets and trailing
 
-- Settings: stop, target and trail, each in points or percent, each optional. They are applied to every entry and can be changed for an open position. Trailing follows `services/risk/position.py` on the server in its continuous mode, not the older function in the scalping monitor. A stop, target or trail that is not set does not exist. Trailing starts once the best price since entry is ahead of entry by 1.0 or by the trail distance, whichever is smaller. The stop only ever moves in the trader's favour.
+- Settings: stop, target and trail, each in points or percent, each optional. They are applied to every entry and can be changed for an open position. Trailing follows `services/risk/position.py` on the server in its continuous mode, not the older function in the scalping monitor. A stop, target or trail that is not set does not exist. Trailing starts once the best price since entry is ahead of entry by 1.0 or by the trail distance, whichever is smaller. The stop only ever moves in the trader's favour. In the window a pasted value goes in whole or not at all, and says why not. A new distance that is larger than the price does not replace a stop that works.
 - After an entry is accepted and before its fill price is known, set a provisional stop from the last price, then recompute.
 - Adding to a position never moves its stop further away. Tighten it if the new average gives a tighter one.
 - Check on **every** tick, before any thinning for display.
@@ -240,7 +244,7 @@ State plainly in help and docs that stops run only while the terminal is open, t
 
 - Load history for the interval, sort and de-duplicate, drop bad rows, and accept seconds, milliseconds or text times. Ask for enough calendar days to cover weekends and holidays. Intervals come from the server; an empty list means a chart built from live prices only.
 - One slot per candle, so nights and holidays leave no gap. Align candles to the last history bar, or to the session open when there is no history.
-- Update on each tick. The current candle takes the highest high and lowest low of history and ticks. Volume is the difference in the day's running total, never a sum of trade sizes. Show unknown volume as unknown.
+- Update on each tick. The current candle takes the highest high and lowest low of history and ticks. Volume is the difference in the day's running total, never a sum of trade sizes. Show unknown volume as unknown. A price that comes while the exchange is closed is not drawn. The server's time stamp decides the candle, unless it is more than two minutes from the time of arrival.
 - Refresh completed candles 1 to 2 seconds after each close and after a reconnect, and otherwise every 20 to 30 seconds. History never runs on the order path, one request at a time. Back off on 429.
 - If the newest history bar is in the future by a whole number of half hours, the server's time zone is off: do not merge live prices, say so.
 - Draw entry, stop and target lines with their prices, the last price on the axis, and times in the exchange's time zone. A line that shares its row with another moves together with its label. Name the zone on the time axis when it is not that of the computer, since messages and orders have the time of the computer.

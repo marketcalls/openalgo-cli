@@ -1,6 +1,6 @@
 # OpenAlgo CLI
 
-A single-binary CLI for the API of a self-hosted OpenAlgo server: orders, positions, market data, options, strategies, backtests and notifications from the command line, and two full-screen programs for a person: the trading terminal (`openalgo tui`), where every order is reviewed, and the keyboard scalper (`openalgo scalp`), where one key sends a market order. It needs Go 1.26 or newer to build.
+A single-binary CLI for the API of a self-hosted OpenAlgo server: orders, positions, market data, options, strategies, backtests and notifications from the command line, and two full-screen programs for a person: the trading terminal (`openalgo tui`), where every order is reviewed, and the keyboard scalper (`openalgo scalp`), where one key sends an order without a question. It needs Go 1.26 or newer to build.
 
 ## Core Principle: Generate Everything
 
@@ -21,8 +21,8 @@ Spec extensions the generator reads:
 
 | Extension | Where | Effect |
 |---|---|---|
-| `"x-mutating": true` | operation | Adds `--dry-run`, retries only on 429, and prints a note when the reply says the order was queued for approval (Semi-Auto mode). |
-| `"x-notification": true` | operation, together with `x-mutating` | Sends with `DoNotify`: a 5xx that carries an OpenAlgo error body is a definite failure. Orders never get this; for them a 502, 503 or 504 stays "outcome unknown". |
+| `"x-mutating": true` | operation | Adds `--dry-run`, repeats only after a 429 of OpenAlgo's own limiter with a wait of at most 2 seconds, takes only a JSON reply with status `success` for an answer, treats 5xx and 408 as "outcome unknown", ends with exit code 3 or 1 when entries in `results` failed, and prints a note when the reply says the order was queued for approval (Semi-Auto mode). |
+| `"x-notification": true` | operation, together with `x-mutating` | Sends with `DoNotify`: a 5xx that carries an OpenAlgo error body is a definite failure. Orders never get this; for them every 5xx and 408 is "outcome unknown", except the refusals listed in `internal/client/client.go`. |
 | `"x-timeout-seconds": 180` | operation | Request timeout for a slow operation. An explicit `--timeout` always wins. |
 | `"x-open-enum": true` | schema with an `enum` | The values are known examples, not the full list: they complete in the shell and are corrected for letter case, and any other value is sent to the server. |
 
@@ -62,7 +62,7 @@ A command that needs no API key sets `Annotations["no-auth"] = "true"`, which al
 
 **Rule of thumb:** if a command hits the OpenAlgo API and returns API data, it emits JSON. If it manages the CLI's own state or helps a human troubleshoot, it emits text.
 
-Exit codes: 0 ok, 1 API or general error, 2 refused (HTTP 401 or 403) or no API key. The server answers a wrong key and an ended broker session alike, so never tell a user that exit code 2 means a wrong key; `doctor` finds out which it is. OpenAlgo sometimes returns HTTP 200 with `{"status":"error"}` - that is an error, not a success.
+Exit codes: 0 ok, 1 API or general error (also when all orders of a list failed), 2 refused (HTTP 401 or 403) or no API key, 3 some orders of a list failed. The server answers a wrong key and an ended broker session alike, so never tell a user that exit code 2 means a wrong key; `doctor` finds out which it is. OpenAlgo sometimes returns HTTP 200 with `{"status":"error"}` - that is an error, not a success.
 
 ## Vocabulary and style
 
@@ -78,13 +78,15 @@ Exit codes: 0 ok, 1 API or general error, 2 refused (HTTP 401 or 403) or no API 
 - **Credentials are an atomic bundle**: the API key and host always come from the same source (env or one profile). Never mix a profile key with an env host - that would leak the key to another server.
 - **Success is not proof of an order.** In Semi-Auto mode OpenAlgo queues an order and still answers with success. Only an `orderid` (`trigger_id` for GTT) means it was placed. Never write docs, help or code that suggest otherwise, or that it is safe to resend.
 - **The agent skill is part of the binary.** `skill.go` in the module root embeds `.agents/skills/openalgo-cli/SKILL.md`, and `openalgo skill install` writes it. An agent may have nothing else to read, so the file must stand on its own. Its `name` must be `openalgo-cli` and its `description` at most 1024 characters (tested).
+- **No request that carries the key follows a redirect** (`internal/client/redirect.go`). Every new `http.Client` needs the same.
 - **`--strategy` defaults to `openalgo-cli`** on order ops through the registry `defaults`, so CLI orders are identifiable in the order book.
 
 ## The trading terminal (`openalgo tui`)
 
-The design is in [docs/specs/2026-12-24-terminal-design.md](docs/specs/2026-12-24-terminal-design.md). It runs no stops, has no "close all" and no "cancel all", and shares one lock with the scalper, so that one window per account trades.
+The design is in [docs/specs/2026-12-24-terminal-design.md](docs/specs/2026-12-24-terminal-design.md). It runs no stops, can cancel all open orders and close all positions, and shares one lock with the scalper, so that one window per account trades.
 
-- **Only the review sends.** Every order, change, cancel and strategy start goes through `internal/ticket`: a review, one Enter, at most one request, never a retry. No panel calls the server, and only the review has an action with `Sends`; `TestNothingButTheReviewSends` presses every key to prove it.
+- **Only the review sends.** Every order, change, cancel and strategy start goes through `internal/ticket`: a review, one Enter, at most one request (for a cancel all or a close all at most one for each order and one for each position that the review lists), never a retry. One thing leaves again: the close of a position that has lost its stop, when no connection was made, because nothing has reached OpenAlgo then. No panel calls the server, and only the review has an action with `Sends`; `TestNothingButTheReviewSends` presses every key to prove it.
+- **A close all never says more than the books do** (`internal/ticket/closeall.go`, `sweep.go`). A stop is cancelled last, and only when the orders before it have ended. Once it is cancelled the close has to leave: only the other mode, the end of its time or an order that was seen in the last seconds keeps it back. "Kept its stop" needs an order book from the last seconds, unless nothing was done to the stop or OpenAlgo refused to cancel it, and "closed" a position book from after the close. The desk of the tests loses the mode as the real one does; keep it so.
 - **The scalper is another program, and never runs at the same time.** `K` ends the terminal, and `internal/cmd` then opens the scalper in the same process and the terminal after it (`tui.go`, `tui_scalp.go`). `internal/handover` ignores the keys that were meant for the one before. What one of them still looks for or has to warn about must be handed to the other.
 - **`internal/desk` is the only reader.** A panel says what it needs in `Needs` and draws from a snapshot. It never waits and never asks the server itself, so that everything stays inside one request budget.
 - **State reaches the screen through `redacted()`** in `internal/terminal/frame.go`. A new field in a snapshot must be marked as private or not, or a test fails.
@@ -94,7 +96,7 @@ The design is in [docs/specs/2026-12-24-terminal-design.md](docs/specs/2026-12-2
 
 ## The keyboard scalper (`openalgo scalp`)
 
-The design is in [docs/specs/2026-12-24-scalper-design.md](docs/specs/2026-12-24-scalper-design.md). It places real orders and runs stops by itself, so a mistake here costs someone money.
+The design is in [docs/specs/2026-12-24-scalper-design.md](docs/specs/2026-12-24-scalper-design.md). It places real orders and runs stops by itself, so a mistake here costs someone money. Entries are market orders, or limit orders with a cap when the trader chose that with `n`: [docs/specs/2026-12-27-limit-entry-design.md](docs/specs/2026-12-27-limit-entry-design.md). The trader can set a loss limit of the day with `l`: [docs/specs/2026-12-27-loss-limit-design.md](docs/specs/2026-12-27-loss-limit-design.md).
 
 | Package | What it holds |
 |---|---|
@@ -116,6 +118,9 @@ Rules:
 
 - **The property that must always hold:** the account never ends up with a position the trader did not ask for, and an open protected position always has a working stop or an alarm on the screen. The random tests check it against the true ledger of the fake server.
 - **Never send an order again when its outcome is unknown.** Only a full close may be repeated, because the server works out its size, and by itself only while no row of the order book can be the first one. It is always the smart order with quantity 0 and position size 0.
+- **Of what the keys and the stops send, only an entry can be a limit order**, and MARKET is the default. Closing, halving, stops, targets, F6 and an arrow against the position go to the market. The only thing that may delay a close for a limit entry is its cancel: until that has any answer, 500 ms at most.
+- **The screen says MARKET or LIMIT in its second line in every state in which an entry key works**, and a limit is worked out from a fresh bid or ask or the press is refused. Nothing falls back to MARKET without a word.
+- **The loss limit stops entries and nothing else.** Whatever opens a position asks `limitWhy` first; what closes one never does. It closes nothing by itself. Every change of a position goes through the count in `tally.go`, and the net of each row is always `contract.here`.
 - **Prices and quantities are decimals**, never `float64`.
 - **All decisions are in `core`, which one goroutine runs** and which does no I/O. Time comes in from outside, so tests use a simulated clock and never sleep.
 - **A failure found by the random test becomes a named test** before it is fixed. Run more sessions with `ENGINE_SESSIONS=20000 go test ./internal/engine -run Random`, and repeat one with `ENGINE_SEED=<seed> ENGINE_SESSIONS=1`.

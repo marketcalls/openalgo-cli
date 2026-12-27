@@ -18,7 +18,10 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-const smartOrderPath = "/placesmartorder"
+const (
+	smartOrderPath = "/placesmartorder"
+	cancelPath     = "/cancelorder"
+)
 
 // Fault is what goes wrong with one request.
 type Fault struct {
@@ -87,6 +90,42 @@ type Request struct {
 	// are empty before that, and for a request that a Fault has made ineffective.
 	Handled time.Time
 	Mode    trade.Mode
+	// Answered is when its reply was ready, or empty before that.
+	Answered time.Time
+}
+
+// turns is how many turns in the queue of the broker a request takes. The server knows
+// the others by itself.
+func (s *Server) turns(path string, body object) int {
+	switch path {
+	case "/optionchain":
+		if count := int(value(body, "strike_count").IntPart()); count > 0 {
+			return 1 + 2*(2*count+1)
+		}
+		expiry, _ := market.ParseExpiry(text(body, "expiry_date"))
+		return 1 + len(s.derivatives(text(body, "underlying"), text(body, "exchange"), market.KindOption)[expiry])
+	case "/multiquotes":
+		asked, _ := body["symbols"].([]any)
+		return len(asked)
+	case "/quotes", "/depth", "/history", "/positionbook", "/orderbook", "/tradebook", "/holdings", "/funds", "/placeorder", smartOrderPath, "/modifyorder", cancelPath:
+		return 1
+	}
+	return 0
+}
+
+// inLine puts a request into the queue of the broker and returns how long it takes until
+// that has done it. The lock is held.
+func (s *Server) inLine(path string, body object) time.Duration {
+	turns := s.turns(path, body)
+	if s.behavior.Queue <= 0 || turns == 0 {
+		return 0
+	}
+	now := time.Now()
+	if s.queueEnd.Before(now) {
+		s.queueEnd = now
+	}
+	s.queueEnd = s.queueEnd.Add(time.Duration(turns) * s.behavior.Queue)
+	return s.queueEnd.Sub(now)
 }
 
 // Requests returns every request to a path, or all of them when path is "".
@@ -161,8 +200,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if waiting := s.faults[path]; len(waiting) > 0 {
 		fault, s.faults[path] = waiting[0], waiting[1:]
 	}
+	hangs := s.behavior.Hangs
+	var queued time.Duration
+	if !hangs {
+		queued = s.inLine(path, body)
+	}
 	s.mu.Unlock()
-	s.wait(fault.Hold)
+	if hangs {
+		select {
+		case <-r.Context().Done():
+		case <-s.stop:
+		}
+		panic(http.ErrAbortHandler)
+	}
+	s.wait(fault.Hold + queued)
 
 	s.mu.Lock()
 	var late []func()
@@ -185,6 +236,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		s.requests[number].Answered = time.Now()
 		for _, send := range late {
 			send()
 		}
@@ -216,7 +268,7 @@ func (s *Server) handle(path, key string, body object) reply {
 		return reply{http.StatusNotFound, object{"status": statusError, "message": "Not found", "path": "/api/v1" + path}}
 	}
 	if message := fields.check(body); message != "" {
-		if path == smartOrderPath || path == "/cancelorder" {
+		if path == smartOrderPath || path == cancelPath {
 			return failure(http.StatusBadRequest, message).in(s.mode)
 		}
 		return failure(http.StatusBadRequest, message)
@@ -236,7 +288,7 @@ func (s *Server) handle(path, key string, body object) reply {
 			return success(object{"message": "Order queued for approval in Action Center", "mode": "semi_auto", "pending_order_id": s.queued})
 		}
 		return s.placeOrder(path, body)
-	case "/cancelorder":
+	case cancelPath:
 		return s.cancelOrder(a, text(body, "orderid"))
 	case "/orderstatus":
 		return s.orderStatus(a, text(body, "orderid"))
@@ -396,9 +448,17 @@ func (s *Server) orderRow(a *account, o *order) object {
 		row["strategy"] = o.strategy
 	}
 	if a.mode == trade.ModeSandbox || !s.behavior.HideFilled {
-		row["filled_quantity"] = num(o.filled)
+		row["filled_quantity"] = num(s.toldFilled(a, o))
 	}
 	return row
+}
+
+// toldFilled is how much of an order has filled as the server says it.
+func (s *Server) toldFilled(a *account, o *order) decimal.Decimal {
+	if s.behavior.ZeroFilled && a.mode == trade.ModeLive && o.status == statusCancelled {
+		return decimal.Zero
+	}
+	return o.filled
 }
 
 func (s *Server) orderStatus(a *account, id string) reply {
@@ -495,7 +555,7 @@ var schemas = map[string]schema{
 	"/ping": {}, "/analyzer": {}, "/orderbook": {}, "/positionbook": {}, "/intervals": {},
 	TogglePath:     required("mode"),
 	"/orderstatus": required("strategy", "orderid"),
-	"/cancelorder": required("strategy", "orderid"),
+	cancelPath:     required("strategy", "orderid"),
 	"/placeorder": orderSchema(field{name: "quantity", required: true, number: true, check: func(d decimal.Decimal) string {
 		if !d.IsPositive() {
 			return "Quantity must be a positive number."

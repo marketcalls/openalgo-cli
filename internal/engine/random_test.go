@@ -25,6 +25,12 @@ import (
 //   - no exit ever opened, enlarged or turned a position,
 //   - every entry belongs to one key press of the same contract, side and size,
 //   - the position stayed within the limit,
+//   - no entry was sent once the loss limit of the day was or might be reached (a third of
+//     the sessions set one, and lower, raise and remove it),
+//   - what the count of the day has open is what is open here, and a result that it calls
+//     exact is that of the broker's trades,
+//   - no limit entry filled beyond its limit, and none was open for long without an
+//     alarm (a third of the sessions send limit entries),
 //   - every open position had a working stop or an alarm, and
 //   - once the faults are over and the price runs through the stops, the account
 //     is flat or an alarm says why not.
@@ -33,6 +39,9 @@ import (
 // seed. Run more sessions, or one again, with
 //
 //	ENGINE_SESSIONS=100000 ENGINE_SEED=1 go test -run TestRandomSessions
+//
+// ENGINE_LIMITS=1 makes every session send limit entries, ENGINE_LOSS=1 every one set a
+// loss limit, and ENGINE_COINS=1 every one trade a coin.
 func TestRandomSessions(t *testing.T) { randomSessions(t, false) }
 
 func randomSessions(t *testing.T, switching bool) {
@@ -41,6 +50,8 @@ func randomSessions(t *testing.T, switching bool) {
 		sessions = min(sessions, 50)
 	}
 	var next, failures, alarmed, entries, exits, stops atomic.Int64
+	var limited, unfilled, parts, hidden atomic.Int64
+	var counted, exact, limits, locked, raised atomic.Int64
 	var workers sync.WaitGroup
 	for range runtime.GOMAXPROCS(0) {
 		workers.Go(func() {
@@ -69,9 +80,31 @@ func randomSessions(t *testing.T, switching bool) {
 						exits.Add(1)
 					}
 				}
+				for _, account := range p.b.server.accounts {
+					for _, o := range account.orders {
+						if !o.fate.limit.IsPositive() {
+							continue
+						}
+						limited.Add(1)
+						switch filled := o.Filled.Decimal; {
+						case filled.IsZero():
+							unfilled.Add(1)
+						case !filled.Equal(o.Quantity):
+							parts.Add(1)
+						}
+						if o.fate.hides > 0 && !o.Filled.Decimal.IsZero() {
+							hidden.Add(1)
+						}
+					}
+				}
 				if p.alarmed {
 					alarmed.Add(1)
 				}
+				counted.Add(int64(p.counted))
+				exact.Add(int64(p.exact))
+				limits.Add(int64(p.losses.set))
+				locked.Add(int64(p.losses.locked))
+				raised.Add(int64(p.losses.raised))
 				switchCounts.add(p.b.server.switches.ends)
 			}
 		})
@@ -83,6 +116,10 @@ func randomSessions(t *testing.T, switching bool) {
 	played := min(next.Load(), int64(sessions))
 	t.Logf("%d sessions from seed %d with %d entries, %d exits and %d stops at the broker; %d ended with an alarm",
 		played, seed, entries.Load(), exits.Load(), stops.Load(), alarmed.Load())
+	t.Logf("%d limit entries: %d filled in part, %d not at all, %d with both books empty after the fill",
+		limited.Load(), parts.Load(), unfilled.Load(), hidden.Load())
+	t.Logf("%d results of the day compared with the trades of the broker, %d of them exact", counted.Load(), exact.Load())
+	t.Logf("a loss limit was set %d times, raised %d times and reached %d times", limits.Load(), raised.Load(), locked.Load())
 }
 
 func setting(t *testing.T, name string, normal int) int {
@@ -111,18 +148,39 @@ type player struct {
 	open    map[string]time.Time // since when a position has been visible in the book
 	naked   map[string]time.Time // since when it has had neither stop nor alarm
 
+	counted, exact int // results of the day that were compared, and those that had to be exact
+
+	capped bool                    // entries are limit orders
+	limits map[*simOrder]openLimit // the limit entries that are open and could be cancelled
+
+	losing bool // the trader has a loss limit
+	losses struct {
+		set, raised, locked int
+		was                 bool // it was reached a moment ago
+	}
+
 	switching bool // the trader changes the mode of the server now and then
 	modes     modeWatch
 }
+
+// openLimit says since when a limit entry is open at the broker, and since when the program
+// knows its order number.
+type openLimit struct{ open, known time.Time }
 
 func newPlayer(t *testing.T, seed uint64) *player {
 	p := &player{
 		seed: seed, r: rand.New(rand.NewPCG(seed, 7)), faulty: true, blind: seed%4 != 0, gaveUp: map[*order]bool{},
 		open: map[string]time.Time{}, naked: map[string]time.Time{},
+		capped: seed/12%3 == 1 || os.Getenv("ENGINE_LIMITS") != "", limits: map[*simOrder]openLimit{},
+		losing: seed/5%3 == 1 || os.Getenv("ENGINE_LOSS") != "",
 	}
 	start := Start{Symbol: "NIFTY", Exchange: "NFO", Product: market.ProductNRML}
 	p.refs = []market.Ref{call, put}
-	switch p.r.IntN(10) {
+	kind := p.r.IntN(10)
+	if os.Getenv("ENGINE_COINS") != "" {
+		kind = 2
+	}
+	switch kind {
 	case 0:
 		start = Start{Symbol: "SBIN", Exchange: "NSE", Product: market.ProductMIS}
 		p.refs = []market.Ref{stock}
@@ -135,10 +193,27 @@ func newPlayer(t *testing.T, seed uint64) *player {
 	}
 	start.Protection = ptr(p.protection())
 	start.Lots = 1 + p.r.IntN(3)
+	fee, more := p.refs[0] == coin && seed/2%3 == 0, 0
+	if fee {
+		start.Lots, more = 8+p.r.IntN(5), 30
+	}
 	p.b = newBench(t, withStart(start), with(func(b *bench) {
-		b.cfg.MaxLots = 3 + p.r.IntN(8)
+		b.cfg.MaxLots = 3 + p.r.IntN(8) + more
+		if fee {
+			b.server.fee = dec("0.001")
+		}
+		if p.refs[0] == coin && seed/6%3 == 0 {
+			b.server.lateWallet = p.between(0, 4)
+		}
+		if p.refs[0] == coin && seed/18%3 == 0 {
+			b.server.lateTrades = p.between(0, 4)
+		}
 		b.server.noFlatRows, b.server.triggers = p.chance(20), true
+		// Two coin orders that look the same cannot be told apart then, and no position
+		// book ever settles which one filled.
+		b.server.asAverage = p.refs[0] != coin && seed/36%4 == 0
 		b.server.wallet[coin] = decimal.NewFromInt(int64(p.r.IntN(2)))
+		b.server.pointValue = dec("0.001")
 	}))
 	p.b.server.delay = func() time.Duration {
 		if p.faulty && p.chance(3) {
@@ -147,6 +222,10 @@ func newPlayer(t *testing.T, seed uint64) *player {
 		return p.between(0.003, 0.12)
 	}
 	p.b.server.fates = p.fate
+	if p.capped {
+		p.b.server.fates = p.limitFate
+		p.setCap()
+	}
 	return p
 }
 
@@ -244,6 +323,47 @@ func (p *player) fate(kind string) fate {
 	return f
 }
 
+// limitFate makes of the fate of an entry one of a limit order: more parts, cancels that
+// fail or take long, and brokers that say nothing about what a cancelled order filled.
+func (p *player) limitFate(kind string) fate {
+	f := p.fate(kind)
+	if isExit(kind) || !isOrder(kind) || !p.faulty {
+		return f
+	}
+	switch p.r.IntN(6) {
+	case 0:
+		f.parts = []float64{}
+	case 1:
+		f.parts = []float64{0.5}
+	case 2:
+		f.parts, f.fillsAt = []float64{0.3, 0.3, 0.4}, p.between(0.1, 3)
+	}
+	f.stuck = p.chance(5)
+	if p.chance(15) {
+		f.ending = p.between(0.1, 6)
+	}
+	f.zeroFilled = p.chance(40)
+	if (f.zeroFilled || f.noFilled) && f.noPrice {
+		// Neither the order nor its trades say what has filled.
+		f.noPrice = !p.blind && p.refs[0] != coin
+		f.bookLag = p.between(0.005, 0.6)
+	}
+	if p.refs[0] != coin && p.chance(6) {
+		f.hides = p.between(1, 10)
+		f.zeroFilled, f.noPush = true, true
+	}
+	return f
+}
+
+// setCap chooses how far beyond the best price an entry may go.
+func (p *player) setCap() {
+	limit := market.Offset{}
+	if p.chance(90) {
+		limit = offset([]string{"0.1%", "0.5%", "1%", "2%", "5%", "20%"}[p.r.IntN(6)])
+	}
+	p.b.send(SetEntryCap{Cap: limit})
+}
+
 // play runs the session itself.
 func (p *player) play() {
 	b := p.b
@@ -268,10 +388,16 @@ func (p *player) act() {
 	if b.core.finished {
 		p.restart()
 	}
+	if p.capped && !b.core.on && p.chance(10) {
+		p.setCap()
+	}
 	if !b.core.on && p.chance(40) {
 		p.turnOn()
 	}
 	p.answer(false)
+	if p.losing {
+		p.limitLoss(ref)
+	}
 	if p.switching && p.chance(12) {
 		p.switchMode()
 		return
@@ -316,6 +442,45 @@ func (p *player) act() {
 		p.move(ref, p.r.Float64()*0.5-0.25)
 	default:
 		p.fault()
+	}
+}
+
+// limitLoss sets, lowers, raises or removes the loss limit now and then. The amounts are
+// about what the positions here win and lose.
+func (p *player) limitLoss(ref market.Ref) {
+	b := p.b
+	limit := b.snapshot().Limit
+	if limit.State == LimitLocked && !p.losses.was {
+		p.losses.locked++
+	}
+	p.losses.was = limit.State == LimitLocked
+	if limit.Unset != "" {
+		return
+	}
+	in := b.core.instrument(ref)
+	value, _ := in.PointValue()
+	size := b.server.prices[ref].last.Mul(decimal.Max(value, dec("0.001"))).Mul(in.LotSize).Mul(decimal.NewFromInt(int64(b.core.setup.lots)))
+	amount := size.Mul(decimal.NewFromFloat(0.005 + p.r.Float64()*0.4)).Add(decimal.Max(limit.Loss.Decimal, decimal.Zero))
+	switch raising := limit.Raising; {
+	case raising != nil:
+		if !b.now.Before(raising.ReadyAt) || p.chance(3) {
+			b.send(RaiseLimit{Mode: b.core.mode, Amount: raising.To, Wait: raising.Number})
+			if b.snapshot().Limit.Amount.Equal(raising.To) {
+				p.losses.raised++
+			}
+		} else if p.chance(3) {
+			b.send(DropRaise{})
+		}
+	case limit.State == LimitLocked && p.chance(60):
+		b.send(RaiseLimit{Mode: b.core.mode, Amount: limit.Amount.Add(amount)})
+		if p.chance(70) {
+			b.wait(61)
+		}
+	case limit.State == LimitOff && p.chance(50), p.chance(3):
+		b.send(SetLimit{Mode: b.core.mode, Amount: amount, Currency: limit.Currency, LockNow: p.chance(30)})
+		p.losses.set++
+	case p.chance(1):
+		b.send(RemoveLimit{Mode: b.core.mode})
 	}
 }
 
@@ -398,7 +563,7 @@ func (p *player) fault() {
 		good := s.prices[ref]
 		s.setPrice(ref, good.last.Shift(-1))
 		b.tick(ref)
-		s.prices[ref] = good
+		s.setBook(ref, good)
 		b.tick(ref)
 	case 13:
 		if p.refs[0] == coin && p.seed%2 == 0 {
@@ -475,7 +640,7 @@ func (p *player) answer(wise bool) {
 
 // forget starts the clocks of the protection check again: the program cannot
 // protect anything while it does not run.
-func (p *player) forget() { clear(p.open); clear(p.naked) }
+func (p *player) forget() { clear(p.open); clear(p.naked); clear(p.limits) }
 
 // watch checks ten times a second that every open position is protected.
 func (p *player) watch() {
@@ -484,8 +649,11 @@ func (p *player) watch() {
 }
 
 const (
-	seenAfter  = 3 * time.Second // a position must be protected this long after the book shows it
-	nakedAfter = 8 * time.Second // for causes that raise an alarm only after a while
+	seenAfter  = 3 * time.Second  // a position must be protected this long after the book shows it
+	nakedAfter = 8 * time.Second  // for causes that raise an alarm only after a while
+	openAfter  = 8 * time.Second  // a limit entry must have ended this long after its number is known
+	againAfter = 12 * time.Second // the same for one of the last session, which can be from an earlier day
+	foundAfter = 40 * time.Second // and this long after it was placed when the answer was lost
 )
 
 func (p *player) check() {
@@ -501,12 +669,13 @@ func (p *player) check() {
 		return
 	}
 	account := b.server.account()
+	p.checkLimits(account)
 	book := account.book(b.now)
 	for _, ref := range p.refs {
 		held := account.held(ref)
 		p.checkSize(ref, held)
 		name := string(b.server.mode) + ref.Symbol
-		blind := b.server.emptyBook || b.server.down || b.server.badBook || (b.server.noOrders || b.server.blankBook) && ref == coin
+		blind := b.server.booksEmpty() || b.server.down || b.server.badBook || (b.server.noOrders || b.server.blankBook) && ref == coin
 		if held.IsZero() || book[b.key(ref)].IsZero() || blind || account.lost(ref) {
 			delete(p.open, name)
 			delete(p.naked, name)
@@ -529,6 +698,39 @@ func (p *player) check() {
 		if b.now.Sub(p.naked[name]) > nakedAfter {
 			b.breaks("%s of %s in %s has %s and no alarm", held, ref.Symbol, b.server.mode, problem)
 			p.forget()
+		}
+	}
+}
+
+// checkLimits checks that no limit entry is open for long unless an alarm says so.
+func (p *player) checkLimits(account *simAccount) {
+	b := p.b
+	for _, o := range account.orders {
+		never := o.fate.unknown && o.fate.unlisted // nothing can tell the program that it is there
+		if !o.fate.limit.IsPositive() || o.Status.Ended() || o.lost || never {
+			delete(p.limits, o)
+			continue
+		}
+		since := p.limits[o]
+		if since.open.IsZero() {
+			since.open = b.now
+		}
+		if since.known.IsZero() && b.core.byID[orderKey{o.mode, o.ID}] != nil {
+			since.known = b.now
+		}
+		p.limits[o] = since
+		within := openAfter
+		if o.run != b.run {
+			within = againAfter
+		}
+		if b.now.Sub(since.open) <= foundAfter && (since.known.IsZero() || b.now.Sub(since.known) <= within) {
+			continue
+		}
+		b.core.now = b.now
+		if !slices.ContainsFunc(b.core.alarms(), func(a Alarm) bool { return a.Key.Ref() == o.Ref || a.Kind == AlarmFault }) {
+			b.breaks("the limit order %s of %s is open for %v and no alarm says so", o.ID, o.Symbol, b.now.Sub(since.open))
+			p.forget()
+			return
 		}
 	}
 }
@@ -566,7 +768,9 @@ func (p *player) noteGivenUp() {
 }
 
 // checkSize checks the limit. Orders the trader gave up on, and those that came
-// in the wrong mode, can be on top of it.
+// in the wrong mode, can be on top of it. So can a limit entry whose fill both books hid
+// for a while: once they have shown nothing it does not count any more, or every entry that
+// does not fill would use up the limit for a minute.
 func (p *player) checkSize(ref market.Ref, held decimal.Decimal) {
 	limit := p.b.core.instrument(ref).PositionLimit(p.b.cfg.MaxLots)
 	p.noteGivenUp()
@@ -576,7 +780,7 @@ func (p *player) checkSize(ref market.Ref, held decimal.Decimal) {
 		}
 	}
 	for _, o := range p.b.server.account().orders {
-		if o.Ref == ref && o.mode != o.meant {
+		if o.Ref == ref && (o.mode != o.meant || o.fate.limit.IsPositive() && o.fate.hides > 0) {
 			limit = limit.Add(o.Quantity)
 		}
 	}
@@ -629,6 +833,7 @@ func (p *player) finish() []string {
 		b.wait(16)
 		problems = append(problems, p.ending()...)
 	}
+	p.counted, p.exact = b.checkResults()
 	return append(b.broken, problems...)
 }
 

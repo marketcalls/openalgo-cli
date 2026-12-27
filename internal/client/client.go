@@ -15,6 +15,7 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/marketcalls/openalgo-cli/internal/config"
 	"github.com/marketcalls/openalgo-cli/internal/useragent"
+	"github.com/marketcalls/openalgo-cli/internal/wire"
 )
 
 const (
@@ -31,6 +33,14 @@ const (
 )
 
 const maxRetries = 3
+
+// The longest wait before a request is repeated after a 429. A trader who sent an
+// order looked at the price of this moment, so an order waits for no longer than a
+// breath. When the server asks for more, the command ends and says so.
+const (
+	longestWriteWait = 2 * time.Second
+	longestReadWait  = 10 * time.Second
+)
 
 type Client struct {
 	HTTP      *http.Client
@@ -69,6 +79,9 @@ type APIError struct {
 	// timedOut is true when the server was reached but its reply was not
 	// complete before the timeout.
 	timedOut bool
+	// notAnswered is true when a reply with a 2xx status did not come from OpenAlgo
+	// or arrived in part, so it says nothing about the request.
+	notAnswered bool
 }
 
 // NewError builds an APIError that did not come from an HTTP response, such
@@ -109,7 +122,7 @@ func (e *APIError) Hint() string {
 	case 404:
 		return "Not found. Check the symbol, order ID, or strategy ID, and that the broker session is logged in."
 	case 429:
-		return "Rate limited. Reduce request frequency or add delays between calls."
+		return rateLimitHint(e, readRequest)
 	case 500, 502, 503:
 		return "Server or broker error. Check that OpenAlgo is running and the broker session is active (`openalgo doctor`)."
 	case 504:
@@ -165,13 +178,13 @@ func (c *Client) Do(method, path string, params url.Values, body any) (json.RawM
 // DoWrite sends a request for an operation with side effects (placing,
 // modifying or canceling orders, starting strategies, ...). OpenAlgo has no
 // idempotency key, so a 5xx after the broker accepted an order must not be
-// replayed. Only 429 (rejected by the rate limiter before the handler runs)
-// is retried.
+// replayed. Only a 429 of OpenAlgo's own rate limiter, which answers before the
+// handler runs, is retried, and only after a short wait.
 func (c *Client) DoWrite(method, path string, params url.Values, body any) (json.RawMessage, error) {
 	return c.request(method, c.BaseURL+path, params, body, writeRequest)
 }
 
-// DoNotify sends a message to a chat channel. Like DoWrite it retries only
+// DoNotify sends a message to a chat channel. Like DoWrite it retries only that
 // 429, so a message is never sent twice, but it trusts an OpenAlgo error body
 // on a 5xx: the handler answered, and nothing is at risk as with an order.
 func (c *Client) DoNotify(method, path string, params url.Values, body any) (json.RawMessage, error) {
@@ -193,11 +206,18 @@ func (c *Client) RawRequest(method, fullURL string, body any) (json.RawMessage, 
 	return c.request(method, fullURL, nil, body, writeRequest)
 }
 
+// RawRead is RawRequest for an operation that is known to change nothing, so that a
+// failure is not reported as an order that may have been placed.
+func (c *Client) RawRead(method, fullURL string, body any) (json.RawMessage, error) {
+	return c.request(method, fullURL, nil, body, rawReadRequest)
+}
+
 // requestKind decides what is retried and how a failure is reported.
 type requestKind int
 
 const (
-	readRequest requestKind = iota
+	readRequest    requestKind = iota
+	rawReadRequest             // a read that is not repeated after a server error
 	writeRequest
 	notifyRequest
 )
@@ -210,20 +230,29 @@ func (c *Client) request(method, reqURL string, params url.Values, body any, kin
 
 	var lastErr error
 	for attempt := range maxRetries {
-		result, err := c.do(method, reqURL, payload)
+		result, err := c.do(method, reqURL, payload, kind)
 		if err == nil {
 			return result, nil
 		}
 		lastErr = err
 
 		apiErr, ok := err.(*APIError)
-		retry := ok && isRetryable(apiErr, kind == readRequest)
+		retry := ok && isRetryable(apiErr, kind)
 		if retry && c.SlowOp && apiErr.StatusCode == 504 {
 			retry = false
 		}
+		var delay time.Duration
+		if retry {
+			longest := longestReadWait
+			if kind == writeRequest || kind == notifyRequest {
+				longest = longestWriteWait
+			}
+			delay = retryDelay(apiErr, attempt)
+			retry = delay <= longest
+		}
 		if !retry || attempt == maxRetries-1 {
 			switch {
-			case ok && kind == readRequest && apiErr.timedOut:
+			case ok && (kind == readRequest || kind == rawReadRequest) && apiErr.timedOut:
 				apiErr.Message = fmt.Sprintf("no complete reply from %s within %g seconds", c.scrub(stripQuery(reqURL)), c.HTTP.Timeout.Seconds())
 				apiErr.hint = readTimeoutHint
 			case ok && kind == writeRequest:
@@ -231,10 +260,12 @@ func (c *Client) request(method, reqURL string, params url.Values, body any, kin
 			case ok && kind == notifyRequest:
 				markNotifyFailure(apiErr)
 			}
+			if ok && apiErr.StatusCode == http.StatusTooManyRequests {
+				apiErr.hint = rateLimitHint(apiErr, kind)
+			}
 			return nil, err
 		}
 
-		delay := retryDelay(apiErr, attempt)
 		if c.Verbose {
 			fmt.Fprintf(os.Stderr, "  retrying in %s (attempt %d/%d)\n", delay, attempt+1, maxRetries)
 		} else if !c.Quiet && apiErr.StatusCode == 429 {
@@ -311,12 +342,16 @@ func toObject(body any) (map[string]any, error) {
 // that carries an OpenAlgo {"status":"error"} body is a definite answer from
 // the handler (OpenAlgo uses 500 for some input errors, such as a bad option
 // symbol), so only 500s without one are retried, along with 502/503/504.
-func isRetryable(apiErr *APIError, idempotent bool) bool {
+//
+// A 429 can also come from the broker, or from OpenAlgo in the middle of an
+// operation that sends several orders. A write is therefore repeated only after the
+// words of the rate limiter in front of OpenAlgo's handlers.
+func isRetryable(apiErr *APIError, kind requestKind) bool {
 	status := apiErr.StatusCode
 	if status == 429 {
-		return true
+		return kind == readRequest || kind == rawReadRequest || apiErr.neverHandled()
 	}
-	if !idempotent {
+	if kind != readRequest {
 		return false
 	}
 	switch status {
@@ -328,30 +363,120 @@ func isRetryable(apiErr *APIError, idempotent bool) bool {
 	return false
 }
 
+// limiterText is the bare limit, such as "10 per 1 second".
+var limiterText = regexp.MustCompile(`^\d+ per \d+ (?:second|minute|hour|day|month|year)$`)
+
+// neverHandled reports whether OpenAlgo's rate limiter refused the request before
+// anything else saw it. The limiter answers in the server's own words, or with the
+// bare limit in a reply without a status.
+func (e *APIError) neverHandled() bool {
+	switch {
+	case e.StatusCode != http.StatusTooManyRequests:
+		return false
+	case e.envelope:
+		return e.Message == "Rate limit exceeded. Please slow down your requests."
+	}
+	return limiterText.MatchString(e.Message)
+}
+
+// rateLimitHint says after a 429 how long to wait, and of a write whether it was
+// sent.
+func rateLimitHint(e *APIError, kind requestKind) string {
+	hint := "Rate limited. Reduce request frequency or add delays between calls."
+	if e.retryAfter > 0 {
+		hint = fmt.Sprintf("Rate limited. The server asks to wait %g seconds before the next request.", e.retryAfter.Seconds())
+	}
+	switch {
+	case kind == readRequest || kind == rawReadRequest:
+		return hint
+	case e.neverHandled():
+		return hint + " Nothing was sent, so this can be sent again."
+	}
+	return hint + " This was not repeated. Unless the message says that nothing was sent, look at the order book before sending it again."
+}
+
 // readTimeoutHint is shown when a read was too slow. The server was reached, so
 // it must not send the user off to check the host.
 const readTimeoutHint = "OpenAlgo was reached but did not finish in time. It may be busy: try again. For a slow command, allow more seconds with --timeout, or ask for less, such as a shorter date range."
 
 // outcomeUnknownHint is shown when a write may have been applied even though
 // the CLI saw an error. OpenAlgo has no idempotency key, so blindly repeating
-// the command can place a duplicate order.
-const outcomeUnknownHint = "The request may have reached the server. Check `openalgo order list` / `openalgo order trades` before retrying."
+// the command can place a duplicate order. It names the commands that show what
+// became of this request: a standing order, for one, is not in the order book.
+func outcomeUnknownHint(path string) string {
+	const start = "The request may have reached the server. "
+	switch {
+	case strings.Contains(path, "gttorder"):
+		return start + "Look at the standing orders and the order book before sending it again: `openalgo gtt list` and `openalgo order list`."
+	case strings.HasSuffix(path, "/closeposition"):
+		return start + "Look at the positions and the order book before sending it again: `openalgo position list` and `openalgo order list`."
+	case strings.HasSuffix(path, "/analyzer/toggle"):
+		return start + "Check with `openalgo analyzer status` whether orders go to the sandbox or to the broker before sending anything else."
+	case strings.Contains(path, "/strategy/"):
+		return start + "Look at the run and the order book before sending it again: `openalgo strategy status` and `openalgo order list`."
+	case isSetting(path):
+		return start + "Check it in OpenAlgo before sending it again."
+	}
+	return start + "Look at the order book before sending it again: `openalgo order list` and `openalgo order trades`."
+}
+
+// isSetting reports whether a write concerns only OpenAlgo itself, such as its chart
+// preferences, and can place no order.
+func isSetting(path string) bool {
+	return strings.Contains(path, "/telegram/") || strings.HasSuffix(path, "/chart")
+}
+
+// refusals are the server errors that OpenAlgo itself gives before it contacts the
+// broker, word for word from its source. A broker's error passes through the server
+// with the broker's own status and text, so a status alone proves nothing, and a text
+// counts only under its own status.
+var refusals = []struct {
+	code int
+	text *regexp.Regexp
+}{
+	{500, regexp.MustCompile(`^OpenAlgo could not read your open position from .+, so no order was sent\.`)},
+	{501, regexp.MustCompile(`^GTT orders are not supported for broker '`)},
+	{503, regexp.MustCompile(`^OpenAlgo could not read whether this account needs your approval for orders, so (?:nothing was sent|analyzer mode was not changed)\.`)},
+}
+
+// refusedByOpenAlgo reports whether a server error certainly means that nothing was
+// done.
+func refusedByOpenAlgo(e *APIError) bool {
+	if !e.envelope {
+		return false
+	}
+	if isSetting(e.Path) {
+		return true // no broker stands behind it, so OpenAlgo's own word is enough
+	}
+	for _, known := range refusals {
+		if known.code == e.StatusCode && known.text.MatchString(e.Message) {
+			return true
+		}
+	}
+	return false
+}
 
 // markOutcomeUnknown rewrites the error for a write whose outcome cannot be
 // known: the connection failed after the request may have been sent (timeout,
-// reset, EOF), or a gateway answered 502/503/504 in place of OpenAlgo. Dial
-// and DNS failures keep their "could not reach" wording since nothing was
-// sent.
+// reset, EOF), the server or a gateway in front of it answered 408 or 5xx, or the
+// reply was not OpenAlgo's, was cut off, or was a redirect, which OpenAlgo also sends
+// after an error of its own. A 500 is no better than a 502: OpenAlgo answers it for
+// every exception, also when the broker took the order and its answer got lost. Dial
+// and DNS failures keep their "could not reach" wording since nothing was sent.
 func markOutcomeUnknown(e *APIError) {
 	switch {
 	case e.transport && !e.unsent:
 		e.Message = "outcome unknown: " + strings.TrimPrefix(e.Message, "could not reach ")
-	case !e.transport && (e.StatusCode == 502 || e.StatusCode == 503 || e.StatusCode == 504):
+	case e.StatusCode == http.StatusRequestTimeout, e.StatusCode >= 500 && !refusedByOpenAlgo(e):
 		e.Message = "outcome unknown: " + e.Message
+	case e.notAnswered, isRedirect(e.StatusCode):
+		e.Message = "outcome unknown: " + e.Message + ". Nothing was confirmed"
+		e.hint = outcomeUnknownHint(e.Path) + " " + e.hint
+		return
 	default:
 		return
 	}
-	e.hint = outcomeUnknownHint
+	e.hint = outcomeUnknownHint(e.Path)
 }
 
 // markNotifyFailure does the same for a message to a chat channel, where any
@@ -361,7 +486,7 @@ func markNotifyFailure(e *APIError) {
 	switch {
 	case e.transport && !e.unsent:
 		e.Message = "outcome unknown: " + strings.TrimPrefix(e.Message, "could not reach ")
-	case e.StatusCode >= 500 && !e.envelope:
+	case e.notAnswered, isRedirect(e.StatusCode), e.StatusCode >= 500 && !e.envelope:
 		e.Message = "outcome unknown: " + e.Message
 	case e.StatusCode >= 500:
 		e.hint = "OpenAlgo reported that the message was not delivered. If the service did not answer in time, the message can still have arrived: check the channel before sending it again. Otherwise check the channel's settings in the OpenAlgo dashboard."
@@ -393,7 +518,20 @@ func retryDelay(apiErr *APIError, attempt int) time.Duration {
 	return base + jitter
 }
 
-func (c *Client) do(method, reqURL string, payload []byte) (json.RawMessage, error) {
+// parseRetryAfter reads the wait a server asks for, in seconds or as a time of day. It
+// is 0 when the header is missing or unreadable.
+func parseRetryAfter(header string) time.Duration {
+	header = strings.TrimSpace(header)
+	if secs, err := strconv.Atoi(header); err == nil {
+		return time.Duration(min(max(secs, 0), 24*60*60)) * time.Second
+	}
+	if at, err := http.ParseTime(header); err == nil {
+		return max(time.Until(at), 0).Round(time.Second)
+	}
+	return 0
+}
+
+func (c *Client) do(method, reqURL string, payload []byte, kind requestKind) (json.RawMessage, error) {
 	start := time.Now()
 
 	var bodyReader io.Reader
@@ -433,7 +571,9 @@ func (c *Client) do(method, reqURL string, payload []byte) (json.RawMessage, err
 	}))
 
 	path := c.scrub(urlPath(reqURL))
-	resp, err := c.HTTP.Do(req)
+	httpClient := *c.HTTP
+	httpClient.CheckRedirect = NoRedirect
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, &APIError{
 			Message:   fmt.Sprintf("could not reach %s: %v", c.scrub(reqURL), c.scrubErr(err)),
@@ -473,6 +613,13 @@ func (c *Client) do(method, reqURL string, payload []byte) (json.RawMessage, err
 		}
 	}
 
+	if isRedirect(resp.StatusCode) {
+		apiErr := Redirected(resp)
+		apiErr.Message, apiErr.hint = c.scrub(apiErr.Message), c.scrub(apiErr.hint)
+		apiErr.Method, apiErr.Path = method, path
+		return nil, apiErr
+	}
+
 	if resp.StatusCode >= 400 {
 		apiErr := &APIError{StatusCode: resp.StatusCode, Method: method, Path: path, RequestID: resp.Header.Get("X-Request-Id")}
 		if env, ok := parseErrorBody(respBody); ok {
@@ -488,11 +635,7 @@ func (c *Client) do(method, reqURL string, payload []byte) (json.RawMessage, err
 			}
 		}
 		if resp.StatusCode == 429 {
-			if ra := resp.Header.Get("Retry-After"); ra != "" {
-				if secs, err := strconv.Atoi(ra); err == nil {
-					apiErr.retryAfter = time.Duration(secs) * time.Second
-				}
-			}
+			apiErr.retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
 		}
 		return nil, apiErr
 	}
@@ -507,11 +650,65 @@ func (c *Client) do(method, reqURL string, payload []byte) (json.RawMessage, err
 		return nil, &APIError{StatusCode: resp.StatusCode, Status: "error", Message: msg, Method: method, Path: path, envelope: true}
 	}
 
+	if problem := notAnAnswer(kind, path, resp.Header.Get("Content-Type"), respBody); problem != "" {
+		return nil, &APIError{StatusCode: resp.StatusCode, Message: c.scrub(problem), Method: method, Path: path, hint: notAnsweredHint, notAnswered: true}
+	}
+
 	if len(respBody) == 0 {
 		return nil, nil
 	}
 
 	return json.RawMessage(respBody), nil
+}
+
+const notAnsweredHint = "Something other than OpenAlgo can have answered, such as a login page or a proxy. Verify the host with `openalgo doctor`: it should point at the OpenAlgo server."
+
+// webPagePath is the one operation whose reply is a web page by design.
+const webPagePath = "/portfolio/tearsheet"
+
+// notAnAnswer says what is wrong with a body that came with a 2xx status, or "". A
+// login page, a proxy and a hotel network all answer with 200, and a reply can be cut
+// off, so for a write only OpenAlgo's own word for success counts. A read can return
+// CSV or text, so there only a web page, or nothing at all, cannot be the answer.
+func notAnAnswer(kind requestKind, path, contentType string, body []byte) string {
+	page := looksLikeHTML(string(body)) && !strings.HasSuffix(path, webPagePath)
+	empty := len(bytes.TrimSpace(body)) == 0
+	if kind == readRequest || kind == rawReadRequest {
+		switch {
+		case page:
+			return "the reply is a web page, not an answer from OpenAlgo"
+		case empty && strings.Contains(path, "/ticker/") && strings.HasPrefix(contentType, "text/plain"):
+			return "" // the candles as text, of a time that has none
+		case empty && kind == readRequest:
+			return "the reply is empty"
+		}
+		return ""
+	}
+	var fields struct {
+		Status wire.Text `json:"status"`
+	}
+	err := wire.Decode(body, &fields)
+	switch {
+	case page:
+		return "the reply is a web page, not an answer from OpenAlgo"
+	case empty:
+		return "the reply is empty"
+	case err != nil:
+		return "the reply is not an answer from OpenAlgo, or only a part of one: " + excerpt(body)
+	case fields.Status != "success":
+		return "the reply does not say that it worked: " + excerpt(body)
+	}
+	return ""
+}
+
+// excerpt is the beginning of a reply in one line.
+func excerpt(body []byte) string {
+	const most = 200
+	text := []rune(wire.Line(string(body)))
+	if len(text) > most {
+		return string(text[:most]) + "..."
+	}
+	return string(text)
 }
 
 // QueuedForApproval reports whether a successful order reply means the order
@@ -629,7 +826,8 @@ func urlPath(u string) string {
 }
 
 func looksLikeHTML(s string) bool {
-	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimSpace(s)
+	s = strings.ToLower(s[:min(len(s), len("<!doctype"))]) // the rest can be a long list
 	return strings.HasPrefix(s, "<!doctype") || strings.HasPrefix(s, "<html")
 }
 

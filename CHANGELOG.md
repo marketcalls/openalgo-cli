@@ -2,6 +2,72 @@
 
 All notable changes to the OpenAlgo CLI. This is a 0.x version: commands, flags and output can change between releases, and this file names each change.
 
+## v0.2.0 - 2026-12-28
+
+### Added
+
+- **The terminal can cancel all open orders at once.** `X` in the Orders pane lists them, up to 50 and those of other programs too, and Enter cancels them one after the other, with one request for each. Enter works only after 1.5 seconds and once you have seen the whole list. When stops of open positions are in it, the review names them and needs `y`.
+- **The terminal can close all positions at once.** `C` in the Positions pane lists them, up to 25 and those of other programs too, with the orders on each. For one position after the other, Enter cancels its orders, the stop last and only when the others are gone, waits until they have ended, and closes it at the market. A position that cannot be closed safely together with others stays as it is, and the review says why. What has not begun 90 seconds after Enter is not sent.
+- **A position is only called closed when the position book shows it.** Until then the line is being checked, and what is still open after its close is named with its size.
+- **A position that is left without its stop is an alarm.** If the orders on a position were cancelled and its close then fails, or nobody knows whether the stop is still there, the first notice on the screen names it until you dismiss it. An outage of OpenAlgo right after the cancel does not keep the close back: it leaves when the server answers again in the same mode, for at most 30 seconds. The alarm is there during that time too, and says whether OpenAlgo takes no connection or may have the close already. Look at the position before you close it by hand then.
+- **"Sent from here" says what became of each order and each position:** cancelled, closed, filled before, still open, not sent or unknown. `x` there sends nothing more. After a restart nothing goes on by itself.
+- **The scalper can enter with limit orders that have a cap.** Press `n` while scalping is off and choose `0.1%` to `20%`: a buy then fills at most that much above the ask, and a sell at most that much below the bid. What has not filled after 2 seconds is cancelled. The second line of the screen always says `MARKET` or `LIMIT`, and each arrow key shows how far it can fill. Market orders stay the default, and exits are always market orders. Coins of a spot market have no limit entries yet: they are refused, and no market order goes out in their place. If the program is killed in the 2 seconds before the cancel, the order stays at the broker and can fill without a stop; the next start cancels it.
+- **The scalper has a loss limit of the day.** Press `l` and type an amount. When you have lost that much in the scalper, scalping turns off and no position is opened until the next trading day of the exchange. It closes nothing: your stops, `x`, `h`, F6 and F7 go on working. Live and sandbox mode have a limit each. Raising it needs scalping off and a wait of 60 seconds. An older version of the program drops the limit when it saves.
+- **New alarms in the scalper:** a limit order that could not be cancelled, one that may be open at your broker, and `COINS MAY HAVE NO STOP` when the wallet has more of a coin than your orders here explain.
+
+### Changed
+
+- **The option chain shows how many strikes it has, and how to change that.** Its title says `10 each side`, and the line of keys names `[ ] strikes`. From 5 to 50 on each side they change by 5, and one more `]` shows every strike of the expiry.
+- **All strikes of an expiry in the option chain.** The title says how many there are, such as `all 214 strikes`, or `maybe not all` when the server may have more. Prices are read for the rows on screen. Greeks are read for at most 50 strikes on each side of the money. A line under the strikes says both, also in a small window.
+- **The strikes near the money are there first.** With more than 10 on each side the chain reads 10 first and the others right after them. The title says `10 of 50 each side` until then.
+- **An order goes before a big chain.** While a ticket or a review is open, or an order has no answer, no more than 10 strikes on each side are read. With a higher setting the open interest and Greeks keep their age, which is shown as a warning after 2 minutes. While you change the number of strikes, the server never has two big reads at once.
+- **The option chain opens with the money in the middle,** and `m` puts it back there. The selected strike stays on its line when strikes come or go.
+- **The strike at the money has a color of its own** in the option chain, in every theme that has colors. The `*` beside it stays.
+- **The option chain marks the strikes you hold** with the number of lots, such as `+2` or `-1`, or with a letter where there is no room. Private mode hides the number.
+- **Exit code 3: some orders of a list failed.** `order basket`, `order split`, `option multi-order` and split option orders print the reply as before, and say on stderr how many of how many orders failed and why. The exit code is 3 when some failed and 1 when all did. It was 0. Scripts that check only for 0 now see the failure.
+
+### Fixed in the commands
+
+- **The API key never follows a redirect,** at login or in any command. Before, an order and the key could reach another address, and its answer was taken for a success.
+- **A web page, an empty or a cut reply is no longer taken for a placed order.** The command fails with `outcome unknown`. Reads that get a web page or an empty reply fail too.
+- **A server error after an order is an unknown outcome.** Every answer with a status of 500 or higher, or 408, to a request that changes something starts with `outcome unknown` and says where to look before you send it again.
+- **No long wait after a rate limit.** The CLI waits at most 2 seconds before it repeats a write and 10 seconds for a read, and otherwise says how long the server asked to wait.
+- **A stop without a trigger is refused in a basket or a multi-leg order,** before anything is sent.
+- **Notes before a mistake:** `gtt place` and `gtt modify` with `--pricetype MARKET` say that such a stop may not trade behind some brokers, and `order modify` says when it sends disclosed quantity 0.
+- **A damaged `config.yaml` no longer sends an order to the wrong server.** When it is not known which of several profiles is active, commands that need the key stop and ask for `openalgo profile switch <name>`. A full disk or a crash cannot empty the files any more.
+- **The API key is never saved in the current folder** when there is no home folder, and `profile login` and `doctor` warn when the connection is not encrypted.
+- **Text from the server cannot control the terminal.** Output to files and pipes is unchanged.
+- **`install.sh` stops before the download when a folder has the name of the program,** and names it.
+
+### Fixed in the trading terminal
+
+- **No order leaves long after Enter.** When the disk fails or does not answer within a second, a new order or a change is not sent and the report says so. Cancels and closes still go out.
+- **A change is refused when the order is no longer what you opened.** The review says what it was and what it is now. The review of a changed standing order shows what it was before.
+- **The two sides of a standing order are never made alike without a word.** A pair with different quantities, sides, products or price types shows both, and can only be cancelled.
+- **Two more warnings that you accept with `y`:** a standing MARKET order, which some brokers turn into a limit order near the price of now, and an `SL` order whose limit is on the side of its trigger where it does not trade at once.
+- **The first chart no longer waits** for the details of every row of a long watchlist, and the candles are read again at once when live prices are back after a break.
+- **Old figures look old.** The first line says so when the figures have stopped, a price that has not moved shows its age, and the title of a daily or longer chart says that it is not live and when it was read.
+- **The high and the low of the day move with the live price.**
+- **An old price no longer looks live when its row comes back on screen.** It is dim and shows its age until a new price or a quote confirms it, and a review warns about it. This also holds for the bid and ask of a contract without a last price, and for a quote that was asked for before the row came back.
+- **A click in the option chain selects the strike under the mouse,** also when the chain got other rows in the same moment.
+- **Rows on screen no longer wait for the prices of rows that have gone** while you scroll through a long option chain.
+- **`b` and `s` open no ticket for the contract of another expiry** while the option chain is still being read, and a click on an old bid or ask leaves the price of the ticket empty.
+- **Market hours:** the terminal knows that a market is closed on a long weekend, and an index follows the hours of its exchange, so an evening is not taken for a silent connection.
+- **Lot and tick sizes are read again** before the market opens and after a new login to the broker, not only at midnight.
+
+### Fixed in the scalper
+
+- **Coins of an order that is found late are not counted twice,** which could sell coins you had before, and coins of an order that the broker reports as cancelled with nothing filled are not forgotten when they did fill.
+- **After a restart** an entry of the last session gets its stop also when there had been no price for one yet, a position in doubt can still be recognized as your own, and the first press is not refused for a contract with nothing open.
+- **Pressing `x` again no longer sends another piece** when the position shows that the last one was sold.
+- **An order whose reply comes after its position was closed** is followed again and gets its stop, and an alarm says when an order may be open in the other mode.
+- **No entry that is late.** When the computer sleeps or stands still while an entry is being saved, the entry is dropped and the scalper says to press again. Exits and stops are not held back.
+- **A paste whose end gets lost no longer leaves the scalper deaf.** After one second without text, Esc, Ctrl+C or F6 works again, and nothing of the paste is used.
+- **A pasted value can no longer remove a stop,** and a stop distance larger than the price no longer replaces a stop that works. The old one stays, and the scalper says why.
+- **No false "stops are not working" alarm on Sundays, holidays and long weekends.** Hours that are not known still raise the alarm.
+- **The chart draws no candles after the close,** and does not follow a server clock that is more than two minutes off.
+- **Lot size, tick size and freeze quantity are read again every 10 minutes,** so a scalper that is left open overnight takes up the server's new list of contracts. A new lot size on screen turns scalping off, because the same number of lots is then another quantity.
+
 ## v0.1.0 - 2026-12-25
 
 Two full-screen programs for trading by hand: `openalgo tui`, a trading terminal where you review every order, and `openalgo scalp`, a keyboard scalper that sends a market order with one key and runs stops. For scripts and agents, every OpenAlgo operation that a caller can use now has a command (76, up from 65), and failures give their real reason.

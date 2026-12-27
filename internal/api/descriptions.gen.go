@@ -5,7 +5,7 @@ package api
 var BasketOrderOp = Op{
 	Name: "BasketOrder", Method: "POST", Path: "/basketorder",
 	Summary: "Place a basket of orders",
-	Long:    "Place multiple independent orders in one request; BUY orders are processed before SELL orders. Partial success is possible and each order reports its own status",
+	Long:    "Place multiple independent orders in one request; BUY orders are processed before SELL orders. Every order has its own status in results. When some of them failed the exit code is 3, and 1 when all of them did.",
 	Example: `  openalgo order basket --orders '[{"symbol":"SBIN","exchange":"NSE","action":"BUY","quantity":1,"pricetype":"MARKET","product":"CNC"},{"symbol":"INFY","exchange":"NSE","action":"BUY","quantity":1,"pricetype":"MARKET","product":"CNC"}]'
   openalgo order basket --orders @basket.json`,
 	Mutating: true,
@@ -1085,7 +1085,7 @@ var ModifyOrderOp = Op{
 var OptionsMultiOrderOp = Op{
 	Name: "OptionsMultiOrder", Method: "POST", Path: "/optionsmultiorder",
 	Summary: "Place a multi-leg options order",
-	Long:    "Place 1 to 20 option legs sharing a common underlying, each resolved from its strike offset. BUY legs execute before SELL legs and a failed leg does not stop later legs. Leg quantities must be a multiple of the lot size shown by 'openalgo option symbol'.",
+	Long:    "Place 1 to 20 option legs sharing a common underlying, each resolved from its strike offset. BUY legs execute before SELL legs and a failed leg does not stop later legs. Every order has its own status in results. When some of them failed the exit code is 3, and 1 when all of them did. Leg quantities must be a multiple of the lot size shown by 'openalgo option symbol'.",
 	Example: `  openalgo option multi-order --underlying NIFTY --exchange NSE_INDEX --expiry-date 27OCT26 --legs '[{"offset":"OTM2","option_type":"CE","action":"BUY","quantity":65,"product":"NRML"},{"offset":"OTM2","option_type":"PE","action":"BUY","quantity":65,"product":"NRML"},{"offset":"ATM","option_type":"CE","action":"SELL","quantity":65,"product":"NRML"},{"offset":"ATM","option_type":"PE","action":"SELL","quantity":65,"product":"NRML"}]'
   openalgo option multi-order --underlying NIFTY --exchange NSE_INDEX --expiry-date 27OCT26 --legs @legs.json`,
 	Mutating: true,
@@ -1132,7 +1132,7 @@ var OptionsMultiOrderOp = Op{
 var OptionsOrderOp = Op{
 	Name: "OptionsOrder", Method: "POST", Path: "/optionsorder",
 	Summary: "Place an options order by strike offset",
-	Long:    "Resolve an option symbol from the underlying, expiry and ATM/ITM/OTM offset, then place the order. Index underlyings are placed on NFO or BFO; --splitsize greater than 0 returns per-child results. --quantity must be a multiple of the lot size shown by 'openalgo option symbol'. --expiry-date takes DDMMMYY (27OCT26); DD-MMM-YY from 'openalgo symbol expiry' is converted.",
+	Long:    "Resolve an option symbol from the underlying, expiry and ATM/ITM/OTM offset, then place the order. Index underlyings are placed on NFO or BFO; --splitsize greater than 0 places several orders. Every order has its own status in results. When some of them failed the exit code is 3, and 1 when all of them did. --quantity must be a multiple of the lot size shown by 'openalgo option symbol'. --expiry-date takes DDMMMYY (27OCT26); DD-MMM-YY from 'openalgo symbol expiry' is converted.",
 	Example: `  openalgo option order --underlying NIFTY --exchange NSE_INDEX --expiry-date 27OCT26 --offset ATM --option-type CE --action BUY --quantity 65 --product NRML
   openalgo option order --underlying BANKNIFTY --exchange NSE_INDEX --expiry-date 27OCT26 --offset OTM2 --option-type PE --action SELL --quantity 30 --product NRML --pricetype LIMIT --price 120`,
 	Mutating: true,
@@ -1650,7 +1650,7 @@ var SlackNotifyOp = Op{
 var SplitOrderOp = Op{
 	Name: "SplitOrder", Method: "POST", Path: "/splitorder",
 	Summary: "Split a large order into smaller orders",
-	Long:    "Place a large quantity as sequential child orders of --splitsize each, with the remainder in the last order. At most 100 child orders are allowed per request. When --product or --pricetype is omitted the server uses MIS and MARKET; in analyzer (sandbox) mode MIS is refused after the 15:15 IST square-off, so prefer CNC for equity and NRML for F&O. F&O quantities must be a multiple of the lot size shown by 'openalgo symbol get --symbol <symbol> --exchange NFO --jq .data.lotsize'.",
+	Long:    "Place a large quantity as sequential child orders of --splitsize each, with the remainder in the last order. At most 100 child orders are allowed per request. Every order has its own status in results. When some of them failed the exit code is 3, and 1 when all of them did. When --product or --pricetype is omitted the server uses MIS and MARKET; in analyzer (sandbox) mode MIS is refused after the 15:15 IST square-off, so prefer CNC for equity and NRML for F&O. F&O quantities must be a multiple of the lot size shown by 'openalgo symbol get --symbol <symbol> --exchange NFO --jq .data.lotsize'.",
 	Example: `  openalgo order split --symbol YESBANK --exchange NSE --action BUY --quantity 105 --splitsize 20 --product CNC
   openalgo order split --symbol NIFTY27OCT26FUT --exchange NFO --action BUY --quantity 650 --splitsize 130 --product NRML`,
 	Mutating: true,

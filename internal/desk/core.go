@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/marketcalls/openalgo-cli/internal/market"
 	"github.com/marketcalls/openalgo-cli/internal/stream"
 	"github.com/marketcalls/openalgo-cli/internal/trade"
 )
@@ -173,6 +172,10 @@ type core struct {
 	dirty            bool   // there is something to show with the next pulse
 	urgent           bool   // there is something to show at once
 	fault            string // the last fault that was logged
+	// loginAt is when the server first took the key, or took it again after it had refused
+	// it: the trader has just logged in to the broker, or may have before this program was
+	// started.
+	loginAt time.Time
 
 	needs Needs
 
@@ -198,7 +201,7 @@ func newCore(cfg Config, show func(*Snapshot)) *core {
 	c := &core{
 		cfg: cfg, show: show, now: now, began: now.Add(-running), answers: make(chan func()),
 		account: newAccount(), tape: newTape(), graphs: map[ChartKey]*graph{}, library: newLibrary(),
-		chain: chainState{expiries: map[market.Ref]*expiryList{}},
+		chain: newChainState(),
 	}
 	c.server.Since, c.feed.Since, c.heardAt = c.now, c.now, c.now
 	c.jobs = newJobs(c)
@@ -236,8 +239,9 @@ func (c *core) startAgain() {
 	}
 	server, refusals, keys, feed, rejected, searched := c.server, c.refusals, c.keys, c.feed, c.rejected, c.library.search.Text
 	c.account, c.tape, c.library = newAccount(), newTape(), newLibrary()
-	c.graphs, c.loading, c.chain = map[ChartKey]*graph{}, nil, chainState{expiries: map[market.Ref]*expiryList{}}
+	c.graphs, c.loading, c.chain = map[ChartKey]*graph{}, nil, newChainState()
 	c.jobs = newJobs(c)
+	c.loginAt = time.Time{}
 
 	c.server = Server{Reach: server.Reach, Since: c.now, Message: server.Message, Broker: server.Broker, Mode: server.Mode, ModeChanges: server.ModeChanges, Switching: server.Switching}
 	c.setMode(trade.ModeUnknown)
@@ -286,6 +290,7 @@ func (c *core) take(asked calls) {
 	if asked.needs != nil {
 		if asked.needs.Closely && !c.needs.Closely {
 			c.soon(c.jobs.positions) // a ticket needs to know the mode of now
+			c.keepBack()
 		}
 		c.needs = *asked.needs
 		c.urgent = true
@@ -367,6 +372,9 @@ func (c *core) feedChanged(state stream.State) {
 		for _, g := range c.graphs {
 			if g.builder != nil {
 				g.builder.Gap() // prices were missed, or are about to be
+				if state.Status == stream.Connected {
+					g.next = c.now // the server has the candles that are missing here
+				}
 			}
 		}
 	}

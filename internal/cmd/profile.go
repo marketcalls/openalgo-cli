@@ -16,6 +16,7 @@ import (
 	"github.com/marketcalls/openalgo-cli/internal/client"
 	"github.com/marketcalls/openalgo-cli/internal/cmdutil"
 	"github.com/marketcalls/openalgo-cli/internal/config"
+	"github.com/marketcalls/openalgo-cli/internal/output"
 	"github.com/marketcalls/openalgo-cli/internal/useragent"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -67,6 +68,9 @@ func loginWithAPIKey(cmd *cobra.Command) error {
 	if err := config.ValidateProfileName(name); err != nil {
 		return err
 	}
+	if err := config.CheckDir(); err != nil {
+		return err
+	}
 	// Profile commands skip the root PersistentPreRunE, so resolve the
 	// quiet setting (flag or OPENALGO_QUIET) here.
 	quiet := quietFlag || envBool("OPENALGO_QUIET")
@@ -88,6 +92,13 @@ func loginWithAPIKey(cmd *cobra.Command) error {
 	host = config.NormalizeHost(host)
 	if err := config.ValidateHost(host); err != nil {
 		return err
+	}
+	p := config.LoadProfileByName(name)
+	if cmdutil.Changed(cmd, "ws-url") {
+		p.WSURL = strings.TrimSpace(cmdutil.Str(cmd, "ws-url"))
+	}
+	if !quiet {
+		warnUnencrypted(host, p.WSURL) // before the key is typed and sent
 	}
 
 	if key == "" {
@@ -116,12 +127,8 @@ func loginWithAPIKey(cmd *cobra.Command) error {
 		}
 	}
 
-	p := config.LoadProfileByName(name)
 	p.Host = host
 	p.APIKey = key
-	if cmdutil.Changed(cmd, "ws-url") {
-		p.WSURL = strings.TrimSpace(cmdutil.Str(cmd, "ws-url"))
-	}
 	if err := config.SaveProfile(name, p); err != nil {
 		return fmt.Errorf("saving profile: %w", err)
 	}
@@ -154,7 +161,7 @@ func validateCredentials(host, key string) (string, error) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", useragent.Build(version))
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 10 * time.Second, CheckRedirect: client.NoRedirect}).Do(req)
 	if err != nil {
 		msg := strings.ReplaceAll(err.Error(), key, "[REDACTED]")
 		return "", fmt.Errorf("failed to connect to %s: %s\nHint: check that OpenAlgo is running, or use --no-validate to skip the check", host, msg)
@@ -171,6 +178,9 @@ func validateCredentials(host, key string) (string, error) {
 	}
 	_ = json.Unmarshal(body, &pong)
 
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return "", client.Redirected(resp)
+	}
 	if resp.StatusCode == 401 || resp.StatusCode == 403 {
 		// An APIError carrying the status exits with the auth code (2),
 		// like any other command rejected for its key.
@@ -187,10 +197,22 @@ func validateCredentials(host, key string) (string, error) {
 		}
 		return "", fmt.Errorf("unexpected response from %s: HTTP %d: %s\nHint: check that --host points at the OpenAlgo server", host, resp.StatusCode, msg)
 	}
-	if pong.Status != "success" {
+	if pong.Status != statusSuccess {
 		return "", fmt.Errorf("%s did not answer like an OpenAlgo server\nHint: check that --host points at the OpenAlgo server, e.g. %s", host, config.DefaultHost)
 	}
-	return pong.Data.Broker, nil
+	return output.Printable(pong.Data.Broker), nil
+}
+
+// warnUnencrypted says once on stderr when the API key and the orders travel so that
+// others can read them. It never stops anything: some servers have no https.
+func warnUnencrypted(addresses ...string) {
+	for _, address := range addresses {
+		if config.Unencrypted(address) {
+			fmt.Fprintf(os.Stderr, "Warning: the connection to %s is not encrypted, and this address is not in a private network.\n", address)
+			fmt.Fprintln(os.Stderr, "  Others on the way can read the API key and every order. Use https if the server has it.")
+			return
+		}
+	}
 }
 
 // envShadowsProfile reports whether OPENALGO_API_KEY will shadow the named
@@ -276,7 +298,11 @@ var profileListCmd = &cobra.Command{
 
 		active := ""
 		if resolved, err := config.Load(profileFlag, ""); err == nil {
-			active = resolved.ProfileName
+			if resolved.Unsure == nil {
+				active = resolved.ProfileName
+			} else {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Warning:", resolved.Unsure)
+			}
 		}
 		// Pad names so the host column lines up; the active marker has
 		// its own leading column and "(active)" goes at the end.

@@ -1,14 +1,18 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/marketcalls/openalgo-cli/internal/savefile"
 	"gopkg.in/yaml.v3"
 )
 
@@ -61,6 +65,10 @@ type Resolved struct {
 	Color       string
 	ProfileName string
 	Source      Source
+	// Unsure is set when config.yaml cannot be used, so that it is not known which of
+	// several profiles is the active one. ProfileName is then only a guess, and a
+	// command must not send anything to its server.
+	Unsure error
 }
 
 func Dir() string {
@@ -69,6 +77,19 @@ func Dir() string {
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".config", "openalgo")
+}
+
+// CheckDir reports whether it is known where the settings belong. Without a home
+// folder, as in some services and containers, Dir is a path below the folder the
+// program was started in, which can be a code repository: no place for an API key.
+func CheckDir() error {
+	if os.Getenv("OPENALGO_CONFIG_DIR") != "" {
+		return nil
+	}
+	if _, err := os.UserHomeDir(); err != nil {
+		return fmt.Errorf("there is no home folder to save the API key in: %w\nHint: set OPENALGO_CONFIG_DIR to a folder that only you can read, or use OPENALGO_API_KEY and OPENALGO_HOST instead of a profile", err)
+	}
+	return nil
 }
 
 // Load resolves credentials and URLs from env vars and the named profile.
@@ -87,7 +108,7 @@ func Dir() string {
 // A profile named explicitly (--profile or OPENALGO_PROFILE) must be a valid
 // name and, unless OPENALGO_API_KEY supplies the credentials, must exist.
 func Load(profileFlag, outputFlag string) (*Resolved, error) {
-	cfg := loadGlobalConfig()
+	cfg, damaged := loadGlobalConfig()
 	explicit := resolve(profileFlag, os.Getenv("OPENALGO_PROFILE"))
 	profileName := resolve(explicit, cfg.DefaultProfile, DefaultProfileName)
 	if err := ValidateProfileName(profileName); err != nil {
@@ -121,6 +142,9 @@ func Load(profileFlag, outputFlag string) (*Resolved, error) {
 		r.Source = SourceNone
 	}
 	r.BaseURL = BaseURL(r.Host)
+	if damaged != nil && explicit == "" && r.Source != SourceEnv && hasOtherProfiles() {
+		r.Unsure = fmt.Errorf("it is not known which profile is active: %w\nHint: choose one with `openalgo profile switch <name>`; `openalgo profile list` shows them", damaged)
+	}
 
 	return r, nil
 }
@@ -173,6 +197,35 @@ func ValidateHost(host string) error {
 		return fmt.Errorf("invalid host %q\nHint: use an http or https URL such as %s", host, DefaultHost)
 	}
 	return nil
+}
+
+// sharedAddresses is a range that many private networks between computers use, which
+// netip does not count as private.
+var sharedAddresses = netip.MustParsePrefix("100.64.0.0/10")
+
+// Unencrypted reports whether what is sent to an address can be read on the way: it is
+// http or ws, and the server is neither on this computer nor in a private network. A
+// name is not looked up. One without a dot, or with an ending that is reserved for or
+// common in local networks, counts as private.
+func Unencrypted(address string) bool {
+	u, err := url.Parse(address)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "ws") {
+		return false
+	}
+	name := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if ip, err := netip.ParseAddr(name); err == nil {
+		ip = ip.Unmap()
+		return !ip.IsLoopback() && !ip.IsPrivate() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() && !sharedAddresses.Contains(ip)
+	}
+	if !strings.Contains(name, ".") {
+		return false
+	}
+	for _, local := range []string{".localhost", ".local", ".internal", ".lan", ".home.arpa"} {
+		if strings.HasSuffix(name, local) {
+			return false
+		}
+	}
+	return true
 }
 
 // NormalizeHost trims whitespace and trailing slashes, strips a trailing
@@ -244,23 +297,37 @@ func (r *Resolved) Validate() error {
 	return nil
 }
 
-func loadGlobalConfig() Config {
-	var cfg Config
+// hasOtherProfiles reports whether there is a profile that is not named default.
+func hasOtherProfiles() bool {
+	names, _ := ListProfiles()
+	return slices.ContainsFunc(names, func(name string) bool { return name != DefaultProfileName })
+}
+
+// loadGlobalConfig returns the settings in config.yaml, or none when there is no such
+// file. damaged says what is wrong with a file that is there and cannot be used. An
+// empty one is damaged too: it is what a full disk or a crash leaves behind.
+func loadGlobalConfig() (cfg Config, damaged error) {
 	path := filepath.Join(Dir(), "config.yaml")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return cfg
+	data, err := savefile.Read(path)
+	switch {
+	case os.IsNotExist(err):
+		return cfg, nil
+	case err != nil:
+		return cfg, err
+	case len(bytes.TrimSpace(data)) == 0:
+		return cfg, fmt.Errorf("%s is empty", path)
 	}
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: failed to parse %s: %v\n", path, err)
+		return cfg, fmt.Errorf("%s cannot be read: %w", path, err)
 	}
-	return cfg
+	return cfg, nil
 }
 
 // LoadGlobalConfig returns the stored config.yaml settings (zero values when
 // the file is absent).
 func LoadGlobalConfig() *Config {
-	cfg := loadGlobalConfig()
+	cfg, _ := loadGlobalConfig()
 	return &cfg
 }
 
@@ -275,7 +342,7 @@ func loadProfile(name string) Profile {
 		return p
 	}
 	path := profilePath(name)
-	data, err := os.ReadFile(path)
+	data, err := savefile.Read(path)
 	if err != nil {
 		return p
 	}
@@ -286,6 +353,9 @@ func loadProfile(name string) Profile {
 }
 
 func SaveGlobalConfig(cfg *Config) error {
+	if err := CheckDir(); err != nil {
+		return err
+	}
 	dir := Dir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -294,11 +364,14 @@ func SaveGlobalConfig(cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "config.yaml"), data, 0o600)
+	return save(filepath.Join(dir, "config.yaml"), data)
 }
 
 func SaveProfile(name string, p *Profile) error {
 	if err := ValidateProfileName(name); err != nil {
+		return err
+	}
+	if err := CheckDir(); err != nil {
 		return err
 	}
 	dir := filepath.Join(Dir(), "profiles")
@@ -309,7 +382,16 @@ func SaveProfile(name string, p *Profile) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, name+".yaml"), data, 0o600)
+	return save(filepath.Join(dir, name+".yaml"), data)
+}
+
+// save replaces a file as a whole, so that a full disk or a crash leaves the old one,
+// and makes it readable by the user alone. A link keeps pointing to its file.
+func save(path string, data []byte) error {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
+	return savefile.Change(path, func([]byte) ([]byte, error) { return data, nil })
 }
 
 func DeleteProfile(name string) error {

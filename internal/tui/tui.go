@@ -12,10 +12,12 @@
 package tui
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -94,6 +96,7 @@ func Run(cfg Config) (Leaving, error) {
 	saved := saveTerminal(cfg.Input, cfg.Output)
 	m := newModel(cfg)
 	keys := &keyboard{File: cfg.Input}
+	m.pasteCut = func() bool { return keys.cut.Swap(false) }
 	p := newProgram(m, cfg, tea.WithInput(keys), tea.WithOutput(cfg.Output))
 	keys.lost = func(err error) { p.Send(inputMsg{err}) }
 
@@ -150,20 +153,78 @@ func (m *model) wait(p interface{ Kill() }, ended <-chan error, force func()) er
 	return nil
 }
 
-// keyboard is the terminal's input. The library says nothing when it ends, which
-// would leave a screen that no key can close.
+// keyboard is the terminal's input. It makes up for two things that would leave a
+// screen that no key can close: the library says nothing when the input ends, and when
+// the end of a paste gets lost it takes every later key for a part of the paste.
 type keyboard struct {
 	*os.File
 	lost func(error)
 	gone atomic.Bool
+	// cut is set when a paste without an end was ended here. Its text is not whole, and
+	// has the keys in it that were pressed since.
+	cut atomic.Bool
+
+	pasting bool
+	tail    []byte    // the end of what was read, which can hold a part of a mark
+	readAt  time.Time // when something was last read that can be a part of a paste
+	rest    []byte    // what did not fit into the last answer
 }
 
+const (
+	pasteStarts = "\x1b[200~"
+	pasteEnds   = "\x1b[201~"
+	// pasteSilence is how long no text may have come before a key ends a paste. Inside
+	// a paste the same bytes come together with the text around them, if at all.
+	pasteSilence = time.Second
+	// noText are the reports that a key was let go, or that one such as Ctrl or Shift was
+	// pressed. A terminal that reports every key sends them around the key that counts.
+	noText = `(\x1b\[[\d:]+;\d+:3[;\d:]*[u~A-Z]|\x1b\[574(4[1-9]|5[0-4])[;\d:]*u)`
+	// endKeys are ctrl+c, esc and f6 in all the ways in which terminals send them. The
+	// first two send no order, and f6 closes everything in the middle of a paste as well.
+	endKeys = `(\x03|\x1b\[99(:\d*)*;(5|69|133|197)(:1)?(;[\d:]*)?u|\x1b\[27;5;99~` +
+		`|\x1b|\x1b\[27(;\d*(:1)?(;[\d:]*)?)?u|\x1b\[27;\d+;27~` +
+		`|\x1b\[17(;(1|65|129|193)(:1)?)?~)`
+)
+
+var (
+	endsPaste = regexp.MustCompile("^" + noText + "*" + endKeys + "$")
+	onlyKeys  = regexp.MustCompile("^" + noText + "*" + endKeys + "?" + noText + "*$")
+)
+
 func (k *keyboard) Read(p []byte) (int, error) {
+	if len(k.rest) > 0 {
+		n := copy(p, k.rest)
+		k.rest = k.rest[n:]
+		return n, nil
+	}
 	n, err := k.File.Read(p)
 	if err != nil && !k.gone.Swap(true) {
 		go k.lost(err)
 	}
+	input, now := p[:n], time.Now()
+	if k.pasting && now.Sub(k.readAt) >= pasteSilence && endsPaste.Match(input) {
+		k.cut.Store(true)
+		k.pasting, k.tail = false, nil
+		text := append([]byte(pasteEnds), input...)
+		n = copy(p, text)
+		k.rest = text[n:]
+		return n, err //nolint:wrapcheck // the library compares it with io.EOF
+	}
+	if !onlyKeys.Match(input) { // pressing them again and again does not put the end off
+		k.readAt = now
+	}
+	k.follow(input)
 	return n, err //nolint:wrapcheck // the library compares it with io.EOF
+}
+
+// follow finds out whether a paste is open after this input.
+func (k *keyboard) follow(input []byte) {
+	text := append(k.tail, input...)
+	start, end := bytes.LastIndex(text, []byte(pasteStarts)), bytes.LastIndex(text, []byte(pasteEnds))
+	if start != end { // one of them is there
+		k.pasting = start > end
+	}
+	k.tail = bytes.Clone(text[max(len(text)-len(pasteEnds)+1, 0):])
 }
 
 // savedTerminal is how the terminal was before the screen opened.

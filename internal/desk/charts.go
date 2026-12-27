@@ -63,13 +63,10 @@ func (c *core) newGraph(key ChartKey) *graph {
 	case !known:
 		g.Problem = "this program does not know the interval " + key.Interval
 	case interval.Intraday():
-		cfg := chart.Config{Interval: interval, Location: market.Lookup(key.Exchange).Location, Keep: KeepCandles}
-		for _, session := range c.library.sessions {
-			if session.Exchange == key.Exchange && !session.Open.After(c.now) {
-				cfg.SessionOpen = latest(cfg.SessionOpen, session.Open)
-			}
-		}
-		g.builder = chart.NewBuilder(cfg)
+		g.builder = chart.NewBuilder(chart.Config{
+			Interval: interval, Location: market.Lookup(key.Exchange).Location, Keep: KeepCandles,
+			SessionOpen: market.LastOpen(c.library.sessions, key.Exchange, c.now),
+		})
 	}
 	return g
 }
@@ -99,6 +96,10 @@ func (c *core) readHistory() {
 	request := trade.HistoryRequest{Ref: g.key.Ref, Interval: g.interval, From: today.AddDays(-g.days()), To: lastDay(g.key.Exchange, c.now)}
 	g.next = c.now.Add(HistoryEvery)
 	j.read = &g.Read
+	j.lane = LaneSlow
+	if g.At.IsZero() && g.failures == 0 && g.wantedAt.Equal(c.now) {
+		j.lane = LaneChart // the trader looks at an empty chart
+	}
 	var candles []market.Candle
 	c.ask(j, func(ctx context.Context) (err error) {
 		candles, err = c.cfg.Gateway.History(ctx, request)

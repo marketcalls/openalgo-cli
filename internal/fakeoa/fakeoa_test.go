@@ -1,6 +1,7 @@
 package fakeoa
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -34,6 +35,38 @@ func buy(quantity string) trade.MarketOrder {
 }
 
 var closeCall = trade.FullClose{Ref: Call, Product: market.ProductNRML, Side: trade.Sell, Mode: trade.ModeLive}
+
+// The broker does one after the other. What a client gave up is done all the same.
+func TestQueue(t *testing.T) {
+	bubble(t, func(t *testing.T, s *Server, g *trade.Client) {
+		s.Behave(func(b *Behavior) { *b = Behavior{Queue: 100 * time.Millisecond} })
+		took := func(what func()) time.Duration {
+			began := time.Now()
+			what()
+			return time.Since(began)
+		}
+		near := trade.ChainRequest{Underlying: "NIFTY", Exchange: "NFO", Expiry: market.Date{Year: 2026, Month: time.December, Day: 29}, Strikes: 10}
+		if d := took(func() { _, _ = g.GreekChain(t.Context(), near) }); d != 4300*time.Millisecond { // 21 strikes, and the index
+			t.Errorf("a chain takes %v", d)
+		}
+		if d := took(func() { g.PlaceMarket(t.Context(), buy("65")) }); d != 100*time.Millisecond {
+			t.Errorf("an order takes %v", d)
+		}
+		short, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		_, _ = g.GreekChain(short, near)
+		if d := took(func() { g.PlaceMarket(t.Context(), buy("65")) }); d != 3400*time.Millisecond {
+			t.Errorf("an order after a chain that was given up takes %v", d)
+		}
+		if d := took(func() { _, _ = g.Search(t.Context(), "NIFTY", "NFO") }); d != 0 {
+			t.Errorf("a search takes %v", d)
+		}
+		time.Sleep(time.Minute)
+		if reads := s.Requests("/optionchain"); len(reads) != 2 || reads[1].Answered.Sub(reads[1].At) != 4300*time.Millisecond {
+			t.Errorf("got %+v", reads)
+		}
+	})
+}
 
 func holds(t *testing.T, s *Server, mode trade.Mode, want string) {
 	t.Helper()
@@ -748,6 +781,26 @@ func TestUnreachable(t *testing.T) {
 	})
 }
 
+// A server that hangs takes a request, and only the patience of the caller ends it.
+func TestHangs(t *testing.T) {
+	bubble(t, func(t *testing.T, s *Server, g *trade.Client) {
+		s.Behave(func(b *Behavior) { b.Hangs = true })
+		began := time.Now()
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		if book := g.Positions(ctx); book.Err == nil || time.Since(began) != 3*time.Second {
+			t.Errorf("after %s: %v", time.Since(began), book.Err)
+		}
+		if got := g.PlaceMarket(t.Context(), buy("65")); got.Outcome != trade.OutcomeUnknown || len(s.Orders(trade.ModeLive)) != 0 {
+			t.Errorf("an order that got no answer: %+v", got)
+		}
+		s.Behave(func(b *Behavior) { b.Hangs = false })
+		if book := g.Positions(t.Context()); book.Err != nil {
+			t.Error(book.Err)
+		}
+	})
+}
+
 // It also works over a real network, for the program in cmd.
 func TestListen(t *testing.T) {
 	s := New(Config{})
@@ -792,5 +845,121 @@ func TestSameNamesOnTwoExchanges(t *testing.T) {
 				t.Errorf("%s: the chain has no such call: %+v", call.Exchange, chain.Rows)
 			}
 		}
+	})
+}
+
+// The list of all strikes of an expiry is found with a search, so the order and the limit
+// must be those of a real server.
+func TestSearchOrder(t *testing.T) {
+	expiry := market.Date{Year: 2026, Month: time.December, Day: 29}
+	contracts := slices.Concat(Ladder("BANKNIFTY", "NFO", expiry, "9000", "100", 2), Ladder("NIFTY", "NFO", expiry, "24000", "50", 3), ContractsFrom())
+	synctest.Test(t, func(t *testing.T) {
+		s := New(Config{Contracts: contracts})
+		defer s.Close()
+		g := trade.New(trade.Config{BaseURL: s.BaseURL(), APIKey: Key, Strategy: "test", Dial: s.Dial})
+		names := func(text, exchange string) (names []string) {
+			found, err := g.Search(t.Context(), text, exchange)
+			if err != nil {
+				t.Errorf("%q: %v", text, err)
+			}
+			for _, in := range found {
+				names = append(names, in.Symbol)
+			}
+			return names
+		}
+		all := []string{
+			"NIFTY29DEC2624000CE", "NIFTY29DEC2624000PE", "NIFTY29DEC2624050CE", "NIFTY29DEC2624050PE", "NIFTY29DEC2624100CE", "NIFTY29DEC2624100PE",
+			"BANKNIFTY29DEC269000CE", "BANKNIFTY29DEC269000PE", "BANKNIFTY29DEC269100CE", "BANKNIFTY29DEC269100PE",
+		}
+		if got := names("nifty29dec26", "NFO"); !slices.Equal(got, all) {
+			t.Errorf("those that begin with the text come first, the short ones before the long ones: %v", got)
+		}
+		if got := names("NIFTY29DEC2624050PE", ""); !slices.Equal(got, all[3:4]) {
+			t.Errorf("an exact name: %v", got)
+		}
+		if got := names("24050 bank nifty", "NFO"); got != nil {
+			t.Errorf("a word that is missing: %v", got)
+		}
+		if got := names("9000 nifty pe", "NFO"); !slices.Equal(got, all[7:8]) {
+			t.Errorf("words in any order: %v", got)
+		}
+		if got := names("NIFTY", ""); got[0] != "NIFTY" {
+			t.Errorf("the exact name comes first: %v", got)
+		}
+		s.Behave(func(b *Behavior) { b.SearchMost = 7 })
+		if got := names("NIFTY29DEC26", "NFO"); !slices.Equal(got, all[:7]) {
+			t.Errorf("the most that is sent: %v", got)
+		}
+	})
+}
+
+func limited(quantity, limit string) trade.LimitOrder {
+	o := buy(quantity)
+	return trade.LimitOrder{Ref: o.Ref, Product: o.Product, Side: o.Side, Quantity: o.Quantity, Limit: dec(limit), Mode: o.Mode}
+}
+
+// What is left of a limit order can be the best price there is. An order on the other
+// side then trades with it, and the position stays what it was.
+func TestOrdersOfOneAccountMeet(t *testing.T) {
+	bubble(t, func(t *testing.T, s *Server, g *trade.Client) {
+		s.SetPrice(Call, Price{Last: dec("100"), Bid: dec("99.95"), Ask: dec("100.05")})
+		s.Plan(PartlyFilled("65"))
+		g.PlaceLimit(t.Context(), limited("195", "102.05"))
+		holds(t, s, trade.ModeLive, "65")
+
+		sell := buy("65")
+		sell.Side = trade.Sell
+		g.PlaceMarket(t.Context(), sell)
+		holds(t, s, trade.ModeLive, "65")
+		if o := s.Orders(trade.ModeLive); !o[0].Filled.Decimal.Equal(dec("130")) || o[1].Status != trade.OrderComplete || !o[1].AveragePrice.Equal(dec("102.05")) {
+			t.Errorf("got %+v", o)
+		}
+		sell.Quantity = dec("130") // half of it meets our own order, and the rest the market
+		g.PlaceMarket(t.Context(), sell)
+		holds(t, s, trade.ModeLive, "0")
+		if o := s.Orders(trade.ModeLive); o[0].Status != trade.OrderComplete || !o[2].AveragePrice.Equal(dec("101")) {
+			t.Errorf("got %+v", o)
+		}
+		// Below the bid of the market nobody meets it.
+		s.Plan(NeverFilled())
+		g.PlaceLimit(t.Context(), limited("65", "99"))
+		g.PlaceMarket(t.Context(), sell)
+		holds(t, s, trade.ModeLive, "-130")
+	})
+}
+
+// The sandbox goes by the last price, fills all or nothing, and at the limit itself.
+func TestLimitOrdersInTheSandbox(t *testing.T) {
+	bubble(t, func(t *testing.T, s *Server, g *trade.Client) {
+		s.SetMode(trade.ModeSandbox)
+		order := limited("130", "101")
+		order.Mode = trade.ModeSandbox
+		s.SetPrice(Call, Price{Last: dec("102"), Bid: dec("99.95"), Ask: dec("100.05")})
+		g.PlaceLimit(t.Context(), order)
+		holds(t, s, trade.ModeSandbox, "0")
+		s.SetPrice(Call, Price{Last: dec("100.50"), Bid: dec("105"), Ask: dec("106")})
+		holds(t, s, trade.ModeSandbox, "130")
+		if o := s.Orders(trade.ModeSandbox)[0]; !o.AveragePrice.Equal(dec("101")) {
+			t.Errorf("filled at %s", o.AveragePrice)
+		}
+	})
+}
+
+// Many brokers say of a cancelled order that nothing has filled, whatever did.
+func TestCancelledOrderThatReportsZero(t *testing.T) {
+	bubble(t, func(t *testing.T, s *Server, g *trade.Client) {
+		s.Move(Call, "100")
+		s.Behave(func(b *Behavior) { b.ZeroFilled = true })
+		s.Plan(PartlyFilled("65"))
+		id := g.PlaceLimit(t.Context(), limited("130", "102.05")).OrderID
+		if read := g.OrderStatus(t.Context(), id); !read.Order.Filled.Decimal.Equal(dec("65")) {
+			t.Errorf("while it is open: %+v", read.Order)
+		}
+		g.Cancel(t.Context(), trade.CancelOrder{OrderID: id, Mode: trade.ModeLive})
+		read := g.OrderStatus(t.Context(), id)
+		if read.Order.Status != trade.OrderCancelled || !read.Order.Filled.Valid || !read.Order.Filled.Decimal.IsZero() {
+			t.Errorf("after the cancel: %+v", read.Order)
+		}
+		holds(t, s, trade.ModeLive, "65")
 	})
 }

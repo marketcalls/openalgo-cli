@@ -110,6 +110,11 @@ if ! mkdir -p "$dir" || ! [ -w "$dir" ]; then
 	err "cannot write to $dir. Set OPENALGO_INSTALL_DIR to a folder of yours, or run this with sudo"
 fi
 dir=$(CDPATH="" cd -- "$dir" && pwd)
+# mv would put the program into such a folder, under a name nobody looks for. The
+# server's own folder is often called openalgo.
+if [ -d "$dir/$BINARY" ]; then
+	err "$dir/$BINARY is a folder, so the program cannot be installed under that name. Nothing was changed. Set OPENALGO_INSTALL_DIR to another folder, such as $HOME/.local/bin"
+fi
 
 archive="openalgo-cli_${num}_${os}_${arch}.tar.gz"
 base="https://github.com/$REPO/releases/download/$version"

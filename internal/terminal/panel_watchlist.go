@@ -136,7 +136,9 @@ func (p *watchlistPanel) Caption(f Frame) string {
 }
 
 // Needs names the rows on screen and a few beside them. A list that is sorted by
-// live figures needs all of its symbols.
+// live figures needs all of its symbols. Only the selected row can be traded with the
+// next key, so only its details go before other reads. The rest come later, because
+// their prices are named.
 func (p *watchlistPanel) Needs(f Frame) desk.Needs {
 	refs := p.refs(f)
 	const beside = 3
@@ -144,7 +146,10 @@ func (p *watchlistPanel) Needs(f Frame) desk.Needs {
 	if from >= to {
 		return desk.Needs{}
 	}
-	needs := desk.Needs{Prices: refs[from:to], Details: refs[from:to]}
+	needs := desk.Needs{Prices: refs[from:to]}
+	if selected := p.Selected(f); selected != (market.Ref{}) {
+		needs.Details = []market.Ref{selected}
+	}
 	if sort := watchlistShown(f).Sort; sort == prefs.SortChange || sort == prefs.SortVolume {
 		needs.Prices = refs
 	}

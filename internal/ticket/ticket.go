@@ -9,7 +9,8 @@
 // The rules, in the order they matter:
 //
 //  1. Nothing is sent without a Review that was confirmed. One Confirm sends at
-//     most one request, and no request is ever sent again.
+//     most one request, or for CancelAll and CloseAll at most one for each order and
+//     each position of the review, and no request is ever sent again.
 //  2. What is sent is exactly Review.Request. It cannot be changed: to change
 //     anything, drop the review and start another.
 //  3. A review belongs to one mode of the server. When the mode changes, even back
@@ -67,6 +68,10 @@ type Tickets interface {
 	// Dismiss removes a report from the list. It does nothing while the outcome is
 	// not known yet.
 	Dismiss(id uint64)
+	// Halt makes a CancelAll or a CloseAll send nothing more. id is that of its report. The
+	// request that is on its way is not called back, and a position whose orders are being
+	// cancelled is still closed.
+	Halt(id uint64)
 
 	Switcher
 }
@@ -99,13 +104,21 @@ var (
 	ErrNotAccepted = errors.New("read the warning and press y first")
 	ErrModeChanged = errors.New("OpenAlgo changed its mode, so nothing was sent; review the order again")
 	ErrModeUnknown = errors.New("it is not known whether OpenAlgo is in live or sandbox mode, so nothing was sent")
-	ErrHeld        = errors.New("another window on this computer trades this account")
+	// ErrModeLost is about a run that began before: nobody can say whether the mode has
+	// changed there and back meanwhile.
+	ErrModeLost = errors.New("it was not known for a while whether OpenAlgo is in live or sandbox mode, so nothing was sent")
+	ErrHeld     = errors.New("another window on this computer trades this account")
+	ErrSweeping = errors.New("the last cancel all or close all is not over yet: look at its report first")
 )
 
 const (
 	// GuardTime is how long Confirm refuses after Review.ChangedAt, so that a key
 	// pressed for something else cannot confirm.
 	GuardTime = 300 * time.Millisecond
+	// SweepGuardTime is the same for CancelAll and CloseAll. Their keys are one shift away
+	// from those for a single order or position, so the habit of pressing Enter after those
+	// must not confirm it.
+	SweepGuardTime = 1500 * time.Millisecond
 	// CostTime is how long a review waits for margin and charges. After it, or once
 	// they failed, the order can be confirmed and the review says that its cost is
 	// not known: getting out of a position must not depend on an estimate.
@@ -141,9 +154,9 @@ type Snapshot struct {
 	// Reports has every request sent from this window and those left over from the
 	// last time, the newest first.
 	Reports []Report
-	// JournalProblem is why the journal cannot be written, or "". Orders still go
-	// out; the screen must say that an unknown one would be forgotten if the
-	// program ended now.
+	// JournalProblem is why the journal cannot be written, or "". While that lasts
+	// only what takes away an order or a position leaves; the screen must say so, and that
+	// an unknown one from before would be forgotten if the program ended now.
 	JournalProblem string
 	// Switch is the last change of the mode from this window, or nil.
 	Switch *ModeSwitch

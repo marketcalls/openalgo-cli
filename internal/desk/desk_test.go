@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -355,7 +356,8 @@ func TestTooManyRequestsForPositions(t *testing.T) {
 // A full screen for ten minutes with prices moving and orders going out stays
 // within the budget.
 func TestBusySession(t *testing.T) {
-	onDesk(t, func(s *fakeoa.Server, _ *Config) {
+	contracts := slices.Concat(fakeoa.Contracts(), fakeoa.Ladder("NIFTY", "NFO", expiry29, "10000", "50", 280), fakeoa.Ladder("NIFTY", "NFO", expiry29, "25050", "50", 100))
+	onDeskOf(t, contracts, func(s *fakeoa.Server, _ *Config) {
 		s.TradeElsewhere(trade.ModeLive, fakeoa.Call, market.ProductNRML, trade.Buy, "65")
 		for _, interval := range []string{"1m", "5m", "D"} { // short ones, to save time
 			for _, ref := range []market.Ref{fakeoa.Call, fakeoa.Put, fakeoa.Future, fakeoa.Index} {
@@ -367,12 +369,24 @@ func TestBusySession(t *testing.T) {
 		screens := []Needs{
 			{Prices: watched, Depth: watched[:1], Topics: TopicOrders | TopicTrades | TopicFunds, Closely: true},
 			{Prices: watched, Charts: []ChartKey{{fakeoa.Call, "1m"}, {fakeoa.Put, "1m"}, {fakeoa.Future, "5m"}, {fakeoa.Index, "D"}}, Topics: TopicGTTs | TopicHoldings},
-			{Prices: watched, Chain: &ChainNeed{Underlying: market.Ref{Exchange: "NFO", Symbol: "NIFTY"}, Strikes: 10}, Topics: TopicStrategies},
+			{Prices: watched, Chain: every, Topics: TopicStrategies},
 		}
-		start := time.Now()
+		start, scrolled := time.Now(), 0
 		for second := range 600 {
+			// The third screen has every strike, and is scrolled half of the time.
+			screen := screens[second/20%len(screens)]
+			if screen.Chain != nil && second%20 < 10 {
+				rows := b.Snapshot().Chain
+				if rows != nil && len(rows.Rows) > 300 {
+					for _, row := range rows.Rows[9*(second%20) : 9*(second%20)+36] {
+						screen.Prices = append(slices.Clip(screen.Prices), row.Call.Instrument.Ref, row.Put.Instrument.Ref)
+					}
+					scrolled++
+				}
+				b.Watch(screen)
+			}
 			if second%20 == 0 {
-				b.Watch(screens[second/20%len(screens)])
+				b.Watch(screen)
 			}
 			if second%7 == 0 {
 				b.Refresh(TopicOrders | TopicPositions | TopicFunds)
@@ -395,6 +409,9 @@ func TestBusySession(t *testing.T) {
 				t.Fatalf("%d requests in one second", n)
 			}
 		}
-		t.Logf("%d requests in ten minutes", len(requests))
+		if scrolled < 60 || b.asked("/optionchain") > 80 || b.asked("/search") > 2 {
+			t.Errorf("scrolled for %d seconds, %d reads of the chain and %d of the list", scrolled, b.asked("/optionchain"), b.asked("/search"))
+		}
+		t.Logf("%d requests in ten minutes, %d for quotes, %d for chains, %d searches", len(requests), b.asked("/multiquotes"), b.asked("/optionchain"), b.asked("/search"))
 	})
 }

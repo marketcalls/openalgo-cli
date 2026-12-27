@@ -1,6 +1,7 @@
 package fakeoa
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -16,6 +17,8 @@ type Contract struct {
 	market.Row
 	// Start is its price when the server starts, or zero for none.
 	Start decimal.Decimal
+	// OpenInterest is what its quotes report.
+	OpenInterest decimal.Decimal
 	// Multiplier is reported in position rows, in the field called lot_size.
 	Multiplier decimal.Decimal
 	// ReportedProduct is the product of its position rows when the broker keeps
@@ -149,6 +152,26 @@ func ContractsFrom(expiries ...market.Date) []Contract {
 					Start: decimal.NewFromInt(100 + max(inTheMoney, inTheMoney/10)),
 				})
 			}
+		}
+	}
+	return contracts
+}
+
+// Ladder returns the calls and puts of one expiry for a long row of strikes, from the
+// lowest one up. Add the instrument that decides what is at the money.
+func Ladder(underlying, exchange string, expiry market.Date, first, step string, count int) []Contract {
+	d := decimal.RequireFromString
+	var contracts []Contract
+	for i := range count {
+		strike := d(first).Add(d(step).Mul(decimal.NewFromInt(int64(i))))
+		for _, right := range []market.Right{market.Call, market.Put} {
+			contracts = append(contracts, Contract{
+				Row: market.Row{
+					Symbol: underlying + expiry.Compact() + strike.String() + string(right), Exchange: exchange, Type: string(right),
+					Expiry: expiry.Dashed(), Strike: strike, LotSize: d("65"), TickSize: d("0.05"), FreezeQty: d("1800"),
+				},
+				Start: decimal.NewFromInt(int64(100 + i)), OpenInterest: decimal.NewFromInt(int64(1000 + i)),
+			})
 		}
 	}
 	return contracts
@@ -305,15 +328,35 @@ func roundTo(price, tick decimal.Decimal) decimal.Decimal {
 	return market.Instrument{TickSize: tick}.RoundPrice(price, market.RoundNearest)
 }
 
-// search returns the contracts whose symbol contains the text.
+// searchMost is how many instruments a real server sends for one search.
+const searchMost = 500
+
+// search returns the contracts whose symbol contains every word of the text: first the one
+// with exactly this name, then those that begin with it, and then the others, each time the
+// short names before the long ones, and by the alphabet.
 func (s *Server) search(text, exchange string) []Contract {
+	text = strings.ToUpper(strings.TrimSpace(text))
+	words := strings.Fields(text)
 	var found []Contract
 	for _, c := range s.contracts {
-		if strings.Contains(c.Symbol, strings.ToUpper(text)) && (exchange == "" || exchange == c.Exchange) {
+		misses := func(word string) bool { return !strings.Contains(c.Symbol, word) }
+		if (exchange == "" || exchange == c.Exchange) && !slices.ContainsFunc(words, misses) {
 			found = append(found, c)
 		}
 	}
-	return found
+	rank := func(symbol string) int {
+		switch {
+		case symbol == text:
+			return 0
+		case strings.HasPrefix(symbol, text):
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(found, func(a, b Contract) int {
+		return cmp.Or(cmp.Compare(rank(a.Symbol), rank(b.Symbol)), cmp.Compare(len(a.Symbol), len(b.Symbol)), cmp.Compare(a.Symbol, b.Symbol))
+	})
+	return found[:min(len(found), cmp.Or(s.behavior.SearchMost, searchMost))]
 }
 
 // reference returns the instrument that decides which strike is at the money: the

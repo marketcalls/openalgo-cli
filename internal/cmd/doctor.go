@@ -12,6 +12,7 @@ import (
 	"github.com/fatih/color"
 	"github.com/marketcalls/openalgo-cli/internal/client"
 	"github.com/marketcalls/openalgo-cli/internal/config"
+	"github.com/marketcalls/openalgo-cli/internal/output"
 	"github.com/spf13/cobra"
 )
 
@@ -71,6 +72,10 @@ func runDoctor(w io.Writer, profile string, checkUpdate bool) error {
 		allOK = printCheck(w, false, "failed to load config: "+err.Error())
 		return doctorResult(w, allOK)
 	}
+	if resolved.Unsure != nil {
+		allOK = printCheck(w, false, resolved.Unsure.Error())
+		return doctorResult(w, allOK)
+	}
 	if usingEnvCredentials || config.ProfileExists(resolved.ProfileName) {
 		printCheck(w, true, "active profile: "+resolved.ProfileName)
 	} else {
@@ -88,6 +93,7 @@ func runDoctor(w io.Writer, profile string, checkUpdate bool) error {
 	fmt.Fprintf(w, "  Host:      %s\n", resolved.Host)
 	fmt.Fprintf(w, "  REST:      %s\n", resolved.BaseURL)
 	fmt.Fprintf(w, "  WebSocket: %s\n", resolved.WSURL)
+	warnUnencrypted(resolved.Host, resolved.WSURL)
 	c := client.New(resolved)
 	c.SetTimeout(10 * time.Second)
 
@@ -182,7 +188,7 @@ func printCheck(w io.Writer, ok bool, msg string) bool {
 	} else {
 		color.New(color.FgRed).Fprintf(w, "  [FAIL] ")
 	}
-	fmt.Fprintln(w, msg)
+	fmt.Fprintln(w, output.Printable(msg)) // it can hold a text from the server
 	return ok
 }
 

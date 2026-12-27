@@ -4,7 +4,9 @@ package tui
 
 import (
 	"errors"
+	"io"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -259,6 +261,130 @@ func TestLostKeyboard(t *testing.T) {
 	term.Close()
 	if err := endOf(t, ended); err == nil || !errors.Is(err, ErrClosed) {
 		t.Errorf("ended with %v", err)
+	}
+}
+
+// The end of a paste can get lost on the way. The library then takes every key for a
+// part of it, for ever, while a position is open.
+func TestAPasteWhoseEndIsLost(t *testing.T) {
+	t.Parallel()
+	fake := newFakeEngine(optionsScene())
+	term, ended := run(t, fake)
+	term.Read()
+	term.WaitFor("KEYBOARD SCALPING ON")
+	did := func(want ...string) {
+		t.Helper()
+		var got []string
+		waitUntil(t, func() bool { return len(fake.commands()) >= len(want) })
+		for _, c := range fake.commands() {
+			got = append(got, words(c))
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("did %q, want %q", got, want)
+		}
+	}
+	silence := func() { time.Sleep(pasteSilence + 200*time.Millisecond) }
+
+	term.Type(pasteOn + "x\rq")
+	term.WaitFor("A paste has not ended")
+	term.Type("x") // is taken for a part of it
+	silence()
+	did()
+	term.Type(esc)
+	did("off trader")
+	if said := fake.reports(); len(said) != 1 || !strings.Contains(said[0], "nothing was pasted") {
+		t.Errorf("said %q", said)
+	}
+	silence()
+	term.Type("x")
+	did("off trader", "close NIFTY29DEC2624500CE")
+
+	term.Type(pasteOn + "xh")
+	silence()
+	for range 3 {
+		term.Type("\x03")
+		time.Sleep(200 * time.Millisecond)
+	}
+	waitUntil(t, func() bool { return slices.Contains(fake.commands(), engine.Command(engine.Quit{})) })
+	for _, c := range fake.commands()[2:] {
+		if c != engine.Command(engine.Quit{}) {
+			t.Errorf("the text of the paste did %q", words(c))
+		}
+	}
+	fake.finish()
+	if err := endOf(t, ended); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestKeyboardEndsAPaste(t *testing.T) {
+	const kittyCtrl, kittyCtrlC, kittyF6 = "\x1b[57442;5:1u", "\x1b[99;5:1u", "\x1b[17;1:1~"
+	for _, test := range []struct {
+		name string
+		sent []string // each a moment after the one before, or pasteSilence later with a leading "|"
+		want string
+		cut  bool
+	}{
+		{"keys as ever", []string{"q", "|\x03", esc, "|" + f6}, "q\x03" + esc + f6, false},
+		{"a whole paste", []string{pasteOn + "ab\x03c" + pasteOff, "|\x03"}, pasteOn + "ab\x03c" + pasteOff + "\x03", false},
+		{"marks in two parts", []string{pasteOn[:3], pasteOn[3:] + "ab" + pasteOff[:4], pasteOff[4:], "|\x03"}, pasteOn + "ab" + pasteOff + "\x03", false},
+		{"a slow paste", []string{pasteOn + "ab", "|cd", "|" + pasteOff}, pasteOn + "abcd" + pasteOff, false},
+		{"a slow paste with keys in it", []string{pasteOn + "ab", "|xhr\r", "|" + up, "|" + pasteOff}, pasteOn + "abxhr\r" + up + pasteOff, false},
+		{"a key in the middle of a burst", []string{pasteOn + "ab", "\x03", "cd" + pasteOff}, pasteOn + "ab\x03cd" + pasteOff, false},
+		{"ctrl+c after an unfinished one", []string{pasteOn + "ab", "|\x03"}, pasteOn + "ab" + pasteOff + "\x03", true},
+		{"esc after an unfinished one", []string{pasteOn + "ab", "|x", "|" + esc, "q"}, pasteOn + "abx" + pasteOff + esc + "q", true},
+		{"f6 after an unfinished one", []string{pasteOn + "ab", "|" + f6}, pasteOn + "ab" + pasteOff + f6, true},
+		{"reported as sequences", []string{pasteOn + "ab", xRelease, "|" + kittyCtrl, kittyCtrlC}, pasteOn + "ab" + xRelease + kittyCtrl + pasteOff + kittyCtrlC, true},
+		{"reported together", []string{pasteOn + "ab", "|" + kittyCtrl + kittyCtrlC}, pasteOn + "ab" + pasteOff + kittyCtrl + kittyCtrlC, true},
+		{"esc reported as a sequence", []string{pasteOn + "ab", "|" + escPress}, pasteOn + "ab" + pasteOff + escPress, true},
+		{"f6 reported as a sequence", []string{pasteOn + "ab", "|" + kittyF6}, pasteOn + "ab" + pasteOff + kittyF6, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			in, out, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = in.Close() }()
+			k := &keyboard{File: in, lost: func(error) {}}
+			go func() {
+				defer func() { _ = out.Close() }()
+				for _, text := range test.sent {
+					wait := 30 * time.Millisecond
+					if after, late := strings.CutPrefix(text, "|"); late {
+						text, wait = after, pasteSilence+50*time.Millisecond
+					}
+					time.Sleep(wait)
+					_, _ = out.WriteString(text)
+				}
+			}()
+			got, _ := io.ReadAll(k)
+			if string(got) != test.want || k.cut.Load() != test.cut {
+				t.Errorf("got %q, cut %t, want %q", got, k.cut.Load(), test.want)
+			}
+		})
+	}
+}
+
+// Someone who presses the key again and again gets out as well.
+func TestKeyboardEndsAPasteForAnImpatientHand(t *testing.T) {
+	t.Parallel()
+	in, out, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = in.Close() }()
+	k := &keyboard{File: in, lost: func(error) {}}
+	go func() {
+		defer func() { _ = out.Close() }()
+		_, _ = out.WriteString(pasteOn + "ab")
+		for range 8 {
+			time.Sleep(200 * time.Millisecond)
+			_, _ = out.WriteString("\x03")
+		}
+	}()
+	if got, _ := io.ReadAll(k); !strings.Contains(string(got), pasteOff+"\x03") {
+		t.Errorf("the paste goes on: %q", got)
 	}
 }
 

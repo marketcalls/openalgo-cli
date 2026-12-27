@@ -240,14 +240,20 @@ func (e *engine) Run(ctx context.Context) error {
 func (e *engine) finish(ctx context.Context) {
 	e.core.ending = true
 	patience := time.After(lastWait)
-	for e.orders.Load() > 0 {
+	for waiting := true; waiting; {
+		// An answer is there before its request stops counting, so when none is open the
+		// last answer is taken in below. What follows from it can be a request again.
+		over := e.orders.Load() == 0
+		e.applyResults(ctx)
+		if e.orders.Load() == 0 {
+			waiting = !over
+			continue
+		}
 		select {
 		case <-e.results.ready:
-			e.applyResults(ctx)
-			continue
 		case <-patience:
+			waiting = false
 		}
-		break
 	}
 	e.applyResults(ctx)
 	e.core.safely("the last save", e.core.saveAll)
@@ -277,7 +283,7 @@ func (e *engine) act(ctx context.Context) {
 	}
 	for _, j := range out.jobs {
 		if j.order {
-			if e.core.ending {
+			if e.core.ending && !j.last {
 				continue // it stays in the saved state with an unknown outcome
 			}
 			e.orders.Add(1)
@@ -316,8 +322,8 @@ func (e *engine) work(ctx context.Context, j job) {
 			}
 		}
 		e.results.put(result{name: j.name, apply: apply}, 0)
-		if j.order {
-			e.orders.Add(-1)
+		if j.order && e.orders.Add(-1) == 0 {
+			notify(e.results.ready) // the end waits for this, and not only for the answer
 		}
 	}()
 	if j.after != nil {
@@ -349,10 +355,18 @@ func (e *engine) waitForSave(j job) error {
 	defer timer.Stop()
 	select {
 	case <-j.after.written:
-		return j.after.err
+		if j.after.err != nil {
+			return j.after.err
+		}
 	case <-timer.C:
 		return errors.New("the disk did not answer in time")
 	}
+	// The timer stands still while the computer sleeps or this program is stopped. An
+	// entry must not leave then, at a price the trader has never seen.
+	if j.unsaved != nil && time.Now().Round(0).Sub(j.decided) > entrySave {
+		return errors.New("that took too long, press again")
+	}
+	return nil
 }
 
 // writeSaves writes to disk, one after the other, until the queue is closed. Of

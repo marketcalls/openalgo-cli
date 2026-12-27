@@ -55,6 +55,7 @@ type engine struct {
 
 	written        []Entry // what the journal was last asked to keep
 	unwritten      bool    // it could not
+	slowDisk       bool    // the last write took longer than saveTime, or still does
 	journalProblem string
 }
 
@@ -66,6 +67,7 @@ type books struct {
 	positions  trade.PositionBook
 	strategies []trade.Strategy
 	listed     trade.Book // when the strategies were read
+	trades     trade.TradeRows
 }
 
 // New returns a Tickets that has not read or sent anything yet.
@@ -77,7 +79,7 @@ func New(cfg Config) Tickets {
 	if e.log == nil {
 		e.log = slog.New(slog.DiscardHandler)
 	}
-	for _, name := range []bookName{orderBook, gttBook, positionBook, strategyBook} {
+	for _, name := range []bookName{orderBook, gttBook, positionBook, strategyBook, tradeBook} {
 		e.reads[name] = &reader{}
 	}
 	e.newest.Store(&Snapshot{HeldBy: cfg.HeldBy})
@@ -106,7 +108,7 @@ func (e *engine) Run(ctx context.Context) error {
 	e.mu.Unlock()
 	e.work.Wait()
 	e.awaitSwitch()
-	e.save()
+	_ = e.save() // the last snapshot has the problem
 	return nil
 }
 
@@ -151,9 +153,17 @@ func (e *engine) step() {
 	}
 	e.giveUpOld(now)
 	for _, r := range e.sent {
-		r.overall()
-		r.countLeft(view)
-		r.tell(view)
+		if r.sweep == nil {
+			r.overall()
+			r.countLeft(view)
+			r.tell(view)
+		}
+	}
+	for _, r := range e.sent { // after the requests that they are about
+		if r.sweep != nil {
+			r.sweep.follow(view, now)
+			r.sweep.sum(false)
+		}
 	}
 	if e.review != nil {
 		e.judge(e.review, view, now)
@@ -161,8 +171,9 @@ func (e *engine) step() {
 	}
 	e.startReads(view, now)
 	e.publish()
-	if !reflect.DeepEqual(e.entries(), e.written) {
-		e.background(e.save)
+	// While the disk hangs there is one write that waits for it, and not ten more a second.
+	if len(e.saving) == 0 && !reflect.DeepEqual(e.entries(), e.written) {
+		e.background(func() { _ = e.save() })
 	}
 }
 
@@ -173,7 +184,7 @@ func (e *engine) clockSetBack(now time.Time) {
 	limit := now.Round(0).Add(time.Second)
 	later := func(at time.Time) bool { return at.Round(0).After(limit) }
 	own := &e.booksOf
-	if later(own.orders.At) || later(own.gtts.At) || later(own.positions.At) || later(own.listed.At) {
+	if later(own.orders.At) || later(own.gtts.At) || later(own.positions.At) || later(own.listed.At) || later(own.trades.At) {
 		*own = books{}
 	}
 	if later(e.modeFrom) {
@@ -276,6 +287,9 @@ func (e *engine) publish() {
 		next.Switch = &change
 	}
 	for _, r := range e.sent {
+		if r.parent != nil {
+			continue // it is a line of its parent
+		}
 		report := r.Report
 		report.Legs, report.Found = slices.Clone(r.Legs), slices.Clone(r.Found)
 		for _, o := range r.orders {
@@ -332,13 +346,17 @@ func (e *engine) Confirm(id uint64) error {
 		return ErrBlocked
 	case r.State != Ready || e.run == nil:
 		return ErrNotReady
-	case now.Sub(r.ChangedAt) < GuardTime:
+	case now.Sub(r.ChangedAt) < Guard(r.Request):
 		return ErrTooEarly
 	case slices.ContainsFunc(r.Warnings, func(w Warning) bool { return w.Level == LevelMustAccept && !w.Accepted }):
 		return ErrNotAccepted
 	}
 	e.closeReview()
-	sent := e.confirmed(r, view, now)
+	if sweeps(r.Request) {
+		e.startSweep(r, view, now)
+		return nil
+	}
+	sent := e.requestFor(r.ID, r.Request, r.Mode, r.changes, r.closing, r.began, view, now)
 	e.sent = slices.Insert(e.sent, 0, sent)
 	e.makeRoom()
 	e.work.Go(func() { e.deliver(sent) })
@@ -367,14 +385,15 @@ func otherModeNow(server desk.Server, changes uint64) error {
 	return nil
 }
 
-// confirmed makes the report of a review that is sent now. The lock is held.
-func (e *engine) confirmed(r *openReview, view *desk.Snapshot, now time.Time) *sentRequest {
-	words := line(r.Request, view)
+// requestFor makes the report of a request that is sent now. A book from before began proves
+// nothing about what was there before. The lock is held.
+func (e *engine) requestFor(id uint64, request Request, mode trade.Mode, changes uint64, closing bool, began time.Time, view *desk.Snapshot, now time.Time) *sentRequest {
+	words := line(request, view)
 	sent := &sentRequest{
-		Report: Report{ID: r.ID, Request: r.Request, Line: words, Mode: r.Mode, Result: trade.OrderResult{SentAt: now}},
-		orders: makes(r.Request, r.Mode, words, now), closing: r.closing, changes: r.changes,
+		Report: Report{ID: id, Request: request, Line: words, Mode: mode, Result: trade.OrderResult{SentAt: now}},
+		orders: makes(request, mode, words, now), closing: closing, changes: changes,
 	}
-	if start, ok := r.Request.(StartStrategy); ok {
+	if start, ok := request.(StartStrategy); ok {
 		for _, s := range view.Strategies.Rows {
 			if s.ID == start.Strategy.ID {
 				sent.wasRun = s.RunID
@@ -386,10 +405,10 @@ func (e *engine) confirmed(r *openReview, view *desk.Snapshot, now time.Time) *s
 			o.before = row.Quantity
 		}
 		if o.standing {
-			sent.seen, sent.blind = gttIDs(view.GTTs.Rows), !e.readSince(gttBook, r.Mode, r.began)
+			sent.seen, sent.blind = gttIDs(view.GTTs.Rows), !e.readSince(gttBook, mode, began)
 			continue
 		}
-		sent.blind = !e.readSince(orderBook, r.Mode, r.began)
+		sent.blind = !e.readSince(orderBook, mode, began)
 		for _, row := range slices.Concat(view.Orders.Rows, e.booksOf.orders.Rows) {
 			if o.looksLike(row) && !slices.Contains(sent.seen, row.ID) {
 				sent.seen = append(sent.seen, row.ID)
@@ -402,32 +421,40 @@ func (e *engine) confirmed(r *openReview, view *desk.Snapshot, now time.Time) *s
 
 // makeRoom removes the oldest report that may be removed, when there are too many.
 func (e *engine) makeRoom() {
-	for i := len(e.sent) - 1; i > 0 && len(e.sent) > KeepReports; i-- {
-		if !e.sent[i].open() {
-			e.remove(i)
+	reports := slices.DeleteFunc(slices.Clone(e.sent), func(r *sentRequest) bool { return r.parent != nil })
+	for i := len(reports) - 1; i > 0 && len(reports) > KeepReports; i-- {
+		if !slices.ContainsFunc(e.sent, func(r *sentRequest) bool { return (r == reports[i] || r.parent == reports[i]) && r.open() }) {
+			e.remove(reports[i])
+			reports = slices.Delete(reports, i, i+1)
 		}
 	}
 }
 
-// remove takes a report off the list. A full close still has to wait for its orders,
-// unless their outcome was never certain: then the trader has looked.
-func (e *engine) remove(i int) {
-	for _, o := range e.sent[i].orders {
-		if o.placed() && !o.settled && !o.standing {
-			e.loose = append(e.loose, o)
+// remove takes a report off the list, with what was sent for its lines. A full close still
+// has to wait for its orders, unless their outcome was never certain: then the trader has
+// looked.
+func (e *engine) remove(gone *sentRequest) {
+	e.sent = slices.DeleteFunc(e.sent, func(r *sentRequest) bool {
+		if r != gone && r.parent != gone {
+			return false
 		}
-	}
-	e.sent = slices.Delete(e.sent, i, i+1)
+		for _, o := range r.orders {
+			if o.placed() && !o.settled && !o.standing {
+				e.loose = append(e.loose, o)
+			}
+		}
+		return true
+	})
 }
 
 func (e *engine) Dismiss(id uint64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	i := slices.IndexFunc(e.sent, func(r *sentRequest) bool { return r.ID == id })
+	i := slices.IndexFunc(e.sent, func(r *sentRequest) bool { return r.ID == id && r.parent == nil })
 	if i < 0 || !e.sent[i].State.Ended() {
 		return
 	}
-	e.remove(i)
+	e.remove(e.sent[i])
 	e.publish()
 	e.poke()
 }
@@ -453,7 +480,11 @@ func (e *engine) load() {
 			Text: "The list of requests without a certain outcome could not be read" + because(err.Error()) + ". Look at the order book of your broker.",
 		}})
 	}
-	for _, entry := range slices.Backward(entries) {
+	newest := slices.Clone(entries)
+	slices.Reverse(newest)
+	// A run comes before what was sent for it: only that one says that a stop may be gone.
+	slices.SortStableFunc(newest, func(a, b Entry) int { return lastIf(!a.Sweep) - lastIf(!b.Sweep) })
+	for _, entry := range newest {
 		entry.Seen = slices.Concat(entry.Seen, e.cfg.Others[entry.Mode])
 		add(fromEntry(entry, now))
 	}
@@ -470,11 +501,11 @@ func (e *engine) entries() []Entry {
 	return entries
 }
 
-// save writes the journal, if there is anything new to write. An order goes out even
-// when this fails.
-func (e *engine) save() {
+// save writes the journal, if there is anything new to write. It returns nil once
+// everything is on disk, and takes as long as the disk does.
+func (e *engine) save() error {
 	if e.cfg.HeldBy != nil {
-		return
+		return nil
 	}
 	e.saving <- struct{}{}
 	defer func() { <-e.saving }()
@@ -484,9 +515,9 @@ func (e *engine) save() {
 	e.written = entries
 	e.mu.Unlock()
 	if same {
-		return
+		return nil
 	}
-	err := errors.New("this program failed while it wrote the list")
+	err, began := errors.New("this program failed while it wrote the list"), time.Now()
 	func() {
 		defer func() {
 			if fault := recover(); fault != nil {
@@ -497,10 +528,11 @@ func (e *engine) save() {
 	}()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.journalProblem, e.unwritten = "", err != nil
+	e.journalProblem, e.unwritten, e.slowDisk = "", err != nil, time.Since(began) > saveTime
 	if err != nil {
 		e.journalProblem = err.Error()
 		e.log.Error("the journal cannot be written", "error", err)
 	}
 	e.publish()
+	return err
 }

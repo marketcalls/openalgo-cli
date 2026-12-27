@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,12 +17,19 @@ import (
 	"github.com/marketcalls/openalgo-cli/internal/config"
 	"github.com/marketcalls/openalgo-cli/internal/output"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 const exitAPIError = 1
 
-// boolFalse is the string form of a false boolean flag or env value.
-const boolFalse = "false"
+// boolFalse and boolTrue are the string forms of a boolean flag or env value.
+const (
+	boolFalse = "false"
+	boolTrue  = "true"
+)
+
+// statusSuccess is the status of a good reply of OpenAlgo.
+const statusSuccess = "success"
 
 var (
 	version        = "dev"
@@ -52,6 +60,11 @@ func Root() *cobra.Command {
 func Execute() error {
 	err := rootCmd.Execute()
 	if err != nil {
+		var failed *ordersFailedError
+		if errors.As(err, &failed) {
+			printJSONError(failed.APIError)
+			os.Exit(failed.ExitCode())
+		}
 		var apiErr *client.APIError
 		if errors.As(err, &apiErr) {
 			printJSONError(apiErr)
@@ -103,9 +116,31 @@ func printJSONError(apiErr *client.APIError) {
 	if apiErr.RequestID != "" {
 		m["request_id"] = apiErr.RequestID
 	}
-	enc := json.NewEncoder(os.Stderr)
-	enc.SetIndent("", "  ")
-	_ = enc.Encode(m)
+	_ = safely(os.Stderr, func(w io.Writer) error {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(m)
+	})
+}
+
+// toTerminal reports whether a person reads what is written to w. Swapped out by tests.
+var toTerminal = func(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
+// safely runs write and keeps control codes of the server away from a terminal. A file
+// or a pipe gets every byte as it came.
+func safely(w io.Writer, write func(io.Writer) error) error {
+	if !toTerminal(w) {
+		return write(w)
+	}
+	var text bytes.Buffer
+	if err := write(&text); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, output.Printable(text.String()))
+	return err
 }
 
 var versionCmd = &cobra.Command{
@@ -126,7 +161,13 @@ var rootCmd = &cobra.Command{
 quotes from a self-hosted OpenAlgo server, from the command line.
 
 Get started:  openalgo profile login
-To update:    openalgo update`,
+To update:    openalgo update
+
+Exit codes:   0  success
+              1  API or general error, also when every order of a list failed
+              2  refused by the server (HTTP 401 or 403), or no API key
+              3  some orders of a basket, split or multi-leg order failed, and
+                 the others were placed`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -196,6 +237,9 @@ To update:    openalgo update`,
 		}
 
 		if needsAuth(cmd) {
+			if cfg.Unsure != nil {
+				return cfg.Unsure
+			}
 			if err := cfg.Validate(); err != nil {
 				return &authRequiredError{err}
 			}
@@ -287,11 +331,11 @@ func addGroup(parent *cobra.Command, groupID string, cmds ...*cobra.Command) {
 // command opts out, with everything below it, by setting the annotation
 // "no-auth" to "true".
 func needsAuth(cmd *cobra.Command) bool {
-	if f := cmd.Flags().Lookup("dry-run"); f != nil && f.Changed && f.Value.String() == "true" {
+	if f := cmd.Flags().Lookup("dry-run"); f != nil && f.Changed && f.Value.String() == boolTrue {
 		return false
 	}
 	for c := cmd; c != nil; c = c.Parent() {
-		if c.Annotations["no-auth"] == "true" {
+		if c.Annotations["no-auth"] == boolTrue {
 			return false
 		}
 		// Shell completion (__complete) only lists flag values; it must work
@@ -326,7 +370,10 @@ func getOutput() output.Format {
 // RowsPath (e.g. "data" or "data.orders") are rendered instead of the
 // whole envelope.
 func renderData(cmd *cobra.Command, data any) error {
-	w := cmd.OutOrStdout()
+	return safely(cmd.OutOrStdout(), func(w io.Writer) error { return renderTo(w, cmd, data) })
+}
+
+func renderTo(w io.Writer, cmd *cobra.Command, data any) error {
 	if raw, ok := data.(json.RawMessage); ok && len(raw) > 0 && !json.Valid(raw) {
 		if jqFlag != "" {
 			return fmt.Errorf("--jq cannot be applied: the response is not JSON")

@@ -1,0 +1,24 @@
+ broker1 │ [1m SANDBOX [m │ [1mNIFTY[m NFO 24,512.40 │ 29DEC26 │ NRML │ feed ok    day -- 
+[1m KEYBOARD SCALPING OFF[m   turned off by you    MARKET  lots 2 (130)[1m       a = on [m
+┌─[1m CALL 24500 (chart) [m───┬─[1m STRIKES [m─ at the money ───┬─[1m PUT 24500 [m────────────┐
+│ last [1m    112.35[m        │    172.10  24400     58.20 │ last [1m     98.60[m        │
+│ bid  ┏━[1m LOSS LIMIT OF THE DAY [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓      │
+│ ask  [1;7m[m┃                                                                ┃[1;7m[m      │
+│ Up   ┃ Mode         [1m SANDBOX [m  live has its own                       ┃      │
+│ Down ┃ Limit now    5,000 INR a day                                   ┃      │
+├─[1m POSI[m┃ Today        lost 3,120 INR here                               ┃[1m[m──────┤
+│   no ┃                                                                ┃      │
+│      ┃ [1m> [mAmount     [1m[3_           ][m INR                               ┃      │
+│      ┃                                                                ┃      │
+│      ┃ [1mYou have lost that much today already. This turns scalping off[m ┃      │
+├─[1m LAST[m┃ [1mat once, and no entry is sent until 25 Dec 00:00. Press y,    [m ┃[1m[m TOOK ┤
+│ no or┃ [1mthen Enter.                                                   [m ┃      │
+│      ┃                                                                ┃      │
+│      ┃                                                                ┃      │
+│      ┃                                                                ┃      │
+├─ MESS┗━[1m y, then Enter   Esc close [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ INR ─┤
+│ 11:02:11  Keyboard scalping is off.                                          │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ [1m[ ][m strike  [1m+ -[m lots  [1mx[m close  [1mh[m half  [1mr[m reverse  [1mF6[m close all  [1mF7[m cancel      
+ [1mTab[m next  [1ms[m stops  [1m/[m symbol  [1me[m expiry  [1mp[m product  [1mc[m chart  [1m?[m help  [1mq[m quit      

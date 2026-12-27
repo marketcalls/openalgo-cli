@@ -516,6 +516,7 @@ func (r *rig) watch() {
 	defer r.mu.Unlock()
 	for _, mode := range []trade.Mode{trade.ModeLive, trade.ModeSandbox} {
 		r.checkTrades(mode)
+		r.checkLimits(mode)
 		r.checkStop(mode)
 	}
 }
@@ -536,6 +537,28 @@ func (r *rig) checkTrades(mode trade.Mode) {
 			continue
 		}
 		r.breaks("%s order %s turned %s into %s, and nobody asked for it", t.Side, t.OrderID, was, held)
+	}
+}
+
+// checkLimits checks that no fill is beyond the limit of its order, and that there is never
+// more than one open limit entry.
+func (r *rig) checkLimits(mode trade.Mode) {
+	limits, open := map[string]decimal.Decimal{}, 0
+	for _, o := range r.server.Orders(mode) {
+		if o.PriceType == trade.PriceLimit {
+			limits[o.ID] = o.Limit
+			if !o.Status.Ended() {
+				open++
+			}
+		}
+	}
+	if open > 1 {
+		r.breaks("%d limit entries are open in %s mode", open, mode)
+	}
+	for _, t := range r.server.Trades(mode) {
+		if limit, limited := limits[t.OrderID]; limited && t.Side.Signed(t.Price.Sub(limit)).IsPositive() {
+			r.breaks("%s order %s filled at %s, beyond its limit %s", t.Side, t.OrderID, t.Price, limit)
+		}
 	}
 }
 

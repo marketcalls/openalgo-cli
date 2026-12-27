@@ -141,3 +141,19 @@ func TestRender_DefaultIsJSON(t *testing.T) {
 		t.Errorf("expected MSFT, got: %v", parsed[0]["symbol"])
 	}
 }
+
+func TestPrintable(t *testing.T) {
+	for text, want := range map[string]string{
+		"a,b\tc\nd\n":              "a,b\tc\nd\n",
+		"\x1b]0;title\x07rejected": "]0;titlerejected",
+		"\x1b[2Jgone":              "[2Jgone",
+		"hidden\rshown":            "hiddenshown",
+		"one\u009b2Jbyte":          "one2Jbyte",
+		"re\u202everse":            "reverse",
+		"\u20b9 1,200 \u0939":      "\u20b9 1,200 \u0939",
+	} {
+		if got := Printable(text); got != want {
+			t.Errorf("Printable(%q) = %q, want %q", text, got, want)
+		}
+	}
+}

@@ -1269,6 +1269,30 @@ func TestCloseSentBeforeTheOrdersWereReadIsRememberedAsSuch(t *testing.T) {
 	b.wantMine(call, 0)
 }
 
+// The last session closed its position well before it ended, and the server listed nothing
+// then. What it did a minute ago is remembered, but that is no reason to refuse the first
+// press: the first book shows that nothing is open. Seeds 40960, 41437 and 42984 of the
+// random sessions found this.
+func TestFirstPressAfterARestartWithNothingOpen(t *testing.T) {
+	b := newBench(t)
+	b.open()
+	b.close(call)
+	b.wait(0.05)
+	b.server.emptyBook = true
+	b.wait(6)
+	b.wantFlat()
+	b.kill()
+	b.server.emptyBook = false
+	b.wait(10)
+	b.boot()
+	b.until("scalping can be turned on", func() bool { return b.core.blocked() == "" })
+	b.turnOn()
+	b.buy()
+	b.wait(1)
+	b.wantSent("entry BUY 65", "close CLOSE", "entry BUY 65")
+	b.wantStop(call, StopWorking, "90")
+}
+
 // A position is closed, the program is started again at once, and the server
 // still shows it. Nothing may be built on that.
 func TestOldBookAfterARestartIsNotANewPosition(t *testing.T) {
@@ -1804,4 +1828,120 @@ func TestHalfIsNotSentOnASlowAnswerWhenAnOrderCanStillCome(t *testing.T) {
 	b.wantSent("entry SELL 130", "entry BUY 130")
 	b.wantHeld(call, 0)
 	b.wantNothingBroken()
+}
+
+// The program ends while it still doubts what the server shows. The next start cannot know
+// that its own order may have opened this, unless that was saved. Found by the random
+// test, seed 22090 with switches.
+func TestPositionInDoubtAtTheEndRaisesAnAlarmAfterARestart(t *testing.T) {
+	for name, wait := range map[string]struct{ before, down float64 }{
+		"at once": {0.2, 5}, "after a second": {1, 5}, "after three seconds": {3, 5},
+		"while the alarm shows": {6.5, 5}, "believed": {8, 5}, "a long time down": {7.5, 600},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.open()
+			b.server.noFlatRows = true
+			b.close(call)
+			b.wait(3)
+			b.server.elsewhere(call, 65)
+			b.wait(wait.before)
+			b.kill()
+			b.wait(wait.down)
+			b.boot()
+			b.wait(4)
+			b.wantHeld(call, 65)
+			b.wantAlarm(AlarmNoStop)
+		})
+	}
+}
+
+// A position from elsewhere is no concern of an order that ended long before.
+func TestPositionFromElsewhereAfterARestartRaisesNoAlarm(t *testing.T) {
+	b := flatAgain(t)
+	b.kill()
+	b.server.elsewhere(call, 65)
+	b.wait(600)
+	b.boot()
+	b.wait(10)
+	b.wantHeld(call, 65)
+	b.wantNoAlarm()
+	b = flatAgain(t)
+	b.kill()
+	b.wait(5)
+	b.boot()
+	b.wait(100)
+	b.wantNoAlarm()
+	b.server.elsewhere(call, 65)
+	b.wait(10)
+	b.wantNoAlarm()
+}
+
+// The program ends after an entry was accepted and before there was a price to work out its
+// stop from. It is not known at the next start that a stop is owed, so the order says so.
+// Seed 74345 of the random sessions found this.
+func TestRestartBeforeAnEntryHasItsStop(t *testing.T) {
+	for _, test := range []struct {
+		name, cap, stop string // without a stop nothing fills
+		fate            fate
+	}{
+		{"market", "", "90", fate{fillsAt: 2 * time.Second}},
+		{"limit", "2%", "90.05", fate{fillsAt: 2 * time.Second}},
+		{"limit, nothing filled", "2%", "", fate{parts: []float64{}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			b := newBench(t)
+			if test.cap != "" {
+				b.limits(test.cap)
+			}
+			b.turnOn()
+			test.fate.reply, test.fate.noPush = time.Second, true
+			b.next(test.fate)
+			b.buy()
+			b.server.silent[call], b.server.noQuotes = true, true
+			delete(b.core.prices, call)
+			b.until("it is accepted", func() bool { return len(b.core.history) == 1 && b.core.history[0].phase == phaseAccepted })
+			if a := b.contract(call); a.stop != nil || a.want == nil {
+				b.fail("there was a price: stop %+v", a.stop)
+			}
+			b.wait(0.2)
+			b.kill()
+			b.server.silent[call], b.server.noQuotes = false, false
+			b.wait(4)
+			b.boot()
+			b.wait(6)
+			b.wantNoAlarm()
+			if test.stop != "" {
+				b.wantMine(call, 65)
+				b.wantStop(call, StopWorking, test.stop)
+				return
+			}
+			b.wait(70)
+			b.wantHeld(call, 0)
+			if a := b.contract(call); a != nil && (a.stop != nil || a.want != nil || a.verify) {
+				b.fail("it still has a stop: %+v", *a)
+			}
+		})
+	}
+}
+
+// Such a stop works like any other of an entry, also when the price has passed it by then.
+func TestRestartBeforeAnEntryHasItsStopAndThePricePassedIt(t *testing.T) {
+	b := newBench(t)
+	b.turnOn()
+	b.next(fate{reply: time.Second, noPush: true})
+	b.buy()
+	b.server.silent[call], b.server.noQuotes = true, true
+	delete(b.core.prices, call)
+	b.until("it is accepted", func() bool { return len(b.core.history) == 1 && b.core.history[0].phase == phaseAccepted })
+	b.wait(0.2)
+	b.kill()
+	b.server.silent[call], b.server.noQuotes = false, false
+	b.server.setPrice(call, dec("80"))
+	b.wait(4)
+	b.boot()
+	b.wait(6)
+	b.wantSent("entry BUY 65", "stop CLOSE")
+	b.wantHeld(call, 0)
+	b.wantNoAlarm()
 }

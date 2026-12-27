@@ -15,7 +15,7 @@ Trade from your terminal window, by hand or with a script, through your own [Ope
 | You want to | Use | How orders go out |
 |---|---|---|
 | look at the market and your account, and place orders of every kind | [`openalgo tui`](#trading-terminal) | after a review, with Enter |
-| trade fast in one contract, with stops | [`openalgo scalp`](#keyboard-scalper) | at once, one key is one market order |
+| trade fast in one contract, with stops | [`openalgo scalp`](#keyboard-scalper) | at once, one key is one order |
 | let a script, a schedule or an AI agent work | [the other commands](#commands), such as `openalgo order place` | at once, when the command runs |
 
 OpenAlgo is a self-hosted, broker-agnostic trading platform. One OpenAlgo server connects to one broker and gives every program the same API and the same symbol format, for every exchange it supports, today NSE, BSE, NFO, BFO, CDS, BCD, MCX, crypto and more. This CLI talks only to your own server.
@@ -104,7 +104,7 @@ Press a number for a workspace:
 | Key | Workspace |
 |---|---|
 | `1` | Market: watchlists, a live chart with indicators, and market depth |
-| `2` | Options: the option chain with bid and ask or Greeks, and two charts |
+| `2` | Options: the option chain with bid and ask or Greeks, up to every strike of an expiry, and two charts |
 | `3` | Portfolio: positions with live P&L, holdings and funds |
 | `4` | Orders: the order book, the trade book, and what became of every order sent from here |
 | `5` | Basket: several legs that are reviewed and sent together |
@@ -142,7 +142,7 @@ An order is sent only from the review, with Enter:
 Know this before you trade in it:
 
 - **No stops run in it.** A position has no stop unless you send one yourself: an `SL` or `SL-M` order, or a good-till-triggered order. Stops of the scalper run only while the scalper is open.
-- **No key closes every position or cancels every order.** You do it one at a time, each after a review.
+- **`X` in Orders cancels all open orders, and `C` in Positions closes all positions,** those of other programs too. Each has one review that lists everything first. Closing all cancels the orders on each position before it closes it, so a position has no stop for a few seconds. It is called closed when the position book shows it. If its close fails, or something is left open without its stop, the terminal raises an alarm that names it.
 - **Only one window on a computer trades an account,** and the scalper counts too. A second window only watches. The [reference](docs/openalgo-cli.md#know-before-you-trade) says what this does not cover.
 - **In Semi-Auto mode nothing is placed at once.** Orders wait for your approval in OpenAlgo. They then run in the mode the server is in at that moment, live included. A strategy run started as live is the exception: it sends real orders at once.
 - **Alerts ring only while the terminal is open,** and not while the scalper is open in its place. They never send an order.
@@ -158,7 +158,7 @@ openalgo scalp --symbol RELIANCE --exchange NSE --sl 0.5%
 `openalgo scalp` is for fast trades with single keys: options with the call and the put side by side, or one future, stock or coin with its order book, plus a live chart and stops, targets and trailing stops.
 
 > [!WARNING]
-> **One key press sends a market order, without a question.** Orders are real when the first line says `LIVE`. Learn the keys while it says `SANDBOX`.
+> **One key press sends an order, without a question.** It is a market order, unless you chose limit entries with `n`. Orders are real when the first line says `LIVE`. Learn the keys while it says `SANDBOX`.
 
 <p align="center">
   <img src="docs/images/scalp-options.png" width="900" alt="Scalper on options with an open call position and lines for entry, stop and target in the chart.">
@@ -177,6 +177,8 @@ It starts with scalping off. Press `a`, read the mode, the symbol and the quanti
 | `s` | stop, target and trailing stop |
 | `[` `]` / `+` `-` | strike / lots |
 | Esc | turn scalping off. Choosing another symbol does that too |
+| `n` | entries as market orders, or as limit orders with a cap, while scalping is off |
+| `l` | loss limit of the day: once you have lost that much here, no position is opened until the next trading day |
 | `M` / `T` | switch between live and sandbox / choose a color theme, both only while scalping is off |
 | `q` | quit, or back to the terminal when you came from there with `K` |
 
@@ -196,7 +198,8 @@ Know this before you trade with it:
 - **A new position has no stop unless you set one,** with `--sl`, which counts until you quit, or with `s`. A target is no stop, and a trailing stop alone does nothing until the price has moved in your favor. Set a stop as well.
 - **Every exit is a market order.** The price you get can be worse than the stop, most of all in a fast or thin market.
 - **Do not use it in Semi-Auto mode.** Its exits would wait for your approval too.
-- **It enters and exits with market orders only,** in the one underlying or symbol on the screen. For limit orders, baskets and orders that stay, use the trading terminal.
+- **Entries are market orders, or limit orders with a cap that you choose with `n`,** in the one underlying or symbol on the screen. What has not filled after 2 seconds is cancelled. If the program is killed in that time, the order stays at the broker and can fill without a stop. For baskets and orders that stay, use the trading terminal.
+- **The loss limit closes nothing.** Your loss can grow past it until your stop, or you, close the position.
 
 The [reference](docs/openalgo-cli.md#stops-targets-and-trailing-stops) says what happens to the stops in every other case.
 
@@ -624,16 +627,21 @@ OpenAlgo can return HTTP 200 with `{"status":"error"}`; the CLI treats that as a
 | Code | Meaning |
 |------|---------|
 | `0` | Success |
-| `1` | API or general error |
+| `1` | API or general error, also when every order of a list failed |
 | `2` | Refused (401 or 403), or no API key configured |
+| `3` | Some orders of a basket, split or multi-leg order failed, and the others were placed |
 
 Exit code 2 does not always mean a wrong key. The server gives the same answer when the broker session has ended, which usually happens daily, so check the broker login in the OpenAlgo dashboard first. `openalgo doctor` tells the two apart. Actions that Semi-Auto mode refuses also exit with 2; the hint then says that the key is fine.
 
-Read-only requests are retried on 429 and 5xx with exponential backoff. The slow commands (backtests, `portfolio holdings` and `sector rotation`) are not repeated after a 504, because the server may still be working on the first request. Requests that change state (orders, cancels, toggles) are retried only on 429, so a server error never causes a duplicate order. When a state-changing request times out or loses its connection after it was sent, or a gateway answers 502/503/504, the error starts with `outcome unknown`: the order may have been placed, so check `openalgo order list` / `openalgo order trades` before retrying. Do the same after a status 500: the error then carries the server's reason, but that does not prove that nothing was placed.
+Read-only requests are retried on 429 and 5xx with exponential backoff. The slow commands (backtests, `portfolio holdings` and `sector rotation`) are not repeated after a 504, because the server may still be working on the first request. The CLI waits at most 10 seconds before it repeats a read. A request that changes state (orders, cancels, toggles) is repeated only when OpenAlgo's own rate limiter refused it and the wait is at most 2 seconds, so the CLI never causes a duplicate order.
 
-`order basket`, `order split`, `option multi-order` and split option orders send several orders and can succeed as a command while some of them fail. Check every entry in `results`. If the `message` of a failed entry says that the order may have been placed, its outcome is unknown as well: check the order book before you place that one again, and never resend the whole list.
+The error of such a request starts with `outcome unknown` when it timed out or lost its connection after it was sent, when the server answered with a status of 500 or higher or 408, or when the reply is a redirect, a web page, empty or cut. The order may have been placed: look at the list that the hint names (`openalgo order list`, or `openalgo gtt list` for a standing order) before you send it again. The server's own words follow and often say that the broker refused it. A few refusals that OpenAlgo gives before it calls the broker stay plain errors.
 
-Messages (`telegram`, `whatsapp`, `slack` and `discord` sends) are also retried only on 429. If OpenAlgo itself reports the failure, the error says why. The message was not delivered, with one exception: if the service `did not answer in time`, it can still have arrived, so check the channel before sending again. After a timeout, or a server error without an OpenAlgo reply, the error starts with `outcome unknown`: check the channel before sending again.
+Redirects are never followed, because they would carry the API key to another address. The error names the new address; set it as the host if it is yours.
+
+`order basket`, `order split`, `option multi-order` and split option orders send several orders, and some can fail while others are placed. The reply is printed in any case; stderr says how many failed, and the exit code is 3 when some failed and 1 when all did. Check every entry in `results`. If the `message` of a failed entry says that the order may have been placed, its outcome is unknown as well: check the order book before you place that one again, and never resend the whole list.
+
+Messages (`telegram`, `whatsapp`, `slack` and `discord` sends) are also repeated only after a 429 with a short wait. If OpenAlgo itself reports the failure, the error says why. The message was not delivered, with one exception: if the service `did not answer in time`, it can still have arrived, so check the channel before sending again. After a timeout, or a server error without an OpenAlgo reply, the error starts with `outcome unknown`: check the channel before sending again.
 
 ## Configuration
 
@@ -644,7 +652,7 @@ Messages (`telegram`, `whatsapp`, `slack` and `discord` sends) are also retried 
 | `OPENALGO_WS_URL` | WebSocket URL for `stream`, `tui` and `scalp`. Applies only together with `OPENALGO_API_KEY`; profiles use their `ws_url` field. Defaults to one derived from the host. |
 | `OPENALGO_PROFILE` | Profile name to use. |
 | `OPENALGO_OUTPUT` | Default output format: `json` or `csv`. |
-| `OPENALGO_CONFIG_DIR` | Config directory. Defaults to `~/.config/openalgo`. |
+| `OPENALGO_CONFIG_DIR` | Config directory. Defaults to `~/.config/openalgo`. `profile login` needs it when there is no home folder. |
 | `OPENALGO_QUIET` | Suppress non-data output such as warnings, hints, and color. |
 | `OPENALGO_VERBOSE` | Show HTTP request summaries on stderr. |
 | `OPENALGO_DEBUG` | Show HTTP request and response headers and bodies on stderr. |

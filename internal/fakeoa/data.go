@@ -72,9 +72,10 @@ func byDate(contracts map[market.Date][]Contract) []market.Date {
 
 func (s *Server) quote(ref market.Ref) object {
 	price := s.prices[ref]
+	c, _ := s.contract(ref)
 	return object{
 		"ltp": num(price.Last), "bid": num(price.Bid), "ask": num(price.Ask), "open": num(price.Last), "high": num(price.Last),
-		"low": num(price.Last), "prev_close": num(price.Last), "volume": num(s.volumes[ref]), "oi": 0,
+		"low": num(price.Last), "prev_close": num(price.Last), "volume": num(s.volumes[ref]), "oi": num(c.OpenInterest),
 	}
 }
 

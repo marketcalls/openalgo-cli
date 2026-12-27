@@ -431,3 +431,127 @@ func TestAnotherSymbolTurnsScalpingOff(t *testing.T) {
 		})
 	}
 }
+
+// newList is the list of contracts the server loads in the morning, with other details
+// for the options.
+func (s *simServer) newList(change func(*market.Instrument)) {
+	for ref, in := range s.list {
+		if in.Kind == market.KindOption {
+			change(&in)
+			s.list[ref] = in
+		}
+	}
+}
+
+func largerLots(in *market.Instrument) {
+	in.LotSize, in.TickSize, in.FreezeQty = dec("75"), dec("0.1"), dec("1800")
+}
+
+func TestDetailsAreReadAgainFromTheNewList(t *testing.T) {
+	b := newBench(t)
+	b.turnOn()
+	number := b.setup().Number
+	b.server.newList(largerLots)
+	b.wait(660)
+	if in := b.core.instrument(call); !in.LotSize.Equal(dec("75")) || !in.TickSize.Equal(dec("0.1")) || !in.FreezeQty.Equal(dec("1800")) {
+		b.fail("the details are still %+v", in)
+	}
+	b.wantOff(OffLotChanged) // the trader agreed to another quantity
+	b.wantMessage("a lot of NIFTY29DEC2624500CE is now 75, it was 65")
+	b.send(PressEntry{Setup: number, Contract: call, Side: trade.Buy, ShownPrice: dec("100"), PressedAt: b.now})
+	b.wait(1)
+	b.wantSent()
+	b.turnOn()
+	b.buy()
+	b.wait(3)
+	b.wantSent("entry BUY 75")
+}
+
+func TestDetailsOfAPositionThatIsNotOnScreen(t *testing.T) {
+	b := newBench(t)
+	b.open()
+	a := b.contract(call)
+	b.send(Choose{Symbol: "SBIN", Exchange: "NSE"})
+	b.wait(1)
+	b.turnOn()
+	b.server.newList(largerLots)
+	b.wait(660)
+	if !a.in.FreezeQty.Equal(dec("1800")) {
+		b.fail("the details are still %+v", a.in)
+	}
+	b.wantMessage("a lot of NIFTY29DEC2624500CE is now 75, it was 65")
+	if !a.held().Equal(dec("65")) || a.stop == nil || !a.stop.StopPrice.Equal(dec("90")) {
+		b.fail("the position is %s with the stop %+v", a.held(), a.stop)
+	}
+	if !b.core.on {
+		b.fail("scalping another symbol was turned off")
+	}
+}
+
+func TestDetailsDoNotChangeUnderAnOrder(t *testing.T) {
+	lot := func(b *bench, want string) {
+		t.Helper()
+		if in := b.core.instrument(call); !in.LotSize.Equal(dec(want)) || !b.contract(call).in.LotSize.Equal(dec(want)) {
+			b.fail("a lot is %s here and %s in the position, want %s", in.LotSize, b.contract(call).in.LotSize, want)
+		}
+	}
+	t.Run("one that was sent before", func(t *testing.T) {
+		b := newBench(t)
+		b.turnOn()
+		b.wait(590)
+		b.next(fate{fillsAt: 30 * time.Second})
+		b.buy()
+		b.server.newList(largerLots)
+		b.wait(25)
+		lot(b, "65")
+		b.wait(30)
+		lot(b, "75")
+		b.wantHeld(call, 65)
+	})
+	t.Run("one that is sent while they are read", func(t *testing.T) {
+		b := newBench(t)
+		b.turnOn()
+		b.wait(560)
+		b.server.newList(largerLots)
+		quick := b.server.delay
+		b.server.delay = func() time.Duration { return 2 * time.Second } // there and back
+		n := b.calls["instrument"]
+		b.until("the details are read again", func() bool { return b.calls["instrument"] > n })
+		b.server.delay = quick
+		b.next(fate{fillsAt: 8 * time.Second})
+		b.buy()
+		b.wait(6)
+		b.wantSent("entry BUY 65")
+		lot(b, "65")
+		b.wait(20)
+		lot(b, "75")
+	})
+}
+
+// While the server loads its list it can miss a contract, or a part of its details.
+func TestKnownDetailsStayWhenTheyCannotBeRead(t *testing.T) {
+	for name, change := range map[string]func(b *bench){
+		"no answer":          func(b *bench) { b.server.down = true },
+		"no such contract":   func(b *bench) { delete(b.server.list, call) },
+		"no lot size":        func(b *bench) { b.server.newList(func(in *market.Instrument) { in.LotSize = decimal.Zero }) },
+		"no tick size":       func(b *bench) { b.server.newList(func(in *market.Instrument) { in.TickSize = decimal.Zero }) },
+		"no freeze quantity": func(b *bench) { b.server.newList(func(in *market.Instrument) { in.FreezeQty = decimal.Zero }) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.wait(590)
+			was, n := b.core.instrument(call), b.calls["instrument"]
+			change(b)
+			b.wait(30)
+			b.server.down = false
+			if b.calls["instrument"] == n {
+				b.fail("the details were not read again")
+			}
+			if in := b.core.instrument(call); !in.LotSize.Equal(was.LotSize) || !in.TickSize.Equal(was.TickSize) || !in.FreezeQty.Equal(was.FreezeQty) {
+				b.fail("the details are %+v, want %+v", in, was)
+			}
+			b.wait(5)
+			b.turnOn()
+		})
+	}
+}

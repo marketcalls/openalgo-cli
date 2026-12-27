@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/marketcalls/openalgo-cli/internal/api"
 	"github.com/marketcalls/openalgo-cli/internal/client"
+	"github.com/marketcalls/openalgo-cli/internal/config"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -119,6 +121,10 @@ func runRootStderr(t *testing.T, args ...string) (stdout, stderr string, err err
 func exitCodeOf(err error) int {
 	if err == nil {
 		return 0
+	}
+	var failed *ordersFailedError
+	if errors.As(err, &failed) {
+		return failed.ExitCode()
 	}
 	var apiErr *client.APIError
 	if errors.As(err, &apiErr) {
@@ -250,6 +256,36 @@ func TestCommandSmoke_NoRequest(t *testing.T) {
 				t.Errorf("sent %d requests despite a validation error", n)
 			}
 		})
+	}
+}
+
+// With a damaged config.yaml the CLI does not guess to which server an order goes, and
+// `profile switch` settles it.
+func TestDamagedConfigSendsNothing(t *testing.T) {
+	requests := setupMockClients(t, 200, `{"status":"success","orderid":"1"}`)
+	t.Setenv("OPENALGO_API_KEY", "")
+	for _, name := range []string{"default", "office"} {
+		if err := config.SaveProfile(name, &config.Profile{APIKey: smokeKey}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite(t, filepath.Join(config.Dir(), "config.yaml"), "")
+
+	place := []string{"order", "place", "--symbol", "SBIN", "--exchange", "NSE", "--action", "BUY", "--quantity", "1", "--product", "CNC"}
+	if _, err := runRoot(t, place...); exitCodeOf(err) != 1 || !strings.Contains(err.Error(), "profile switch") || len(requests()) != 0 {
+		t.Fatalf("err = %v after %d requests, want an error before anything is sent", err, len(requests()))
+	}
+	if out, err := runRoot(t, "version"); err != nil {
+		t.Errorf("version: %v\n%s", err, out)
+	}
+	if out, stderr, err := runRootStderr(t, "profile", "list"); err != nil || strings.Contains(out, "(active)") || !strings.Contains(stderr, "profile switch") {
+		t.Errorf("profile list: %v\n%s%s", err, out, stderr)
+	}
+	if _, err := runRoot(t, "profile", "switch", "office"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runRoot(t, place...); err != nil || len(requests()) != 1 {
+		t.Errorf("after the switch: %v, %d requests", err, len(requests()))
 	}
 }
 
@@ -534,6 +570,33 @@ func TestNotificationFailures(t *testing.T) {
 	}
 }
 
+// A login page with status 200 must not end with exit code 0, neither for an order
+// nor for the ping that scripts use to test the connection.
+func TestWebPageIsNoAnswer(t *testing.T) {
+	const page = "<!DOCTYPE html><html><title>Sign in</title></html>"
+	tests := []struct {
+		args    []string
+		unknown bool
+	}{
+		{[]string{"order", "place", "--symbol", "SBIN", "--exchange", "NSE", "--action", "BUY", "--quantity", "1", "--product", "CNC"}, true},
+		{[]string{"api", "POST", "/placeorder", "--body", `{"symbol":"SBIN"}`}, true},
+		{[]string{"ping", "--quiet"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.args[:2], " "), func(t *testing.T) {
+			setupMockClients(t, 200, page)
+			t.Setenv("OPENALGO_HOST", apiClient.BaseURL) // api takes the host from the config
+			stdout, err := runRoot(t, tt.args...)
+			if exitCodeOf(err) != 1 || stdout != "" {
+				t.Fatalf("err = %v, stdout = %q, want exit code 1 and no output", err, stdout)
+			}
+			if got := strings.Contains(err.Error(), "outcome unknown"); got != tt.unknown {
+				t.Errorf("err = %v, outcome unknown = %v, want %v", err, got, tt.unknown)
+			}
+		})
+	}
+}
+
 func TestQueuedOrderNote(t *testing.T) {
 	const queued = `{"status":"success","message":"Order queued for approval in Action Center","mode":"semi_auto","pending_order_id":42}`
 	place := []string{"order", "place", "--symbol", "SBIN", "--exchange", "NSE", "--action", "BUY", "--quantity", "1", "--product", "CNC"}
@@ -598,6 +661,72 @@ func TestQueuedOrderNote_RawAPI(t *testing.T) {
 	}
 }
 
+// A stop written as a standing order at MARKET may never trade behind some brokers.
+func TestMarketGTTNote(t *testing.T) {
+	order := []string{"--symbol", "SBIN", "--exchange", "NSE", "--action", "SELL", "--product", "CNC", "--quantity", "1", "--triggerprice-sl", "740"}
+	with := func(base []string, more ...string) []string { return append(append(base, order...), more...) }
+	place := func(more ...string) []string { return with([]string{"gtt", "place"}, more...) }
+	tests := []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{"place at market", place("--trigger-type", "single", "--price", "0", "--pricetype", "market"), true},
+		{"dry run", place("--trigger-type", "SINGLE", "--price", "0", "--pricetype", "MARKET", "--dry-run"), true},
+		{"modify to market", with([]string{"gtt", "modify", "--trigger-id", "1"}, "--trigger-type", "SINGLE", "--price", "0", "--pricetype", "MARKET"), true},
+		{"quiet", place("--trigger-type", "SINGLE", "--price", "0", "--pricetype", "MARKET", "--quiet"), false},
+		{"limit", place("--trigger-type", "SINGLE", "--price", "739", "--pricetype", "LIMIT"), false},
+		{"no price type means limit", place("--trigger-type", "SINGLE", "--price", "739"), false},
+		{"pair", place("--trigger-type", "OCO", "--price", "0", "--pricetype", "MARKET", "--stoploss", "739", "--triggerprice-tg", "860", "--target", "861"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupMockClients(t, 200, `{"status":"success","trigger_id":"1"}`)
+			stdout, stderr, err := runRootStderr(t, tt.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tt.want {
+				if stderr != "" {
+					t.Errorf("stderr = %q, want nothing", stderr)
+				}
+				return
+			}
+			if strings.Count(stderr, "\n") != 1 || !strings.Contains(stderr, "may not trade") || !strings.Contains(stderr, "LIMIT") {
+				t.Errorf("stderr = %q, want one line that names the safer way", stderr)
+			}
+			if strings.Contains(stdout, "may not trade") {
+				t.Errorf("stdout must stay the server's reply:\n%s", stdout)
+			}
+		})
+	}
+}
+
+// A change of the price alone also sends disclosed quantity 0, which can show the
+// whole order to the market.
+func TestDisclosedQuantityNote(t *testing.T) {
+	modify := []string{"order", "modify", "--orderid", "1", "--symbol", "SBIN", "--exchange", "NSE", "--action", "BUY", "--product", "CNC", "--quantity", "5000", "--pricetype", "LIMIT", "--price", "780"}
+	for _, tt := range []struct {
+		more []string
+		want bool
+	}{
+		{nil, true},
+		{[]string{"--dry-run"}, true},
+		{[]string{"--quiet"}, false},
+		{[]string{"--disclosed-quantity", "500"}, false},
+		{[]string{"--disclosed-quantity", "0"}, false},
+	} {
+		setupMockClients(t, 200, `{"status":"success","orderid":"1"}`)
+		_, stderr, err := runRootStderr(t, append(append([]string{}, modify...), tt.more...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(stderr, "disclosed quantity 0 is sent"); got != tt.want || !tt.want && stderr != "" {
+			t.Errorf("%v: stderr = %q, want the note: %v", tt.more, stderr, tt.want)
+		}
+	}
+}
+
 func TestLimitPriceRule(t *testing.T) {
 	place := []string{"order", "place", "--symbol", "SBIN", "--exchange", "NSE", "--action", "BUY", "--quantity", "1", "--product", "CNC"}
 	modify := []string{"order", "modify", "--orderid", "1", "--symbol", "SBIN", "--exchange", "NSE", "--action", "BUY", "--product", "CNC", "--quantity", "1"}
@@ -626,6 +755,10 @@ func TestLimitPriceRule(t *testing.T) {
 		{"basket item with a text price", []string{"order", "basket", "--orders", `[{"symbol":"INFY","exchange":"NSE","action":"BUY","quantity":"1","pricetype":"LIMIT","price":"1500"}]`}, nil},
 		{"basket item priced NaN", []string{"order", "basket", "--orders", `[{"symbol":"INFY","exchange":"NSE","action":"BUY","quantity":1,"pricetype":"LIMIT","price":"NaN"}]`}, []string{"--orders", "item 1", "INFY", "LIMIT"}},
 		{"basket item priced Inf", []string{"order", "basket", "--orders", `[{"symbol":"INFY","exchange":"NSE","action":"BUY","quantity":1,"pricetype":"LIMIT","price":"Inf"}]`}, []string{"--orders", "item 1", "INFY", "LIMIT"}},
+		{"basket stop without a trigger", []string{"order", "basket", "--orders", `[{"symbol":"SBIN","exchange":"NSE","action":"BUY","quantity":1},{"symbol":"SBIN","exchange":"NSE","action":"SELL","quantity":1,"pricetype":"sl-m"}]`, "--dry-run"}, []string{"--orders", "item 2", "SBIN", "trigger_price", "SL-M"}},
+		{"basket stop-limit with trigger 0", []string{"order", "basket", "--orders", `[{"symbol":"SBIN","exchange":"NSE","action":"SELL","quantity":1,"pricetype":"SL","price":700,"trigger_price":0}]`}, []string{"--orders", "item 1", "trigger_price", "SL"}},
+		{"basket stop with a trigger", []string{"order", "basket", "--orders", `[{"symbol":"SBIN","exchange":"NSE","action":"SELL","quantity":1,"pricetype":"SL-M","trigger_price":"700.5"}]`}, nil},
+		{"option leg without a trigger", with(legs, `[{"offset":"OTM2","option_type":"CE","action":"SELL","quantity":65,"pricetype":"SL-M"}]`), []string{"--legs", "item 1", "OTM2 CE", "trigger_price"}},
 		{"option leg", with(legs, `[{"offset":"OTM2","option_type":"CE","action":"BUY","quantity":65,"pricetype":"SL","price":0,"trigger_price":10}]`), []string{"--legs", "item 1", "OTM2 CE", "SL"}},
 		{"option leg at market", with(legs, `[{"offset":"OTM2","option_type":"CE","action":"BUY","quantity":65}]`), nil},
 		// GTT child orders are LIMIT unless told otherwise, and OCO takes its

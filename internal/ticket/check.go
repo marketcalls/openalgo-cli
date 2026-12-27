@@ -1,6 +1,7 @@
 package ticket
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -29,6 +30,8 @@ func check(request Request, s *desk.Snapshot) (problems []Problem, missing []str
 		c.modify(r)
 	case Cancel:
 		c.restingOrder(r.Order)
+	case CancelAll, CloseAll:
+		// The engine makes the list itself.
 	case Close:
 		c.closing(r.Position)
 	case PlaceBasket:
@@ -174,6 +177,14 @@ func (c *checks) order(o trade.NewOrder, whole bool) {
 	}
 }
 
+// beyond says on which side of its trigger the limit of a stop trades.
+func beyond(side trade.Side) string {
+	if side == trade.Sell {
+		return "below"
+	}
+	return "above"
+}
+
 func (c *checks) basket(legs []trade.NewOrder) {
 	switch {
 	case len(legs) == 0:
@@ -271,6 +282,8 @@ func (c *checks) modify(r Modify) {
 		c.add(FieldSide, "the side of an order cannot be changed")
 	case now.Product != "" && o.Product != now.Product:
 		c.add(FieldProduct, "the product of an order cannot be changed")
+	case !sameOrder(r.Was, now):
+		c.changedSince("order", orderAt(r.Was, c.desk), orderAt(now, c.desk))
 	case o.PriceType != now.PriceType && c.sandbox():
 		// The sandbox answers with a success and keeps the old type.
 		c.add(FieldPriceType, "the price type cannot be changed in sandbox mode: cancel the order and place another")
@@ -283,6 +296,24 @@ func (c *checks) modify(r Modify) {
 	default:
 		c.order(o, true)
 	}
+}
+
+// sameOrder reports whether an order still has the type, the quantity and the prices that
+// the trader saw. A price that the type has no use for does not count, since brokers put
+// different things there.
+func sameOrder(was, now trade.OrderRow) bool {
+	limit := now.PriceType == trade.PriceLimit || now.PriceType == trade.PriceStopLimit
+	stop := now.PriceType == trade.PriceStopLimit || now.PriceType == trade.PriceStopMarket
+	return was.PriceType == now.PriceType && was.Quantity.Equal(now.Quantity) &&
+		(!limit || shows(was.Price, now.Price)) && (!stop || shows(was.Trigger, now.Trigger))
+}
+
+// changedSince refuses a change of something that another program has changed since the
+// trader opened it. A change sends every value again, so it would undo the other one.
+func (c *checks) changedSince(what, was, now string) {
+	text := "the " + what + " has changed since you opened it"
+	const again = ". Go back and open it again"
+	c.problems = append(c.problems, Problem{Leg: c.leg, Text: text + ": it was " + was + " and is " + now + " now" + again, Private: true, Hidden: text + again})
 }
 
 // closing checks a full close. It never waits for the details of the contract:
@@ -372,6 +403,10 @@ func (c *checks) modifyStanding(r ModifyGTT) {
 		c.add(FieldContract, "the contract of a standing order cannot be changed")
 		return
 	}
+	if Uneven(now) {
+		c.add(FieldNone, "%s", ErrUneven)
+		return
+	}
 	if len(now.Legs) > 0 {
 		switch leg := now.Legs[0]; {
 		case o.Side != leg.Side:
@@ -383,6 +418,8 @@ func (c *checks) modifyStanding(r ModifyGTT) {
 		}
 	}
 	switch {
+	case !unchangedStanding(r.Was, now):
+		c.changedSince("standing order", standingAt(r.Was, c.desk), standingAt(now, c.desk))
 	case o.Kind != now.Kind && now.Kind == trade.GTTSingle:
 		c.add(FieldNone, "a standing order with one trigger cannot get a second: cancel it and place another")
 	case o.Kind != now.Kind:
@@ -392,6 +429,26 @@ func (c *checks) modifyStanding(r ModifyGTT) {
 	default:
 		c.standing(o)
 	}
+}
+
+// ErrUneven is why a standing order whose sides differ is not changed. Its text is for the
+// trader.
+var ErrUneven = errors.New("the two sides of this standing order differ, and a change from here would make them alike: change it where it was made, or cancel it and leave a new one")
+
+// Uneven reports whether the sides of a standing order differ in more than their prices.
+// A change has one side, quantity, product and price type for all of them.
+func Uneven(g trade.GTT) bool {
+	return slices.ContainsFunc(g.Legs, func(leg trade.GTTLeg) bool {
+		first := g.Legs[0]
+		return leg.Side != first.Side || !leg.Quantity.Equal(first.Quantity) || leg.Product != first.Product || leg.PriceType != first.PriceType
+	})
+}
+
+// unchangedStanding is like sameOrder.
+func unchangedStanding(was, now trade.GTT) bool {
+	return slices.EqualFunc(was.Triggers, now.Triggers, decimal.Decimal.Equal) && slices.EqualFunc(was.Legs, now.Legs, func(was, now trade.GTTLeg) bool {
+		return was.PriceType == now.PriceType && was.Quantity.Equal(now.Quantity) && was.Price.Equal(now.Price)
+	})
 }
 
 // triggers lists the triggers that are set, the lower one first.

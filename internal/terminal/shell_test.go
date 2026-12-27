@@ -124,9 +124,13 @@ func (r *rig) deliver() {
 func (r *rig) wait(d time.Duration) {
 	for end := time.Now().Add(d); time.Now().Before(end); {
 		named := r.host != nil && time.Since(r.host.frame.Desk.Server.ModeAt) < time.Second
+		going := r.host != nil && time.Since(r.host.frame.Desk.At) < time.Second
 		time.Sleep(min(20*time.Millisecond, time.Until(end)))
 		if named {
 			r.host.frame.Desk.Server.ModeAt = time.Now().Round(0)
+		}
+		if going {
+			r.host.frame.Desk.At = time.Now().Round(0)
 		}
 		r.deliver()
 		r.send(heartbeatMsg{})
@@ -1393,15 +1397,37 @@ func TestGoldenScreens(t *testing.T) {
 }
 
 func BenchmarkFrame(b *testing.B) {
-	host := newFakeHost(sampleFrame(200, 60, false))
-	m, err := newShell(Config{Desk: host.Desk(), Tickets: host.Tickets(), Alerts: host.Alerts(), Prefs: host.Prefs(), Log: slog.New(slog.DiscardHandler)}, Specs(), sampleTime)
-	if err != nil {
-		b.Fatal(err)
-	}
-	m.width, m.height = 200, 60
-	for b.Loop() {
-		m.dirty = true
-		m.View()
+	for _, test := range []struct {
+		name string
+		edit func(*Frame)
+	}{
+		{"the first screen", func(*Frame) {}},
+		{"300 strikes and 50 positions", func(f *Frame) {
+			longChain(f, 0, 300)
+			f.Prefs.Workspace, f.Prefs.Chain.All, f.Prefs.Chain.Strikes = 2, true, 50
+			f.Desk.Positions.Rows = nil
+			for i := range 50 {
+				ref := option(24000+50*i, market.Put)
+				f.Desk.Positions.Rows = append(f.Desk.Positions.Rows, desk.Position{Position: trade.Position{Ref: ref, Product: market.ProductNRML, Quantity: null("65")}})
+				f.Desk.Prices[ref] = desk.Price{Last: dec("80"), Bid: dec("79.95"), Ask: dec("80.05"), Source: desk.SourceLive, At: sampleTime}
+			}
+			numbered(f.Desk)
+		}},
+	} {
+		b.Run(test.name, func(b *testing.B) {
+			f := sampleFrame(200, 60, false)
+			test.edit(&f)
+			host := newFakeHost(f)
+			m, err := newShell(Config{Desk: host.Desk(), Tickets: host.Tickets(), Alerts: host.Alerts(), Prefs: host.Prefs(), Log: slog.New(slog.DiscardHandler)}, Specs(), sampleTime)
+			if err != nil {
+				b.Fatal(err)
+			}
+			m.width, m.height = 200, 60
+			for b.Loop() {
+				m.dirty = true
+				m.View()
+			}
+		})
 	}
 }
 

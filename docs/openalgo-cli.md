@@ -2,7 +2,7 @@
 
 The OpenAlgo CLI brings the [OpenAlgo](https://github.com/marketcalls/openalgo) trading platform to your terminal. Place and manage orders, pull quotes, depth and historical candles, work with option chains and Greeks, run strategies, backtest portfolios, and stream live market data, with any broker and exchange OpenAlgo supports, from a single binary.
 
-It is built for AI agents, scripts and automation first: every parameter is an explicit `--flag`, API commands return JSON, and errors are structured JSON with meaningful exit codes. Two commands are made for a person: `openalgo tui`, a [trading terminal](#trading-terminal) where you review every order, and `openalgo scalp`, a [keyboard scalper](#keyboard-scalper) that sends a market order with one key.
+It is built for AI agents, scripts and automation first: every parameter is an explicit `--flag`, API commands return JSON, and errors are structured JSON with meaningful exit codes. Two commands are made for a person: `openalgo tui`, a [trading terminal](#trading-terminal) where you review every order, and `openalgo scalp`, a [keyboard scalper](#keyboard-scalper) that sends an order with one key.
 
 ## What You Can Do
 
@@ -131,11 +131,15 @@ The API key and host always resolve together as one bundle. `OPENALGO_HOST` is o
 | `OPENALGO_WS_URL` | WebSocket URL override for `stream`, `tui` and `scalp`, only with `OPENALGO_API_KEY` (default derived from host) |
 | `OPENALGO_PROFILE` | Active profile |
 | `OPENALGO_OUTPUT` | Default format (`json` or `csv`) |
-| `OPENALGO_CONFIG_DIR` | Config directory override (default `~/.config/openalgo`) |
+| `OPENALGO_CONFIG_DIR` | Config directory override (default `~/.config/openalgo`). `profile login` needs it when there is no home folder |
 | `OPENALGO_QUIET` | Suppress non-data output |
 | `OPENALGO_VERBOSE` | Show HTTP request summaries on stderr |
 | `OPENALGO_DEBUG` | Show HTTP headers and bodies on stderr (API key redacted) |
 | `OPENALGO_TRACE` | Show HTTP timing breakdown on stderr |
+
+### When the Settings Are Damaged or the Address Is Not Encrypted
+
+When `config.yaml` is damaged and there is another profile besides `default`, commands that need the key send nothing and ask for `openalgo profile switch <name>`, so that no order goes to the wrong server. `profile login` and `doctor` warn when the server has an `http` address outside this computer and private networks: the key and the orders then travel unencrypted.
 
 ### What Is in the Config Folder
 
@@ -191,9 +195,10 @@ openalgo order place --symbol SBIN --exchange NSE --action BUY --quantity 1 --pr
 ```
 
 - To flatten one symbol, pass both `--quantity 0` and `--position-size 0`. With a quantity above 0, a symbol that is already flat gets a new trade.
-- `LIMIT` and `SL` orders need a `--price` above 0; the CLI refuses them otherwise, including items of a basket or a multi-leg order.
+- `LIMIT` and `SL` orders need a `--price` above 0; the CLI refuses them otherwise, including items of a basket or a multi-leg order. The same holds for the `trigger_price` of `SL` and `SL-M` items.
+- `order modify` without `--disclosed-quantity` sends 0, so the whole order can become visible to the market. The CLI says so.
 - An order was placed only if the reply has an `orderid` (`trigger_id` for `gtt place`). In Semi-Auto mode the reply has a `pending_order_id` instead: the order waits for approval in the OpenAlgo Action Center, and the CLI says so on stderr. Do not send it again.
-- A basket, split or multi-leg order can succeed as a command while some of its orders fail: check every entry in `results`. If the `message` of a failed entry says that the order may have been placed, check the order book before you place that one again. Never resend the whole list.
+- When some orders of a basket, split or multi-leg order fail, the command prints the reply and ends with exit code 3, or 1 when all failed: check every entry in `results`. If the `message` of a failed entry says that the order may have been placed, check the order book before you place that one again. Never resend the whole list.
 
 **GTT orders:**
 
@@ -204,6 +209,8 @@ openalgo gtt list
 openalgo gtt modify --trigger-id <id> ...
 openalgo gtt cancel --trigger-id <id>
 ```
+
+For a stop use `--pricetype LIMIT` with a price a little beyond the trigger. With `MARKET` and a single trigger the CLI warns: some brokers turn it into a limit order around today's price, so the stop may not trade.
 
 **Positions:**
 
@@ -333,7 +340,7 @@ Two commands fill the terminal window and are made for a person at the keyboard.
 | | [`openalgo tui`](#trading-terminal) | [`openalgo scalp`](#keyboard-scalper) |
 |---|---|---|
 | Made for | looking at the market and the account, and orders of every kind | fast trades in one contract |
-| An order goes out | after a review, with Enter | at once, with one key, as a market order |
+| An order goes out | after a review, with Enter | at once, with one key, as a market order, or an entry as a [limit order with a cap](#entries-as-limit-orders) |
 | Stops and targets | none run in it | run in it while it is open |
 | Orders are marked | `openalgo-tui` | `openalgo-scalp` |
 
@@ -364,11 +371,16 @@ Press a number for a workspace, `?` for all keys, and `:` to search every comman
 ### Know Before You Trade
 
 - **Every order is reviewed first.** The review shows `LIVE` or `SANDBOX`, the exact order, its value, margin, estimated charges and warnings. Only Enter sends it, and only once; some warnings need `y` first. Clicks and pasted text never send.
-- **No stops run in it.** A position opened here has no stop unless you send one yourself: an `SL` or `SL-M` order, or a good-till-triggered order in workspace `6`. Stops saved by `openalgo scalp` run only while that program is open. The terminal says at the start when there are any.
-- **No key closes everything or cancels everything.** Positions are closed and orders cancelled one at a time, each after a review. `openalgo position close-all` and `openalgo order cancel-all` do it for the whole account, without a question.
+- **No stops run in it.** A position opened here has no stop unless you send one yourself: an `SL` or `SL-M` order, or a good-till-triggered order in workspace `6`. For a good-till-triggered stop choose LIMIT, with a price a little beyond the trigger: some brokers turn MARKET into a limit order near the price of now, which may not trade when the trigger is reached. Stops saved by `openalgo scalp` run only while that program is open. The terminal says at the start when there are any.
+- **All open orders can be cancelled at once.** `X` in Orders lists up to 50 open orders, those of other programs too. Enter then cancels them one after the other, which takes 15 seconds or more for 50. It works 1.5 seconds after the list is there and once you have seen all of it. What has not begun 90 seconds after Enter is not sent. When the list has stops of open positions, the review names them and needs `y`, because those positions have no stop afterwards. An order that comes later is not cancelled, and good-till-triggered orders stay. "Sent from here" says what became of each order, and `x` there sends nothing more.
+- **All positions can be closed at once.** `C` in Positions lists up to 25 open positions, those of other programs too, short ones first. Enter works like the one for the orders. For one position after the other it cancels the open orders on it, the stop last and only when the others are gone, waits until the order book shows that they have ended, and closes it at the market. So each has no stop for a few seconds. 25 of them take half a minute or more, and over a minute when the server is slow or your broker does not say how much of a cancelled order was filled. A position that has not begun 90 seconds after Enter is not sent, and keeps its orders. It is only called closed when the position book shows that nothing is left. If the close is refused, or something is still open after it, the position may have no stop any more: that is an alarm which names it. When OpenAlgo cannot be reached just after a stop was cancelled, the close waits for it, for at most 30 seconds, and the alarm is on the screen during that time. When it says `MAY BE OPEN WITHOUT ITS STOP` and that there is no answer to the close yet, OpenAlgo may have the close already: look at the position before you close it by hand, because a second close would open a new one. Some positions stay as they are, with their orders, and the review says why: the market is closed, the position is above the freeze limit, it has a good-till-triggered order, it is a coin or was sold from your holdings, or an earlier order on it is not over. Where it is possible, `c` closes such a one by itself. `x` in "Sent from here" and quitting finish the position that has begun, and begin no other.
+- `openalgo order cancel-all` and `openalgo position close-all` are the fast way: one request each for the whole account, without a question and without a list. They have two faults. `position close-all` leaves the orders on each position open, and one of them can then open a new position. And some brokers answer success when a part has failed. Look at your orders and positions afterwards.
 - **One window trades.** The lock is shared with `openalgo scalp`. A window that only watches shows everything and sends nothing; close the other one and start it again to trade. The lock knows an account by the server address and the API key, and lies in the [config folder](#what-is-in-the-config-folder). It does not stop a window with another key, another address of the same server or another config folder, another user of the computer, another computer, or the OpenAlgo web pages.
 - **In Semi-Auto mode nothing is placed at once.** New orders, closes and baskets wait for your approval in the OpenAlgo Action Center, and the terminal reports them as `NOT PLACED`. They run in the mode the server is in when you approve them, live included. In live mode the server also refuses to change or cancel orders. A strategy run is different: started as live, it sends real orders at once, also when the server is in sandbox or Semi-Auto mode.
 - **Nothing is ever sent twice.** When the reply to an order is lost, the terminal says `UNKNOWN`, looks for the order in the order book, and never repeats it.
+- **A change starts from what is there now.** If another program changed the order after you opened it, the review says so and nothing is sent; open it again.
+- **An order is written down on your computer before it leaves.** When the disk is full or does not answer within a second, a new order or a change is not sent and the report says so. Cancels and closes go out in any case.
+- **Old figures say that they are old.** A price that has not moved for 15 seconds in an open market shows its age; the contract may just not trade. A daily or longer chart is not live, and its title says when it was read. When the first line says `the figures have stopped`, do not trade by what is on the screen: close the terminal and start it again.
 - **A change of mode cancels an open review.** If the server switches between live and sandbox mode or stops answering, the order cannot be sent any more.
 - **Price alerts work only while the terminal is open,** and not while the scalper is open in its place. They ring, and can also go out through Telegram, WhatsApp, Slack or Discord as set up in OpenAlgo. An alert never sends an order.
 
@@ -398,14 +410,16 @@ In a list, Up, Down, Page Up, Page Down, Home and End move, and Enter shows the 
 |---|---|
 | Watchlist | `+` add a symbol, `x` remove it, `o` sort by name, change, volume or your own order, Shift+Up and Shift+Down move it. `[` `]` list before and next, `n` new list, `e` rename it, `X` remove it. Up to 20 lists of 100 symbols |
 | Chart | `i` / `I` longer or shorter candles, `n` add an indicator (up to 4), `x` remove one, `v` volume, Left and Right step through the candles, Page Up and Page Down by 20, Home oldest, End newest, `+` / `-` spacing |
-| Option chain | `u` underlying, `e` / `E` next and previous expiry, `g` Greeks or bid and ask, `m` back to the money, Left and Right call or put, `[` `]` fewer or more strikes, `l` / `L` add a buy or a sell leg to the basket |
-| Orders | `m` change, `x` cancel, `f` only the open ones or all |
-| Sent from here | `d` dismiss a report |
-| Positions | `c` close the whole position |
+| Option chain | `u` underlying, `e` / `E` next and previous expiry, `g` Greeks or bid and ask, `m` back to the money, Left and Right call or put, `[` `]` fewer or more strikes, by 5 (10 on each side of the money at first, from 5 to 50, and one more `]` shows every strike of the expiry; your choice is kept). Greeks are read for up to 50 strikes on each side. With all strikes, a line under them says how far the Greeks go, and `maybe not all` when the server may have more. `l` / `L` add a buy or a sell leg to the basket |
+| Orders | `m` change, `x` cancel, `X` cancel all open orders, `f` only the open ones or all |
+| Sent from here | `d` dismiss a report, `x` send nothing more of a cancel all or a close all |
+| Positions | `c` close the whole position, `C` close all positions |
 | Standing orders | `n` new, `m` change, `x` cancel |
 | Alerts | `e` arm again, `x` remove, `t` send a test message |
 | Basket | Enter review all, `+` / `-` lots, `t` buy or sell, `n` next product, `e` edit, `x` remove a leg, `X` remove all. Up to 20 legs |
 | Strategies | `S` start a run, `X` stop a run and close what it holds at the market |
+
+The option chain marks the strikes you hold, calls at the left and puts at the right: `+2` is two lots long and `-1` one lot short, all products together. Where there is no room, it says `L` (long), `S` (short), `0` (positions that add up to zero) or `?` (held, but the number is not known or is hidden).
 
 In a ticket, Tab and Shift+Tab go through the fields, Left and Right change a choice, and Enter goes to the review.
 
@@ -483,9 +497,9 @@ openalgo scalp --symbol RELIANCE --exchange NSE --product MIS --sl 0.5%
 openalgo scalp --symbol BTCUSDFUT --exchange CRYPTO --no-chart
 ```
 
-**One key press sends a market order,** which is real when OpenAlgo is in live mode. Learn the keys in sandbox mode first.
+**One key press sends an order,** which is real when OpenAlgo is in live mode. It is a market order, unless you choose [limit orders for entries](#entries-as-limit-orders). Learn the keys in sandbox mode first.
 
-It starts with scalping off. Press `a` and then Enter to turn it on, after reading the mode, symbol, product and quantity on the screen. Esc turns it off. It also turns itself off, and says why, when the mode changes, the feed or the server is lost, you choose another symbol, or the window loses the focus (in terminals that report it). Another strike, expiry, or call or put keeps it on. Turning it off never stops an exit or a stop.
+It starts with scalping off. Press `a` and then Enter to turn it on, after reading the mode, symbol, product, quantity and kind of entry on the screen. Esc turns it off. It also turns itself off, and says why, when the mode changes, the feed or the server is lost, you choose another symbol, or the window loses the focus (in terminals that report it). Another strike, expiry, or call or put keeps it on. Turning it off never stops an exit or a stop.
 
 | Flag | Meaning |
 |---|---|
@@ -505,6 +519,7 @@ It starts with scalping off. Press `a` and then Enter to turn it on, after readi
 | Right / Left | buy / sell the put, or the single symbol | choose call or put |
 | `a`, Enter | | turn scalping on |
 | Esc | turn it off | close a window on the screen |
+| `n` | | [entries](#entries-as-limit-orders) as market orders, or as limit orders with a cap |
 | `r` | reverse the selected position: close it, then enter the other way | |
 | `M` (Shift+m) or F8 | | switch the server between live and sandbox, after a question |
 | `T` (Shift+t) | | [color themes](#color-themes), the same ones as in the terminal |
@@ -516,6 +531,7 @@ It starts with scalping off. Press `a` and then Enter to turn it on, after readi
 | F7 | cancel every order placed here |
 | Tab | select the next position |
 | `s` | stop, target and trail, for new positions and for the selected one |
+| `l` | [loss limit of the day](#loss-limit-of-the-day) |
 | `[` `]`, `+` `-` | strike, lots |
 | `/`, `1` to `9` | find a symbol, open a recent one |
 | `e` / `p` / `t` | next expiry, product, chart interval. Another symbol keeps the product when its exchange has it, so options can open in `MIS` after a stock |
@@ -531,6 +547,24 @@ An arrow against an open position reduces or closes it and never turns it around
 The switch between live and sandbox mode is refused, and says why, while an order is on its way or waits for approval, and in live mode also while an order placed here is open or a position has a stop that runs here.
 
 The first line names the exchange beside the symbol, and a position, an order or a chart on another exchange says which one. When a symbol you choose cannot be opened, the entry keys send nothing until you choose again: `1` opens the last one.
+
+### Entries as Limit Orders
+
+In a thin option a market order can fill far from the price on the screen. Press `n` while scalping is off, or in the window that turns it on, to send entries as limit orders with a cap: a buy fills at most that much above the ask, and a sell at most that much below the bid, as they are at the key press. Up chooses MARKET, Down LIMIT, and Enter saves the choice for all symbols and for the next start. The cap is a percentage from `0.1%` to `20%`. Market orders stay the default.
+
+The second line of the screen always says `MARKET`, or `LIMIT` with the cap. Beside each arrow key stands how far it can fill now, such as `BUY  max 114.60`.
+
+- **You can get a part or nothing.** What has not filled after 2 seconds is cancelled, and a message says what filled. `LAST ORDERS` shows `65 FILLED`, `NOT FILLED`, or `CANCELLED ?` as long as it is not known. A `?` behind the first two means that your broker has not named the quantity and more can still show up, for up to a minute. Your stop covers it when it does.
+- **Only entries are limit orders.** `x`, `h`, F6, stops, targets and an arrow against an open position always go to the market. Such an arrow shows `MARKET`.
+- **Not in a coin yet.** In a coin of a spot market the scalper refuses every entry while LIMIT is chosen, sends no market order in its place, and shows `not for coins` beside the key. Choose MARKET to trade one. Perpetual futures work.
+- **The cap does not limit the spread.** It counts from the ask for a buy and from the bid for a sell, however far apart the two are.
+- **Without a fresh price nothing is sent.** `no ask` or `no bid` means that nobody offers one, `not now` that the one on the screen is older than 5 seconds or has just jumped.
+- **A close waits a moment for the cancel.** When you press `x` or F6, or a stop is reached, while such an order is open, its cancel goes out first and the close follows after the answer, or after half a second at most. Otherwise your own order could be the one your close trades with.
+- **`r` closes at the market and enters with a limit order.** When that does not fill, the position is closed but not reversed, and a message says so. When there is no price for the limit, `r` is refused and closes nothing: press `x`.
+- **When this program is killed or the computer fails within the 2 seconds, the order stays at the broker** and can fill without a stop, until you cancel it there or start `openalgo scalp` again, which cancels it. `q` waits until the order has ended; press it again to leave at once. An order that can still fill then is named when the program ends.
+- **When the cancel does not work,** the alarm `A LIMIT ORDER COULD NOT BE CANCELLED` comes after 5 seconds, and the program goes on trying. When the answer to the order was lost and the order book does not settle whether it was placed, `A LIMIT ORDER MAY BE OPEN AT YOUR BROKER` comes after 10 seconds: look there, and cancel it yourself if it is open.
+- **The sandbox fills differently.** It goes by the last price, fills all or nothing, and always at the limit itself. So it can fill where the market would not, or the other way round, and your entry price there is worse than a real one by up to the cap.
+- **When the saved cap cannot be read,** entries are market orders again. A message and the turn-on window say so until you press `n` and choose.
 
 ### Stops, Targets and Trailing Stops
 
@@ -549,13 +583,30 @@ A new position has no stop unless you set one, with the flags or with `s`. Know 
 
 When something needs you, an alarm covers the screen until you press Enter, and stays marked until it is solved. Examples are `STOPS ARE NOT WORKING` when there is no price, `NO ANSWER TO YOUR EXIT`, and `A POSITION HAS NO STOP`. Read it, and check the position at your broker if it says so. `x` closes the selected position while an alarm is up. Enter counts once each time you press it: holding it, or pressing it twice within a second, does not also answer what lies behind the alarm. Pressing `x` again while the first close is still unknown can send a second one, so look at your broker first when you can.
 
+### Loss Limit of the Day
+
+Press `l` to set the amount you are ready to lose in a day, such as `5000`. When what you lost in the scalper reaches it, scalping turns off and no order that opens a position is sent until the next day. There is no limit until you set one. The amount stays for every day after that, until you change it.
+
+**It closes nothing.** An open position stays open, and your loss can become larger than the limit. Only your stops, or you, close a position: `x`, `h`, F6, F7, stops and targets go on working. `r` closes the position then and does not open the other side.
+
+- **What counts** is what this scalper bought and sold today, with open positions at the price now. Charges do not count, and nothing you traded in the terminal, on the web page, with a strategy or at your broker. The window also shows what your broker reports for the whole account.
+- **The screen shows how far it is used,** in the line above the messages: `LOSS LIMIT 3,120 of 5,000 INR`, from 80% on with `OVER 80% USED`. A `~` means that a price in it is not certain yet.
+- **At the amount, entries are refused at once** and the line says `CHECKING`. When the loss stays there for 10 seconds they are locked, so that one wrong price does not end your day. A loss of closed trades alone locks as soon as their prices are known.
+- **It stays locked** when the price comes back, and when you quit and start again.
+- **Lower it at any time.** An amount that you have lost already, or an empty field to remove the limit, asks for `y` and then Enter. Once you have traded, a removed limit still holds until the day ends.
+- **Raising it takes a minute.** Turn scalping off, type the higher amount, press Enter, wait 60 seconds, and press Enter again. Scalping then stays off until you turn it on.
+- **Without a price for an open position the loss is not known.** After 30 seconds no entry is sent in any contract, and the line says `LOSS LIMIT NOT WORKING`.
+- **A limit is in one currency,** that of the contract on the screen when you set it. A contract in another currency, or whose loss cannot be worked out in money, does not count, and the line says so: `GOLD05FEB27FUT NOT COUNTED`.
+- **The day is that of the exchange** on the screen when you set the limit, and the window says when it ends. An evening session that goes on after midnight is one day. For crypto, a day begins at 00:00 in the time zone of the exchange.
+- **Each mode has its own limit,** live and sandbox. It holds on this computer and for this API key: another computer, or a new key, knows nothing of it.
+
 ### Good to Know
 
 - **It watches the positions it opened.** Positions from elsewhere are listed, but get a stop only if you set one, and `h`, `r` and F6 leave them alone. If a contract also holds quantity from elsewhere, closing it closes all of it.
 - **A second window cannot see the stops of the first one.** It raises an alarm when the first one has ended, because no stop runs then: quit it and start again.
 - **The order book and the position book can be late.** If the server answers a close seconds after it was sent, or shows an old position, the program waits and reads again rather than send a second order, and raises an alarm when it cannot be sure. While the order book cannot be read, no new position is opened; closing goes on.
 - **Profit is in points** for commodity and currency contracts, and for crypto until the server reports what a point is worth. The `day` figure is the profit your broker reports, and shows `--` when it does not report one.
-- **Coins bought on a spot market** are counted from the orders placed here, not from the wallet. `x`, `h` and F6 sell at most what was bought here, and `r` is refused.
+- **Coins bought on a spot market** are counted from the orders placed here, not from the wallet. `x`, `h` and F6 sell at most what was bought here, and `r` is refused. When your broker does not say how much an order has filled, the wallet decides, so it must show a purchase or a sale within about 5 seconds. When the wallet has more than the orders here explain, `COINS MAY HAVE NO STOP` says so: look at your broker.
 - **Sandbox mode takes whole quantities only,** so contracts that trade in fractions are refused there.
 - **Chart:** narrow candle bodies rise, solid ones fall. The lines are the stop (`=`), the entry (`-`) and the target (`.`). `^` or `v` before a price on the axis means that it is above or below the chart. `Vol unknown` means that the volume of that candle cannot be known. The times on the chart are those of the exchange, and all others are those of your computer. When the two differ, the zone is written at the end of the time axis, such as `UTC`.
 
@@ -639,11 +690,12 @@ These values tab-complete in your shell. The exchange list is the one this versi
 ## AI Agent Integration
 
 - No confirmation prompts: every command runs immediately
-- Structured JSON errors on stderr with exit codes (`0` success, `1` API or general error, `2` refused: the API key is wrong or missing, the broker is logged out, or Semi-Auto mode does not allow the action). `openalgo doctor` tells a wrong key from a logged-out broker
+- Structured JSON errors on stderr with exit codes (`0` success, `1` API or general error, also when every order of a list failed, `3` some orders of a basket, split or multi-leg order failed and the others were placed, `2` refused: the API key is wrong or missing, the broker is logged out, or Semi-Auto mode does not allow the action). `openalgo doctor` tells a wrong key from a logged-out broker
 - `--dry-run` on every state-changing command prints the request body without sending it
 - `--schema` shows the response shape without calling the API
 - `--quiet` suppresses secondary output
-- Rate-limited requests (HTTP 429) are retried automatically. Order-changing requests are never retried after a server error, because OpenAlgo has no idempotency key and a retry could place a duplicate order. After an error that starts with `outcome unknown`, or with status 500, look in the order book before you send an order again.
+- Rate-limited reads (HTTP 429) are repeated after at most 10 seconds. A request that changes orders is repeated only when OpenAlgo's own rate limiter refused it and the wait is at most 2 seconds, never after a server error, because OpenAlgo has no idempotency key and a retry could place a duplicate order. After an error that starts with `outcome unknown`, look in the order book before you send an order again
+- Redirects are never followed, because they would carry the API key to another address. The error names the new address
 
 The CLI carries a skill that teaches coding agents to use it:
 

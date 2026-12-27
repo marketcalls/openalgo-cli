@@ -95,36 +95,27 @@ func (f *protectionForm) press(m *model, key, text string, repeat bool) (tea.Cmd
 	case keyLeft, keyRight:
 	case keyTab:
 		f.next(m.snap)
-	case keyBack, "ctrl+h":
-		if value := f.fields[f.at]; value != "" {
-			f.fields[f.at] = value[:len(value)-1]
-		}
-		f.typed = true
-		f.problem = ""
+	case keyBack, keyBackH:
+		f.fields[f.at], f.typed, f.problem = erase(f.fields[f.at]), true, ""
 	case keyEnter:
 		if !repeat && m.confirmed() {
 			f.save(m)
 		}
 	case keyPaste:
-		f.add(text)
+		f.take(pasteInto(f.fields[f.at], f.typed, text, "such as 10 or 5%"))
 	default:
-		if text == "" || strings.Trim(text, "0123456789.%") != "" {
+		if !isOffset(text) {
 			return nil, false
 		}
-		f.add(text)
+		f.take(typeInto(f.fields[f.at], f.typed, text, fieldRoom))
 	}
 	return nil, true
 }
 
-func (f *protectionForm) add(text string) {
-	if !f.typed && text != "%" { // which only makes 10 points 10 percent
-		f.fields[f.at] = ""
+func (f *protectionForm) take(value, problem string) {
+	if f.problem = problem; problem == "" {
+		f.fields[f.at], f.typed = value, true
 	}
-	f.typed = true
-	if len(f.fields[f.at])+len(text) <= 10 {
-		f.fields[f.at] += text
-	}
-	f.problem = ""
 }
 
 func (f *protectionForm) save(m *model) {
@@ -178,13 +169,9 @@ func (f *protectionForm) view(m *model, width, _ int) []string {
 	}
 	lines = append(lines, "")
 	for i, field := range protectionFields {
-		mark, value := "  ", f.fields[i]
-		picked := i == f.at && !f.typed && value != ""
+		mark := "  "
 		if i == f.at {
 			mark = t.key.Render("> ")
-			if !picked {
-				value += "_"
-			}
 		}
 		unit := "points"
 		if strings.HasSuffix(f.fields[i], "%") {
@@ -193,13 +180,7 @@ func (f *protectionForm) view(m *model, width, _ int) []string {
 		if f.fields[i] == "" {
 			unit = "off"
 		}
-		box := "[" + left(value, 11) + "]"
-		switch {
-		case picked:
-			box = "[" + t.pick.Render(value) + left("", 11-len(value)) + "]"
-		case i == f.at:
-			box = t.bold.Render(box)
-		}
+		box := t.offsetBox(f.fields[i], i == f.at, f.typed)
 		lines = append(lines, left(mark+left(field[0], 7)+box+" "+left(unit, 8)+t.dim.Render(field[1]), inner))
 	}
 	lines = append(lines, "")

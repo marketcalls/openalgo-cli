@@ -67,6 +67,7 @@ type job struct {
 	logged   string // why, so that a log line is written once for each reason
 	again    bool   // it was asked for after the request on its way had left
 	once     bool   // read it even if it is not on screen
+	light    bool   // the next request is smaller, so how long the last one took says nothing about it
 }
 
 // trip is one request on its way.
@@ -82,8 +83,9 @@ type jobs struct {
 	orders, trades, holdings, funds, gtts         *job
 	strategies, runs, events, lastModes           *job
 	details, heldDetails, listDetails             *job
-	hours, intervals                              *job
+	hours, pastHours, intervals                   *job
 	quotes, depth, expiries, chain, history, find *job
+	strikes                                       *job
 }
 
 func newJobs(c *core) jobs {
@@ -107,12 +109,14 @@ func newJobs(c *core) jobs {
 		heldDetails: &job{name: "details of what is held", lane: LaneScreen},
 		listDetails: &job{name: "details of a list", lane: LaneIdle},
 		hours:       &job{name: "market hours", lane: LaneScreen},
+		pastHours:   &job{name: "market hours of past days", lane: LaneIdle},
 		intervals:   &job{name: "chart intervals", lane: LaneScreen, every: time.Hour, read: &c.library.intervals.Read},
 
 		quotes:   &job{name: "quotes", lane: LaneScreen, every: QuotesEvery, heavy: true},
 		depth:    &job{name: "depth", lane: LaneScreen},
 		expiries: &job{name: "expiries", lane: LaneScreen, every: retryAfter},
 		chain:    &job{name: "option chain", lane: LaneSlow, every: ChainEvery, heavy: true, read: &c.chain.Read},
+		strikes:  &job{name: "strikes", lane: LaneSlow, every: retryAfter, read: &c.chain.Names},
 		history:  &job{name: "history", lane: LaneSlow},
 		find:     &job{name: "search", lane: LaneScreen},
 	}
@@ -121,7 +125,7 @@ func newJobs(c *core) jobs {
 func (j *jobs) all() []*job {
 	return []*job{
 		j.positions, j.probe, j.broker, j.orders, j.trades, j.holdings, j.funds, j.gtts, j.strategies, j.runs, j.events, j.lastModes,
-		j.details, j.heldDetails, j.listDetails, j.hours, j.intervals, j.quotes, j.depth, j.expiries, j.chain, j.history, j.find,
+		j.details, j.heldDetails, j.listDetails, j.hours, j.pastHours, j.intervals, j.quotes, j.depth, j.expiries, j.chain, j.strikes, j.history, j.find,
 	}
 }
 
@@ -163,7 +167,7 @@ func (c *core) drop(j *job) {
 func (c *core) ask(j *job, send func(ctx context.Context) error, use func(sent time.Time, err error) bool) {
 	ctx, stop := context.WithCancel(c.ctx)
 	t := &trip{stop: stop}
-	j.trip, j.again, j.once = t, false, false
+	j.trip, j.again, j.once, j.light = t, false, false, false
 	if j.read != nil && j.read.At.IsZero() {
 		j.read.Busy, c.urgent = true, true
 	}
@@ -237,7 +241,7 @@ func (c *core) got(j *job, t *trip, sent time.Time, took time.Duration, use func
 	} else {
 		j.logged = ""
 	}
-	if j.heavy {
+	if j.heavy && !j.light {
 		wait = max(wait, 5*took)
 	}
 	if err == nil && !taken {
@@ -321,6 +325,9 @@ func (c *core) reach(to Reach, message string) {
 	c.server.Message = message
 	if to == c.server.Reach {
 		return
+	}
+	if to == Up && c.server.Reach != Down {
+		c.loginAt = c.now
 	}
 	c.server.Reach, c.server.Since = to, c.now
 	c.urgent = true
@@ -455,12 +462,13 @@ func (c *core) changeBroker() {
 	searched := c.library.search.Text
 	c.library = newLibrary()
 	c.library.search = newSearch(searched, c.now)
-	c.chain.expiries = map[market.Ref]*expiryList{}
+	c.chain.expiries, c.chain.names = map[market.Ref]*expiryList{}, map[chainKey]*strikeList{}
 	for _, j := range []*job{
-		c.jobs.gtts, c.jobs.details, c.jobs.heldDetails, c.jobs.listDetails, c.jobs.hours, c.jobs.intervals, c.jobs.expiries, c.jobs.find,
+		c.jobs.gtts, c.jobs.details, c.jobs.heldDetails, c.jobs.listDetails, c.jobs.hours, c.jobs.pastHours, c.jobs.intervals, c.jobs.expiries, c.jobs.strikes, c.jobs.find,
 	} {
 		c.drop(j) // what is on its way is from the last one
 	}
+	c.layRows()
 }
 
 // refresh makes books due now.

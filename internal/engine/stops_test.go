@@ -162,6 +162,10 @@ func TestStopCanBeChanged(t *testing.T) {
 	b.wait(1)
 	b.wantStop(call, StopWorking, "95")
 	b.wantMessage("already past that level")
+	b.protect(call, protection("250", "20", "")) // more than the price, such as another number typed by mistake
+	b.wait(1)
+	b.wantStop(call, StopWorking, "95")
+	b.wantMessage("could never be reached")
 	b.protect(call, market.Protection{})
 	b.wantStop(call, StopNone, "")
 	b.wantHeld(call, 65)
@@ -242,6 +246,141 @@ func TestNoAlarmWhileTheMarketIsClosed(t *testing.T) {
 	b.server.noQuotes = true
 	b.wait(60)
 	b.wantNoAlarm()
+}
+
+// carried returns a program that was started again days later, with a position from
+// Thursday that has a stop, and with a server that has no price for anything.
+func carried(t *testing.T, days int, change func(*simServer)) *bench {
+	b := newBench(t)
+	b.open()
+	b.kill()
+	b.wait(60)
+	b.now = b.now.AddDate(0, 0, days)
+	b.ticking, b.server.noQuotes = false, true
+	change(b.server)
+	b.calls, b.server.hoursAsked = map[string]int{}, nil
+	b.boot()
+	return b
+}
+
+// On Sunday the server lists no hours for today and yesterday, and after a holiday for
+// even more days. That says closed and not unknown.
+func TestNoAlarmOnTheLastDayOfAWeekend(t *testing.T) {
+	const friday, sunday = 1, 3
+	for name, test := range map[string]struct{ days, lastOpen int }{
+		"a weekend":                 {sunday, 25},
+		"a long weekend":            {sunday, 24},
+		"the holidays of ten days":  {10, 24},
+		"a holiday during the week": {friday, 24},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := carried(t, test.days, func(s *simServer) {
+				s.closedOn = func(date market.Date) bool { return date.Month != 12 || date.Day > test.lastOpen }
+			})
+			b.wait(600)
+			b.wantNoAlarm()
+			if s := b.snapshot(); s.Setup.Market != market.MarketClosed || s.Feed.FromQuotes || len(s.Positions) != 1 {
+				b.fail("the market is %v and the feed %+v, with positions %+v", s.Setup.Market, s.Feed, s.Positions)
+			}
+			if n := b.calls["quotes"]; n > 5 {
+				b.fail("%d requests for quotes of a closed market", n)
+			}
+			if n := len(b.server.hoursAsked); n > 80 {
+				b.fail("%d requests for the hours", n)
+			}
+		})
+	}
+}
+
+func TestUnknownHoursStillRaiseTheAlarm(t *testing.T) {
+	today := market.Date{Year: 2026, Month: 12, Day: 28}
+	for name, change := range map[string]func(*simServer){
+		"the server has no hours for the exchange": func(s *simServer) { s.hoursOf = []string{"NSE"} },
+		"those of today cannot be read":            func(s *simServer) { s.noHours = func(date market.Date) bool { return date == today } },
+		"those of a day before cannot be read": func(s *simServer) {
+			s.closedOn = func(date market.Date) bool { return date.Day > 25 }
+			s.noHours = func(date market.Date) bool { return date.Day == 26 }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := carried(t, 4, change)
+			b.wait(20)
+			b.wantAlarm(AlarmNoPrice)
+		})
+	}
+}
+
+// The server also answers with no hours at all when it fails to read its calendar. After a
+// weekend that looks like one more holiday, so it is asked again soon.
+func TestOneEmptyListIsNoHoliday(t *testing.T) {
+	asked := 0
+	b := carried(t, 4, func(s *simServer) {
+		s.closedOn = func(date market.Date) bool {
+			if date.Day == 28 {
+				asked++
+			}
+			return date.Day == 26 || date.Day == 27 || date.Day == 28 && asked == 1
+		}
+	})
+	b.wait(60)
+	b.wantAlarm(AlarmNoPrice)
+}
+
+// The entry never left, so the next one must not wait for news of it.
+func TestAnEntryDroppedAfterASleepIsNotUnknown(t *testing.T) {
+	b := newBench(t)
+	b.turnOn()
+	b.saveTakes = 300 * time.Millisecond
+	b.buy()
+	b.sleep(30)
+	b.wait(3)
+	b.wantSent()
+	b.wantMessage("took too long, press again")
+	b.saveTakes = 5 * time.Millisecond
+	b.turnOn()
+	b.buy()
+	b.wait(3)
+	b.wantSent("entry BUY 65")
+	b.wantHeld(call, 65)
+}
+
+// Yesterday's hours do not say that an exchange is closed today.
+func TestHoursOfYesterdayAreNotThoseOfToday(t *testing.T) {
+	b := newBench(t, with(func(b *bench) { b.now = time.Date(2026, 12, 24, 23, 59, 30, 0, ist) }))
+	b.open()
+	b.server.noHours = func(date market.Date) bool { return date.Day == 25 }
+	b.ticking, b.server.noQuotes = false, true
+	b.wait(20)
+	b.wantNoAlarm()
+	b.wait(20)
+	b.wantAlarm(AlarmNoPrice)
+}
+
+func TestDaysWhoseHoursAreRead(t *testing.T) {
+	abroad := market.Ref{Exchange: "ABROAD", Symbol: "ABC"}
+	for name, test := range map[string]struct {
+		start Start
+		want  []int // days of December
+	}{
+		"an ordinary day": {Start{Symbol: "NIFTY", Exchange: "NFO"}, []int{24, 23}},
+		// Where that exchange is, the next day can have begun, with a session that is open now.
+		"an exchange whose zone is not known": {Start{Symbol: abroad.Symbol, Exchange: abroad.Exchange}, []int{25, 24, 23}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, withStart(test.start), with(func(b *bench) {
+				b.server.list[abroad] = market.NewInstrument(market.Row{Symbol: abroad.Symbol, Exchange: abroad.Exchange, LotSize: dec("1")})
+				b.server.hoursOf = append(b.server.hoursOf, abroad.Exchange)
+			}))
+			b.wait(1800)
+			var days []int
+			for _, date := range b.server.hoursAsked {
+				days = append(days, date.Day)
+			}
+			if !slices.Equal(days, test.want) {
+				b.fail("read the hours of %v, want %v", days, test.want)
+			}
+		})
+	}
 }
 
 // crypto opens a perpetual, whose last price can be a mark price.
@@ -1205,4 +1344,25 @@ func TestRefusedKeysLeaveTheStopAtTheBroker(t *testing.T) {
 			b.wantStop(call, StopAtBroker, "90")
 		})
 	}
+}
+
+// There is no price yet when the entry is accepted, so its stop has to wait for one. Other
+// distances cannot be worked out either then, and what waits has to stay. Seed 914413 of
+// the random sessions found this.
+func TestNewDistancesWhileTheStopWaitsForAPrice(t *testing.T) {
+	b := newBench(t)
+	b.turnOn()
+	b.next(fate{reply: time.Second, fillsAt: 3 * time.Second, noPush: true})
+	b.buy()
+	b.server.silent[call], b.server.noQuotes = true, true
+	delete(b.core.prices, call)
+	b.until("it is accepted", func() bool { return len(b.core.history) == 1 && b.core.history[0].phase == phaseAccepted })
+	b.wait(0.2)
+	b.send(SetProtection{Key: b.key(call), Protection: protection("5", "", "")})
+	b.wantMessage("there is no price yet to work out a stop from")
+	b.server.silent[call], b.server.noQuotes = false, false
+	b.wait(8)
+	b.wantMine(call, 65)
+	b.wantStop(call, StopWorking, "90")
+	b.wantNoAlarm()
 }

@@ -1,0 +1,24 @@
+ broker1 │ [1;7m LIVE [m │ [1mNIFTY[m NFO 24,512.40 │ 29DEC26 │ NRML │ feed ok   day +1,840 
+[1;7m KEYBOARD SCALPING ON   LIVE, real orders  MARKET  lots 2 (130)       Esc = off [m
+┏━[1m CALL 24500 (chart) [m━━━┳━[1m STRIKES [m━ at the money ━━━┳━[1m PUT 24500 [m━━━━━━━━━━━━┓
+┃ last [1m[m[1m[m┏━[1m LOSS LIMIT OF THE DAY [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓[1m[m[1m[m      ┃
+┃ bid  ┃                                                                ┃      ┃
+┃ ask  [1;7m[m┃ Mode         [1;7m LIVE [m  sandbox has its own                       ┃[1;7m[m      ┃
+┃ [1mUp   [m[1m[m[1m[m[1m[m┃ Limit now    5,000 INR a day                                   ┃[1m[m[1m[m[1m[m[1m[m      ┃
+┃ [1mDown [m[1m[m[1m[m[1m[m┃ Today        lost 4,050 INR here                               ┃[1m[m[1m[m[1m[m[1m[m      ┃
+┣━[1m POSI[m┃ Server says  +1,840 INR for the whole account, not counted     ┃[1m[m━━━━━━┫
+┃[1;7m > 245[m[1m[m┃                                                                ┃[1;7m[m[1m[ml 10  ┃
+┃   sto┃ [1m> [mAmount     [[1;7m5000[m         ] INR                               ┃      ┃
+┃      ┃                                                                ┃      ┃
+┃      ┃ When the loss reaches it, scalping turns off and no entry is   ┃      ┃
+┣━[1m LAST[m┃ sent until 25 Dec 00:00. Closing, stops and F6 go on working.  ┃[1m[m TOOK ┫
+┃ 11:01[1m[m[1m[m[1m[m┃ It closes NOTHING by itself: the loss can become larger.       ┃[1m[m[1m[m98 ms[1m [m┃
+┃ 11:00[1m[m[1m[m[1m[m┃ Counted: what this scalper bought and sold, an open position   ┃[1m[m[1m[m42 ms[1m [m┃
+┃      ┃ at the last traded price. Not counted: charges, and what was   ┃      ┃
+┃      ┃ traded anywhere else.                                          ┃      ┃
+┣━ MESS[1m[m┃ [1mNot counted here: BTCUSDFUT                                   [m ┃[1mT C… [m━┫
+┃ 11:01┃ [1mThe arrow keys do not trade while this is open.               [m ┃      ┃
+┃ 11:00┗━[1m Enter set   Esc scalping off [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛      ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ [1m[ ][m strike  [1m+ -[m lots  [1mx[m close  [1mh[m half  [1mr[m reverse  [1mF6[m close all  [1mF7[m cancel      
+ [1mx[m closes +130 24500 CE                                                         

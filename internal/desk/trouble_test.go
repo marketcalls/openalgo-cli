@@ -65,7 +65,7 @@ func TestTheClockIsSetBack(t *testing.T) {
 		cfg.Gateway, cfg.Records, cfg.clock = c, c, c.clock
 	}, func(b *bench) {
 		key := ChartKey{fakeoa.Call, "1m"}
-		b.Watch(Needs{Closely: true, Topics: TopicOrders, Prices: []market.Ref{fakeoa.Call}, Charts: []ChartKey{key}})
+		b.Watch(Needs{Closely: true, Topics: TopicOrders, Prices: []market.Ref{fakeoa.Call}, Charts: []ChartKey{key}, Chain: every})
 		before := b.after(20 * time.Second)
 		if before.Server.Mode != trade.ModeLive || len(before.Orders.Rows) != 1 || len(before.Charts[key].Series.Candles) == 0 {
 			t.Fatalf("got %+v", before)
@@ -76,7 +76,7 @@ func TestTheClockIsSetBack(t *testing.T) {
 			t.Errorf("everything was forgotten for a fifth of a second: %+v", s.Server)
 		}
 
-		books, history := b.asked("/orderbook"), b.asked("/history")
+		books, history, lists := b.asked("/orderbook"), b.asked("/history"), b.asked("/search")
 		b.server.SetMode(trade.ModeSandbox)
 		c.set(time.Hour)
 		s := b.after(2 * time.Second)
@@ -84,12 +84,12 @@ func TestTheClockIsSetBack(t *testing.T) {
 			t.Fatalf("got %+v at %v", s.Server, s.At)
 		}
 		s = b.after(15 * time.Second)
-		if b.asked("/orderbook")-books < 4 || b.asked("/history") == history {
+		if b.asked("/orderbook")-books < 4 || b.asked("/history") == history || b.asked("/search") != lists+1 {
 			t.Error("the reads stand still")
 		}
 		for name, at := range map[string]time.Time{
 			"the mode": s.Server.ModeAt, "the positions": s.Positions.At, "the orders": s.Orders.At, "the state of the server": s.Server.Since,
-			"the price": s.Prices[fakeoa.Call].At, "the chart": s.Charts[key].At, "the feed": s.Feed.Since,
+			"the price": s.Prices[fakeoa.Call].At, "the chart": s.Charts[key].At, "the strikes": s.Chain.Names.At, "the feed": s.Feed.Since,
 		} {
 			if age := s.At.Sub(at); age < 0 || age > time.Minute {
 				t.Errorf("%s is %v old", name, age)

@@ -39,6 +39,15 @@ func TestMerge(t *testing.T) {
 	}
 }
 
+// The ticket on top is the first panel, and its contract must not wait for a row of a
+// list below it.
+func TestMergeKeepsTheOrderOfDetails(t *testing.T) {
+	got := Merge(Needs{Details: []market.Ref{refB}}, Needs{Details: []market.Ref{refC, refA, refB}}).Details
+	if want := []market.Ref{refB, refC, refA}; !slices.Equal(got, want) {
+		t.Errorf("the details are read in the order %v, want %v", got, want)
+	}
+}
+
 func TestMergeKeepsTheFirstOnesWithinTheLimits(t *testing.T) {
 	var many Needs
 	for i := range MaxPrices + 10 {

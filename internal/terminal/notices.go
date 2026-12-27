@@ -72,6 +72,14 @@ func (m *shell) notices(f Frame) (list []notice) {
 			}
 		}
 	}
+	bare := func(r ticket.Report) bool {
+		return r.State != ticket.WrongMode && slices.ContainsFunc(r.Lines, withoutStop)
+	}
+	for _, r := range f.Tickets.Reports {
+		if bare(r) {
+			add(runNotice(f, r)) // nothing is more urgent
+		}
+	}
 	starting(func(level ticket.Level) bool { return level > ticket.LevelNote })
 	if m.cfg.Kept != nil {
 		for i, n := range m.cfg.Kept.notices {
@@ -80,11 +88,13 @@ func (m *shell) notices(f Frame) (list []notice) {
 	}
 	add(switchNotice(f))
 	for _, r := range f.Tickets.Reports {
-		if r.State != ticket.WrongMode {
-			if r.Left > 0 {
-				add(leftNotice(f, r)) // says more than that the close went well
-				continue
-			}
+		switch {
+		case r.State == ticket.WrongMode, bare(r):
+		case r.Left > 0:
+			add(leftNotice(f, r)) // says more than that the close went well
+		case r.Lines != nil:
+			add(runNotice(f, r))
+		default:
 			add(reportNotice(f, r))
 		}
 	}
@@ -92,7 +102,7 @@ func (m *shell) notices(f Frame) (list []notice) {
 		add(notice{id: ringID(a), text: ringText(f, a), alert: a.ID, level: ticket.LevelWarning})
 	}
 	if problem := f.Tickets.JournalProblem; problem != "" {
-		add(notice{id: "journal", level: ticket.LevelWarning, text: "An order without an answer would be forgotten if this program ended: " + Flat(problem)})
+		add(notice{id: "journal", level: ticket.LevelWarning, text: "New orders are not sent now, only cancels and closes, and one without an answer would be forgotten if this program ended: " + Flat(problem)})
 	}
 	for _, file := range []struct{ name, problem, private string }{
 		{"settings", m.cfg.Prefs.Problem(), "The settings file could not be read or saved. More is said here while the figures are shown."},
@@ -150,6 +160,15 @@ var reportWords = map[ticket.ReportState]string{
 	ticket.Partly:         "only a part of it was placed",
 }
 
+// runNotice is the one notice about a cancel all or a close all.
+func runNotice(f Frame, r ticket.Report) notice {
+	n := reportNotice(f, r)
+	if !n.brief {
+		n.text += " Press " + workspaceKey(PanelReports) + " to see it."
+	}
+	return n
+}
+
 func reportNotice(f Frame, r ticket.Report) notice {
 	n := notice{id: fmt.Sprint("report ", r.ID, " ", r.State), level: ticket.LevelWarning}
 	switch r.State {
@@ -158,12 +177,26 @@ func reportNotice(f Frame, r ticket.Report) notice {
 	case ticket.Accepted, ticket.NothingToClose:
 		n.level, n.brief = ticket.LevelNote, true
 	}
+	if r.Running() {
+		n.level = ticket.LevelNote
+	}
 	what := reportWords[r.State]
-	if r.Text != "" && !f.Private {
+	if r.Text != "" && (!f.Private || r.Lines != nil) { // the text about many orders has nothing private then
 		what = Flat(r.Text)
 	}
 	// The word comes first: the end of a long line is cut.
-	n.text = reportsStates[r.State].word + "  " + strings.ToUpper(modeWord(ticket.ModeOf(r.Request, r.Mode))) + Flat(r.Line) + ": " + what
+	mode := strings.ToUpper(modeWord(ticket.ModeOf(r.Request, r.Mode)))
+	n.text = stateOf(r).word + "  " + mode + Flat(r.Line) + ": " + what
+	var bare []int
+	for i, l := range r.Lines {
+		if withoutStop(l) {
+			bare = append(bare, i)
+		}
+	}
+	if len(bare) > 0 && r.State != ticket.WrongMode { // each one is news, whatever was put away before
+		n.id += fmt.Sprint(" without a stop: ", bare)
+		n.level, n.text = ticket.LevelMustAccept, mode+what+" "+stateOf(r).word+"  "+Flat(r.Line)+"."
+	}
 	return n
 }
 
@@ -195,8 +228,8 @@ func leftNotice(f Frame, r ticket.Report) notice {
 	}
 	var keys []string
 	add := func(id PanelID, there bool) {
-		if at := slices.IndexFunc(Workspaces(), func(w Workspace) bool { return slices.Contains(w.Area.Panels(), id) }); there && at >= 0 {
-			keys = append(keys, Workspaces()[at].Key)
+		if key := workspaceKey(id); there && key != "" {
+			keys = append(keys, key)
 		}
 	}
 	add(PanelOrders, slices.ContainsFunc(f.Desk.Orders.Rows, func(o trade.OrderRow) bool {

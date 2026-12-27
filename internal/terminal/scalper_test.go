@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/marketcalls/openalgo-cli/internal/alert"
 	"github.com/marketcalls/openalgo-cli/internal/desk"
 	"github.com/marketcalls/openalgo-cli/internal/market"
@@ -191,6 +192,11 @@ func TestTheScalperWaits(t *testing.T) {
 		why    string
 	}{
 		"for an order": {func(s *ticket.Snapshot) { s.Reports = []ticket.Report{unsure(ticket.Sending)} }, "order is on its way"},
+		"for a cancel all": {func(s *ticket.Snapshot) {
+			running := halfway()
+			running.State = ticket.Looking // its answers are here, and the order book is being read
+			s.Reports = []ticket.Report{running}
+		}, "cancel all is still running"},
 		"for the mode": {func(s *ticket.Snapshot) {
 			s.Switch = &ticket.ModeSwitch{State: ticket.SwitchAsking, From: trade.ModeLive, To: trade.ModeSandbox}
 		}, "changing its mode"},
@@ -520,7 +526,7 @@ func TestThePriceBelowTheChain(t *testing.T) {
 				f.Desk.Instruments[future] = market.NewInstrument(market.Row{Symbol: future.Symbol, Exchange: future.Exchange, Type: "FUT", LotSize: dec("100"), TickSize: dec("1")})
 				f.Desk.Prices[future] = desk.Price{Last: dec("7123"), Source: desk.SourceLive, At: f.Now.Add(-7 * time.Second), Stale: stale}
 				f.Desk.Chain.At = f.Now.Add(-7 * time.Second)
-				line := chainMoney(f, *f.Desk.Chain)
+				line := ansi.Strip(chainMoney(f, *f.Desk.Chain, nil))
 				want := []string{"CRUDEOIL19JAN27FUT 7,123"}
 				if stale && width >= 48 {
 					want = append(want, "from 7s ago")

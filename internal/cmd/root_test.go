@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -142,6 +143,36 @@ func TestRenderData_JQOnNonJSONFails(t *testing.T) {
 	c, _ := opCmd("GetTicker")
 	if err := renderData(c, json.RawMessage("2024-01-01,1,2,3,4")); err == nil {
 		t.Error("expected an error applying --jq to a non-JSON body")
+	}
+}
+
+// A rejection reason with escape codes must not work the terminal of the user. A file
+// or another program gets what the server sent.
+func TestTerminalGetsNoControlCodes(t *testing.T) {
+	const reply = `{"status":"success","data":{"orders":[{"orderid":"1","rejection_reason":"no \u001b[2Jmargin"}]}}`
+	for _, tt := range []struct {
+		name, reply string
+		args        []string
+	}{
+		{"csv", reply, []string{"order", "list", "--csv"}},
+		{"jq", reply, []string{"order", "list", "--jq", ".data.orders[0].rejection_reason", "--csv"}},
+		{"text", "no \x1b[2Jmargin", []string{"symbol", "instruments", "--exchange", "NSE", "--format", "csv"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setupMockClients(t, 200, tt.reply)
+			for _, terminal := range []bool{false, true} {
+				was := toTerminal
+				toTerminal = func(io.Writer) bool { return terminal }
+				out, err := runRoot(t, tt.args...)
+				toTerminal = was
+				if err != nil || !strings.Contains(out, "[2Jmargin") {
+					t.Fatalf("%v\n%s", err, out)
+				}
+				if got := strings.Contains(out, "\x1b"); got == terminal {
+					t.Errorf("terminal = %v: output %q", terminal, out)
+				}
+			}
+		})
 	}
 }
 

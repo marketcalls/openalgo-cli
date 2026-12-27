@@ -15,6 +15,7 @@ import (
 	"github.com/marketcalls/openalgo-cli/internal/api"
 	"github.com/marketcalls/openalgo-cli/internal/client"
 	"github.com/marketcalls/openalgo-cli/internal/cmdutil"
+	"github.com/marketcalls/openalgo-cli/internal/output"
 	"github.com/spf13/cobra"
 )
 
@@ -55,12 +56,17 @@ func wireOp(cmd *cobra.Command, op api.Op, fetch func(cmd *cobra.Command, args [
 		if err := requireFlags(cmd, op); err != nil {
 			return err
 		}
+		if note := opNotes[op.Name]; note != nil && !quietFlag {
+			if text := note(cmd); text != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Note:", text)
+			}
+		}
 		data, err := fetch(cmd, args)
 		if err != nil {
 			return err
 		}
 		if op.Mutating {
-			noteQueued(cmd, data)
+			return renderWritten(cmd, data, data)
 		}
 		return renderData(cmd, data)
 	}
@@ -71,6 +77,21 @@ func wireOp(cmd *cobra.Command, op api.Op, fetch func(cmd *cobra.Command, args [
 	if op.Mutating && cmd.Flags().Lookup("dry-run") == nil {
 		cmd.Flags().Bool("dry-run", false, dryRunUsage)
 	}
+}
+
+// renderWritten prints the reply to a write, or the part of it in out, and says on
+// stderr what a success does not say by itself: that an order was only queued, or
+// that orders of a list failed.
+func renderWritten(cmd *cobra.Command, reply, out any) error {
+	noteQueued(cmd, reply)
+	err := renderData(cmd, out)
+	if failed := failedOrders(reply); failed != nil {
+		if err != nil { // such as a wrong --jq, which matters less than an order
+			fmt.Fprintln(cmd.ErrOrStderr(), "Error:", err)
+		}
+		return failed
+	}
+	return err
 }
 
 // noteQueued says on stderr when OpenAlgo queued an order for approval
@@ -87,7 +108,7 @@ func noteQueued(cmd *cobra.Command, data any) {
 	}
 	pending := ""
 	if id != "" {
-		pending = " (pending order " + id + ")"
+		pending = " (pending order " + output.Printable(id) + ")"
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "Order queued, not placed: approve it in the OpenAlgo Action Center%s.\n", pending)
 }
@@ -129,6 +150,34 @@ var opChecks = map[string]func(cmd *cobra.Command) error{
 	"SplitOrder":      checkTriggerPrice,
 	"ModifyOrder":     checkTriggerPrice,
 	"OptionsOrder":    checkTriggerPrice,
+}
+
+// opNotes says on stderr, before the request and also with --dry-run, what a user may
+// not expect of an operation, keyed by its name. "" means that there is nothing to say.
+var opNotes = map[string]func(cmd *cobra.Command) string{
+	"PlaceGTTOrder":  noteMarketGTT,
+	"ModifyGTTOrder": noteMarketGTT,
+	"ModifyOrder":    noteDisclosedQuantity,
+}
+
+// noteDisclosedQuantity: the server wants a disclosed quantity with every change of an
+// order and does not say in the order book what it was, so nothing better than 0 can
+// be sent for it.
+func noteDisclosedQuantity(cmd *cobra.Command) string {
+	if cmd.Flags().Changed("disclosed-quantity") {
+		return ""
+	}
+	return "disclosed quantity 0 is sent with this change. If the order shows only a part of its quantity to the market, give --disclosed-quantity, or all of it can become visible."
+}
+
+// noteMarketGTT: a standing order at MARKET is the natural way to write a stop, but
+// behind some brokers the server works out a limit from the price of today instead of
+// the trigger. When the trigger is reached, the market is already beyond that limit.
+func noteMarketGTT(cmd *cobra.Command) string {
+	if !strings.EqualFold(cmdutil.Str(cmd, "pricetype"), "MARKET") || !strings.EqualFold(cmdutil.Str(cmd, "trigger-type"), "SINGLE") {
+		return ""
+	}
+	return "some brokers turn a standing order of type MARKET into a limit order around today's price, so a stop may not trade when its trigger is reached. --pricetype LIMIT with a --price beyond the trigger is safer: below it for a SELL, above it for a BUY."
 }
 
 // checkTriggerPrice requires an explicit --trigger-price above 0 for SL and
@@ -293,17 +342,18 @@ func bodyFromFlags(cmd *cobra.Command, op api.Op) (map[string]any, error) {
 		}
 	}
 	normalizeExpiries(body)
-	if err := checkLimitPrices(op, body); err != nil {
+	if err := checkPrices(op, body); err != nil {
 		return nil, err
 	}
 	return body, nil
 }
 
-// checkLimitPrices refuses LIMIT and SL orders without a price above 0: the
-// server accepts 0 and would forward it to the broker unchecked. It works on
-// the finished body, so it also covers basket items and option legs, which
-// have no flags of their own.
-func checkLimitPrices(op api.Op, body map[string]any) error {
+// checkPrices refuses LIMIT and SL orders without a price above 0, and basket items
+// and option legs of type SL or SL-M without a trigger above 0: the server accepts 0
+// and would forward it to the broker unchecked. A stop would then fail beside the
+// entry it was meant for. It works on the finished body, because items and legs have
+// no flags of their own; checkTriggerPrice covers the trigger that has one.
+func checkPrices(op api.Op, body map[string]any) error {
 	for _, f := range op.Flags {
 		switch f.OASName {
 		case "pricetype":
@@ -324,6 +374,9 @@ func checkLimitPrices(op api.Op, body map[string]any) error {
 				if missingLimitPrice(pt, m["price"]) {
 					return fmt.Errorf("--%s: item %d (%s) needs a price above 0 because its pricetype is %s", f.Name, i+1, itemName(m), strings.ToUpper(pt))
 				}
+				if (strings.EqualFold(pt, "SL") || strings.EqualFold(pt, "SL-M")) && !aboveZero(m["trigger_price"]) {
+					return fmt.Errorf("--%s: item %d (%s) needs a trigger_price above 0 because its pricetype is %s", f.Name, i+1, itemName(m), strings.ToUpper(pt))
+				}
 			}
 		}
 	}
@@ -334,8 +387,12 @@ func missingLimitPrice(pricetype string, price any) bool {
 	if !strings.EqualFold(pricetype, "LIMIT") && !strings.EqualFold(pricetype, "SL") {
 		return false
 	}
+	return !aboveZero(price)
+}
+
+func aboveZero(price any) bool {
 	v, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprint(price)), 64)
-	return err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0
+	return err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0
 }
 
 // itemName identifies a basket order by its symbol and an option leg by its

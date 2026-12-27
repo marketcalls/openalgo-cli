@@ -155,6 +155,128 @@ func TestLogin_RejectsNonOpenAlgoHost(t *testing.T) {
 	}
 }
 
+// Without a home folder the key would end up in the folder the program was started in,
+// which can be a code repository.
+func TestLogin_NeedsAPlaceForTheKey(t *testing.T) {
+	isolateConfig(t)
+	silenceStderr(t)
+	captureColorOutput(t)
+	t.Setenv("OPENALGO_CONFIG_DIR", "")
+	for _, name := range []string{"HOME", "USERPROFILE", "home"} {
+		t.Setenv(name, "")
+	}
+	here := t.TempDir()
+	t.Chdir(here)
+
+	err := runLogin(t, "good-key\n", map[string]string{"host": "http://127.0.0.1:1", "no-validate": "true"})
+	if err == nil || !strings.Contains(err.Error(), "OPENALGO_CONFIG_DIR") {
+		t.Errorf("err = %v, want one that names OPENALGO_CONFIG_DIR", err)
+	}
+	if err := config.SaveProfile("default", &config.Profile{APIKey: "k"}); err == nil {
+		t.Error("SaveProfile saved a key without a home folder")
+	}
+	if left, err := os.ReadDir(here); err != nil || len(left) > 0 {
+		t.Errorf("written to the current folder: %v, %v", left, err)
+	}
+}
+
+// stderrOf returns what fn writes to os.Stderr.
+func stderrOf(t *testing.T, fn func()) string {
+	t.Helper()
+	f, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = f
+	defer func() { os.Stderr = old; _ = f.Close() }()
+	fn()
+	text, _ := os.ReadFile(f.Name())
+	return string(text)
+}
+
+func TestLogin_BrokerNameHasNoControlCodes(t *testing.T) {
+	isolateConfig(t)
+	silenceStderr(t)
+	out := captureColorOutput(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"success","data":{"broker":"broker1\u001b[2J"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	if err := runLogin(t, "good-key\n", map[string]string{"host": srv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OPENALGO_API_KEY", "k")
+	t.Setenv("OPENALGO_HOST", srv.URL)
+	var report bytes.Buffer
+	_ = runDoctor(&report, "", false)
+	for name, text := range map[string]string{"login": out.String(), "doctor": report.String()} {
+		if strings.Contains(text, "\x1b") || !strings.Contains(text, "broker1[2J") {
+			t.Errorf("%s: %q", name, text)
+		}
+	}
+}
+
+// The key crosses the internet readable by everybody, and nobody said so.
+func TestUnencryptedHostWarning(t *testing.T) {
+	const warning = "is not encrypted"
+	for _, tt := range []struct {
+		name  string
+		flags map[string]string
+		want  int
+	}{
+		{"public name", map[string]string{"host": "algo.example.com"}, 1},
+		{"both addresses, one warning", map[string]string{"host": "algo.example.com", "ws-url": "ws://algo.example.com:8765"}, 1},
+		{"only the live prices", map[string]string{"host": "https://algo.example.com", "ws-url": "ws://algo.example.com:8765"}, 1},
+		{"https", map[string]string{"host": "https://algo.example.com"}, 0},
+		{"this computer", map[string]string{"host": "http://127.0.0.1:5000"}, 0},
+		{"private network", map[string]string{"host": "192.168.1.10:5000"}, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateConfig(t)
+			captureColorOutput(t)
+			tt.flags["no-validate"] = "true"
+			var err error
+			text := stderrOf(t, func() { err = runLogin(t, "good-key\n", tt.flags) })
+			if err != nil || !config.ProfileExists("default") {
+				t.Fatalf("the warning must not stop the login: %v", err)
+			}
+			if got := strings.Count(text, warning); got != tt.want {
+				t.Errorf("warned %d times, want %d:\n%s", got, tt.want, text)
+			}
+			t.Setenv("OPENALGO_QUIET", "1")
+			if text := stderrOf(t, func() { _ = runLogin(t, "good-key\n", tt.flags) }); strings.Contains(text, warning) {
+				t.Errorf("OPENALGO_QUIET: %s", text)
+			}
+		})
+	}
+}
+
+// The key must not go to an address that only a redirect named.
+func TestLogin_DoesNotFollowRedirects(t *testing.T) {
+	for _, status := range []int{301, 302, 307, 308} {
+		isolateConfig(t)
+		silenceStderr(t)
+		captureColorOutput(t)
+		asked := false
+		other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			asked = true
+			_, _ = w.Write([]byte(`{"status":"success","data":{"broker":"broker1"}}`))
+		}))
+		t.Cleanup(other.Close)
+		srv := httptest.NewServer(http.RedirectHandler(other.URL+"/api/v1/ping", status))
+		t.Cleanup(srv.Close)
+
+		err := runLogin(t, "good-key\n", map[string]string{"host": srv.URL})
+		if err == nil || !strings.Contains(err.Error(), other.URL+"/api/v1/ping") {
+			t.Errorf("%d: err = %v, want one that names the new address", status, err)
+		}
+		if asked || config.ProfileExists("default") {
+			t.Errorf("%d: other host asked = %v, profile saved = %v", status, asked, config.ProfileExists("default"))
+		}
+	}
+}
+
 func TestLogin_PipedKeyNoValidate(t *testing.T) {
 	isolateConfig(t)
 	silenceStderr(t)

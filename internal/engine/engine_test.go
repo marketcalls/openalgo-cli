@@ -3,9 +3,11 @@ package engine
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -75,6 +77,12 @@ func (s *fakeServer) fill(ref market.Ref, side trade.Side, quantity decimal.Deci
 func (s *fakeServer) PlaceMarket(ctx context.Context, order trade.MarketOrder) trade.OrderResult {
 	sent := time.Now()
 	time.Sleep(s.call(ctx, "PlaceMarket"))
+	return s.fill(order.Ref, order.Side, order.Quantity, sent)
+}
+
+func (s *fakeServer) PlaceLimit(ctx context.Context, order trade.LimitOrder) trade.OrderResult {
+	sent := time.Now()
+	time.Sleep(s.call(ctx, "PlaceLimit"))
 	return s.fill(order.Ref, order.Side, order.Quantity, sent)
 }
 
@@ -430,6 +438,43 @@ func TestTheEndWaitsAMomentForOpenOrders(t *testing.T) {
 	}
 }
 
+// The answer to an order can still wait to be taken in when its request is over. What
+// follows from it, such as a cancel, needs its time as well.
+func TestTheEndTakesAnswersInBeforeItCountsOpenOrders(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := &engine{
+			cfg: Config{Log: slog.New(slog.DiscardHandler)}, results: newQueue[result](), saves: newQueue[*save](), changed: make(chan struct{}, 1),
+		}
+		e.core = newCore(Config{Gateway: &fakeServer{}, Store: newSimDisk(), Log: e.cfg.Log}, time.Now())
+		var finished []string
+		follow := func(name string, next func()) job {
+			done := func() {
+				finished = append(finished, name)
+				if next != nil {
+					next()
+				}
+			}
+			return job{name: name, order: true, last: true, failed: done, run: func(context.Context) func() {
+				time.Sleep(300 * time.Millisecond)
+				return done
+			}}
+		}
+		// An answer that has arrived, with nothing open any more.
+		e.results.put(result{name: "an order", apply: func() {
+			e.core.do(follow("the cancel", func() { e.core.do(follow("the next", nil)) }))
+		}}, 0)
+		begun := time.Now()
+		e.finish(t.Context())
+		if want := []string{"the cancel", "the next"}; !slices.Equal(finished, want) {
+			t.Errorf("finished %q, want %q", finished, want)
+		}
+		if took := time.Since(begun); took != 600*time.Millisecond {
+			t.Errorf("it took %v", took)
+		}
+		time.Sleep(time.Minute)
+	})
+}
+
 func TestDiskThatHangsDoesNotHoldUpTheEnd(t *testing.T) {
 	run(t, func(r *running) {
 		r.disk.takes.Store(int64(time.Hour))
@@ -456,6 +501,59 @@ func TestSlowDisk(t *testing.T) {
 			t.Errorf("the close waited for the disk: %d orders", n)
 		}
 	})
+}
+
+// An entry that could not be saved in time is over: it does not leave when the disk
+// answers after all.
+func TestDiskThatAnswersLateSendsNoEntry(t *testing.T) {
+	for _, takes := range []time.Duration{time.Second, 5 * time.Second, time.Minute} {
+		run(t, func(r *running) {
+			r.turnOn()
+			r.disk.takes.Store(int64(takes))
+			r.buy()
+			time.Sleep(entrySave + 100*time.Millisecond)
+			if s := r.Snapshot(); len(s.Orders) != 1 || s.Orders[0].State != OrderNotSent || !strings.Contains(s.Orders[0].Reason, "disk") {
+				t.Errorf("a disk that takes %v: the orders are %+v", takes, s.Orders)
+			}
+			time.Sleep(5 * takes)
+			if n := len(r.server.placed()); n != 0 {
+				t.Errorf("a disk that takes %v: %d orders were sent", takes, n)
+			}
+		})
+	}
+}
+
+// The timers stand still while the computer sleeps or the program is stopped. The disk
+// can then seem to have answered in time when the press is long ago.
+func TestEntryDoesNotLeaveAfterASleep(t *testing.T) {
+	for name, test := range map[string]struct {
+		ago   time.Duration
+		entry bool
+		sent  bool
+	}{
+		"an entry":              {0, true, true},
+		"an entry after a stop": {time.Hour, true, false},
+		"a close after a stop":  {time.Hour, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := &engine{cfg: Config{Log: slog.New(slog.DiscardHandler)}, results: newQueue[result]()}
+			written := newSave(trade.ModeLive, nil, nil)
+			written.finish(nil)
+			var sent bool
+			var why error
+			j := job{name: "a test", order: true, after: written, run: func(context.Context) func() { sent = true; return func() {} }}
+			if test.entry {
+				j.decided, j.unsaved = time.Now().Round(0).Add(-test.ago), func(err error) { why = err }
+			}
+			e.work(t.Context(), j)
+			for _, r := range e.results.take() {
+				r.apply()
+			}
+			if sent != test.sent || (why == nil) != test.sent {
+				t.Errorf("sent: %t, want %t; it says %v", sent, test.sent, why)
+			}
+		})
+	}
 }
 
 // Only the newest of several waiting states is written, and everybody who waits

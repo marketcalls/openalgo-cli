@@ -97,6 +97,10 @@ type core struct {
 	day              []Money
 	dayPartial       bool
 
+	days       map[trade.Mode]*tally
+	raising    *raising // nil when the trader does not wait to raise the limit
+	raiseCount uint64
+
 	damaged map[trade.Mode]error
 	saveAt  map[trade.Mode]time.Time
 
@@ -106,6 +110,10 @@ type core struct {
 	fromQuotes    bool
 	readingQuotes bool
 	quotesAt      time.Time
+	quotesFailed  time.Time // when they last could not be read, or zero
+	readingDepth  bool
+	depthOf       market.Ref // the contract it was read for last
+	depthAt       time.Time  // when it may be read again
 	subscribed    []stream.Subscription
 	subscribedAt  time.Time
 
@@ -113,9 +121,15 @@ type core struct {
 	readingTimings bool
 	timingsAt      time.Time
 	timingsFor     market.Date
+	emptyTimings   int         // how often in a row that day had no hours at all
+	timingsOf      []string    // the exchanges the newest reading looked for
+	hoursFor       market.Date // the day of the newest reading that worked
+	hoursOf        []string    // and the exchanges it looked for
 
 	setup       setup
 	standard    market.Protection
+	entryCap    market.Offset // of limit entries; entries are market orders when it is not set
+	capUnread   bool          // it may have been set, but what was saved could not be read
 	maxLots     int
 	recent      []store.Choice
 	chains      map[string]*chain
@@ -154,10 +168,15 @@ type job struct {
 	// undo it.
 	limit time.Duration
 	order bool
+	// last means that it may leave while the program ends. That is so only for the cancel
+	// of a limit entry, which would stay open and fill with nobody to protect it.
+	last bool
 	// after is a write to disk the job has to wait for, or nil. When it fails,
 	// unsaved is called instead of run, or the job runs anyway without one.
 	after   *save
 	unsaved func(error)
+	// decided is when the core wanted it, by the wall clock. It is set for an entry.
+	decided time.Time
 }
 
 // save is one write to disk. They are made in order.
@@ -198,6 +217,7 @@ func newCore(cfg Config, now time.Time) *core {
 		ordersKnown: map[trade.Mode]bool{}, orderSeenAt: map[trade.Mode]time.Time{},
 		damaged: map[trade.Mode]error{},
 		saveAt:  map[trade.Mode]time.Time{},
+		days:    map[trade.Mode]*tally{trade.ModeLive: {}, trade.ModeSandbox: {}},
 		prices:  map[market.Ref]*prices{},
 		chains:  map[string]*chain{},
 		lookups: map[market.Ref]*lookup{},
@@ -222,6 +242,9 @@ func (c *core) start() {
 		lots = start.Lots
 	}
 	c.setup.lots = min(max(lots, 1), c.maxLots)
+	if c.entryCap, c.capUnread = settings.EntryCap, settings.CapUnread; c.capUnread {
+		c.warn("entries are MARKET orders: the saved cap could not be read")
+	}
 	c.chart.on = !c.cfg.HideChart
 	c.chart.interval.Code = settings.Interval
 
@@ -269,6 +292,7 @@ func (c *core) price(now time.Time, t stream.Tick) {
 func (c *core) work() {
 	for _, a := range slices.Clone(c.contracts) {
 		if pending(a.in) {
+			c.safely("the orders in "+a.key.Symbol, func() { c.callBack(a) })
 			continue // it is not known yet how to read its row in the position book
 		}
 		c.safely("the position in "+a.key.Symbol, func() {
@@ -284,11 +308,15 @@ func (c *core) work() {
 		run  func()
 	}{
 		{"prices", c.watchPrices},
+		{"the bid and the ask", c.readDepth},
 		{"the server check", c.watchServer},
 		{"the other terminal", c.watchHolder},
 		{"the position book", c.readPositions},
 		{"the order book", c.readOrders},
 		{"the trade book", c.readTrades},
+		{"the trading day", c.turnDays},
+		{"the loss of the day", c.level},
+		{"the loss limit", c.watchLimit},
 		{"the strike", c.followMoney},
 		{"the setup", c.renumber},
 		{"instruments", c.readInstruments},
@@ -415,6 +443,16 @@ func (c *core) handle(command Command) {
 		c.changeLots(cmd.By)
 	case SetProtection:
 		c.setProtection(cmd)
+	case SetEntryCap:
+		c.setEntryCap(cmd.Cap)
+	case SetLimit:
+		c.setLimit(cmd)
+	case RaiseLimit:
+		c.raiseLimit(cmd)
+	case DropRaise:
+		c.dropRaise()
+	case RemoveLimit:
+		c.removeLimit()
 	case Choose:
 		c.choose(cmd.Symbol, cmd.Exchange, cmd.Expiry, "")
 	case Search:
@@ -441,6 +479,13 @@ func (c *core) handle(command Command) {
 func (c *core) end(why string) {
 	c.log.Info("ending", "why", why)
 	c.turnOff(OffQuitting, "the program is ending")
+	for _, a := range c.contracts {
+		for _, o := range a.flying() {
+			if o.limited() {
+				c.cancel(o) // also while the mode is in doubt, since there is no later
+			}
+		}
+	}
 	c.ending = true
 	c.saveAll()
 }

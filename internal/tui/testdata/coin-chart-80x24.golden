@@ -1,5 +1,5 @@
  broker1 │ [1;7m LIVE [m │ [1mBTCINR[m CRYPTO │ NRML │ feed ok                   day +1,840 
-[1;7m KEYBOARD SCALPING ON   LIVE, real orders    lots 1250 (0.0125)       Esc = off [m
+[1;7m SCALPING ON   LIVE, real orders     MARKET  lots 1250 (0.0125)       Esc = off [m
 ┏━[1m BTCINR CRYPTO [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 ┃ [1mBTCINR            8,512,345.6[m  bid 8,512,340.1  ask 8,512,351.0              ┃
 ┃ [1mUp    [m[1mBUY  0.0125[m   [1mDown  [m[1mSELL 0.0125[m                                        ┃

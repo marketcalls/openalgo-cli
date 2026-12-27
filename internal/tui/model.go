@@ -53,6 +53,7 @@ const (
 	whyCaps     = "keys are lower-case, is Caps Lock on?"
 	whyModified = "keys with Shift, Ctrl or Alt send nothing"
 	whyNoTarget = "no position is selected"
+	whyEntryOn  = "scalping is on, press Esc first to change the entry orders"
 	whyMoved    = "that position has ended and another one is selected, press again"
 
 	// movedTime is how long a key about the selected position counts as meant for the
@@ -73,7 +74,8 @@ const (
 	keyEsc   = "esc"
 	keyTab   = "tab"
 	keyBack  = "backspace"
-	keyPaste = "paste" // no key: a window gets pasted text under this name
+	keyBackH = "ctrl+h" // the same key in some terminals
+	keyPaste = "paste"  // no key: a window gets pasted text under this name
 )
 
 // Messages of the screen to itself.
@@ -120,9 +122,10 @@ type model struct {
 	started time.Time
 	ready   time.Time // when the last message was dealt with
 
-	gate    *gate
-	popup   popup
-	skipped bool // the trader did not want to measure the held key
+	gate     *gate
+	pasteCut func() bool // whether the end of the newest paste never came
+	popup    popup
+	skipped  bool // the trader did not want to measure the held key
 	// allKeys asks the terminal to report letters the way it reports arrows.
 	allKeys bool
 	// turnedOn is when scalping was asked to turn on, until the engine has

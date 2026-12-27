@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -104,5 +105,30 @@ func TestReadBodyFlag_File(t *testing.T) {
 	}
 	if b, _ := readBodyFlag(`{"b":2}`); string(b) != `{"b":2}` {
 		t.Errorf("literal body = %q", b)
+	}
+}
+
+// A call that only reads can fail without a word about orders, but one that the CLI
+// does not know may have placed one.
+func TestRawAPI_ServerError(t *testing.T) {
+	for _, tt := range []struct {
+		args    []string
+		unknown bool
+	}{
+		{[]string{"api", "POST", "/placeorder"}, true},
+		{[]string{"api", "/api/v1/placegttorder/"}, true},
+		{[]string{"api", "POST", "/something/new"}, true},
+		{[]string{"api", "POST", "/quotes"}, false},
+		{[]string{"api", "GET", "/something/new"}, false},
+	} {
+		requests := setupMockClients(t, 500, `{"status":"error","message":"no answer"}`)
+		t.Setenv("OPENALGO_HOST", apiClient.BaseURL) // api takes the host from the config
+		_, err := runRoot(t, tt.args...)
+		if exitCodeOf(err) != 1 || len(requests()) != 1 {
+			t.Fatalf("%v: err = %v after %d requests", tt.args, err, len(requests()))
+		}
+		if got := strings.Contains(err.Error(), "outcome unknown"); got != tt.unknown {
+			t.Errorf("%v: err = %v, outcome unknown = %v, want %v", tt.args, err, got, tt.unknown)
+		}
 	}
 }

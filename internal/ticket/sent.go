@@ -40,9 +40,11 @@ type sentOrder struct {
 	sentAt   time.Time
 
 	// What the order book says. row.ID is "" until the order was seen there, readAt
-	// is when the newest read started, and endedAt when a read showed its end.
+	// is when the newest read started, shownAt the same for the newest one that lists
+	// the order, and endedAt when a read showed its end.
 	row     trade.OrderRow
 	readAt  time.Time
+	shownAt time.Time
 	endedAt time.Time
 
 	// What the position book says, for the next full close. before is the position when
@@ -104,7 +106,7 @@ func (o *sentOrder) saw(rows []trade.OrderRow, sentAt, at time.Time) {
 	if i < 0 {
 		return
 	}
-	o.row = rows[i]
+	o.row, o.shownAt = rows[i], sentAt
 	if !o.row.Status.Ended() {
 		return
 	}
@@ -203,6 +205,15 @@ type sentRequest struct {
 	run       trade.StrategyResult
 	wasRun    int64 // the run of the strategy before the request
 
+	sweep  *sweep       // of a CancelAll or a CloseAll, whose own report this is
+	parent *sentRequest // the one of these that this was sent for, or nil
+	cut    bool         // one of these that the last program did not finish
+	bare   bool         // the close of a position whose orders were cancelled before
+	until  time.Time    // a bare one may leave before that
+	// leftAt is when its last attempt left, and missedAt when the last one that got no
+	// connection was over. It goes on until until.
+	leftAt, missedAt time.Time
+
 	// What was open on the contract when a book was first read after the position was
 	// closed, and still is. nil until then.
 	leftOrders, leftGTTs map[string]bool
@@ -260,6 +271,9 @@ func fromEntry(e Entry, now time.Time) *sentRequest {
 		Report: Report{Line: e.Line, Mode: e.Mode, State: Looking, Result: trade.OrderResult{SentAt: e.SentAt}},
 		search: search{since: now}, seen: e.Seen, blind: e.Blind, astray: e.Astray, old: true,
 	}
+	if e.Sweep {
+		r.cut, r.State = true, Unknown
+	}
 	for _, sought := range e.Orders {
 		r.orders = append(r.orders, &sentOrder{
 			Sought: sought, search: search{since: now}, mode: e.Mode, full: sought.Quantity.IsZero(), state: Looking, line: e.Line, sentAt: e.SentAt,
@@ -280,7 +294,10 @@ const journalTime = 12 * time.Hour
 // entry is what the journal keeps of the request. needed is false once the outcome is
 // certain.
 func (r *sentRequest) entry() (e Entry, needed bool) {
-	e = Entry{Mode: r.Mode, SentAt: r.Result.SentAt, Line: r.Line, Seen: r.seen, Blind: r.blind, Astray: r.astray}
+	if r.sweep != nil {
+		return Entry{Mode: r.Mode, SentAt: r.Result.SentAt, Line: r.sweep.progress(), Sweep: true}, !r.sweep.over
+	}
+	e = Entry{Mode: r.Mode, SentAt: r.Result.SentAt, Line: r.Line, Seen: r.seen, Blind: r.blind, Astray: r.astray, Sweep: r.cut}
 	for _, o := range r.orders {
 		if o.unsure() && !o.standing {
 			e.Orders = append(e.Orders, o.Sought)

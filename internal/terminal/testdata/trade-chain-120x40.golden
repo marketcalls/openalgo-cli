@@ -1,6 +1,6 @@
   LIVE    secret-broker   prices live   P&L +7,531.75 INR                                                  06:00:00 UTC 
  1 Market   [2 Options]   3 Portfolio    4 Orders    5 Basket    6 Standing    7 Strategies                             
-┏━ Chain  NFO:NIFTY  29DEC26  5 days ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌─ Underlying  NSE_INDEX:NIFTY  5m ────────────┐
+┏━ Chain  NFO:NIFTY  29DEC26  5 days  10 each side ━━━━━━━━━━━━━━━━━━━━┓┌─ Underlying  NSE_INDEX:NIFTY  5m ────────────┐
 ┃                        CALLS            PUTS                         ┃│ 24 Dec 11:30 IST  O 1,502.00  H 1,505.00     │
 ┃      OI    ASK    BID   LAST | STRIKE |   LAST    BID    ASK    OI   ┃│                   L 1,500.00  C 1,503.50     │
 ┃    150k 293.55 293.45 293.50 | 24,000 |   1.05   1.00   1.10  150k   ┃│ ⠒⠒ SMA 20 1,499.95                           │
@@ -13,7 +13,7 @@
 ┃    121k 159.15 159.05 159.10 | 24,350 |  40.00  39.95  40.05  121k   ┃│     ╷ ╽ ╽ ┃ ╿ │ ╵             │              │
 ┃    117k 139.95 139.85 139.90 | 24,400 |  56.00  55.95  56.05  117k   ┃│     ┃ ┃ ╿ │ ╵                 │     1,490.00 │
 ┃    113k 120.75 120.65 120.70 | 24,450 |  72.00  71.95  72.05  113k   ┃│     │ ╵                       │              │
-┃ >  109k 101.55 101.45 101.50 | 24,500*|  88.00  87.95  88.05  109k   ┃│ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ │         4.2k │
+┃ >  109k 101.55 101.45 101.50 L 24,500*|  88.00  87.95  88.05  109k   ┃│ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ ▆ │         4.2k │
 ┃    105k  82.35  82.25  82.30 | 24,550 | 104.00 103.95 104.05  105k   ┃│ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ │              │
 ┃    101k  63.15  63.05  63.10 | 24,600 | 120.00 119.95 120.05  101k   ┃│ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ │VOL           │
 ┃   96.7k  43.95  43.85  43.90 | 24,650 | 136.00 135.95 136.05 96.7k   ┃│ 24 Dec          11:00       11:30    +1 pane │
@@ -33,8 +33,8 @@
 ┃                                                                      ┃│                                              │
 ┃                                                                      ┃│                                              │
 ┃                                                                      ┃│                                              │
-┃   NIFTY29DEC2624500CE  bid 101.45  ask 101.55                        ┃│                                              │
+┃   NIFTY29DEC2624500CE  bid 101.45  ask 101.55  held +1 lots          ┃│                                              │
 ┃   * at the money, NIFTY 24,512.35                     OI from 0s ago ┃│                                              │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────┘
  NFO:NIFTY29DEC2624500PE is in the basket.                                                                              
- b buy   s sell   l buy leg   L sell leg   e expiry   g Greeks   u underlying   h hide   : commands   ? keys   q quit   
+ b buy   s sell   l buy leg   L sell leg   e expiry   [ ] strikes   g Greeks   h hide   : commands   ? keys   q quit    

@@ -104,7 +104,7 @@ type HoldingBook struct {
 // OrderRow is one order with the fields that Order leaves out.
 type OrderRow struct {
 	Order
-	// Price is the limit price, or zero for none.
+	// Price is the limit price, or zero for none, as the order book named it last.
 	Price decimal.Decimal
 	// Time is the server's text for when the order was placed, on one line.
 	// Its format differs from broker to broker: show it, never calculate with it.

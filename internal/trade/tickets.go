@@ -86,6 +86,8 @@ type SentResult struct {
 	// 504, anything that is not JSON, a failure inside the server, and the text that
 	// says that the broker did not answer.
 	Refused bool
+	// Unreached is true for an OutcomeNotSent when no connection to the server was made.
+	Unreached bool
 }
 
 // NewOrder is one order as the trader reviewed it.

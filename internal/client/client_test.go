@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -390,6 +391,21 @@ func TestRawRequestNoRetryOn5xx(t *testing.T) {
 	}
 }
 
+// `openalgo api` with an operation that only reads places nothing, so its failure
+// must not send anybody to the order book.
+func TestRawReadIsNoOrder(t *testing.T) {
+	var attempts atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(500)
+	})
+	_, err := c.RawRead("POST", c.BaseURL+"/quotes", nil)
+	apiErr, ok := err.(*APIError)
+	if !ok || strings.Contains(apiErr.Message, "unknown") || strings.Contains(apiErr.Hint(), "order list") || attempts.Load() != 1 {
+		t.Errorf("got %T %v after %d attempts", err, err, attempts.Load())
+	}
+}
+
 // TestSlowOpNotRepeatedAfter504: a gateway that gave up on a slow operation
 // must not make the server start it again. Other reads are still retried.
 func TestSlowOpNotRepeatedAfter504(t *testing.T) {
@@ -534,22 +550,84 @@ func TestWriteDialErrorCouldNotReach(t *testing.T) {
 	}
 }
 
+// limiterReply is what OpenAlgo's rate limiter answers before any handler runs.
+const limiterReply = `{"status":"error","message":"Rate limit exceeded. Please slow down your requests.","retry_after":60}`
+
 func TestWriteRetriesOn429(t *testing.T) {
-	var attempts atomic.Int32
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if attempts.Add(1) == 1 {
-			w.Header().Set("Retry-After", "0")
-			w.WriteHeader(429)
-			return
+	for _, limited := range []string{limiterReply, `{"message":"10 per 1 second"}`} {
+		var attempts atomic.Int32
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if attempts.Add(1) == 1 {
+				w.Header().Set("Retry-After", "0")
+				w.WriteHeader(429)
+				_, _ = w.Write([]byte(limited))
+				return
+			}
+			_, _ = w.Write([]byte(`{"status":"success"}`))
+		})
+		c.Quiet = true
+		if _, err := c.DoWrite("POST", "/placeorder", nil, nil); err != nil {
+			t.Fatalf("%s: expected success after 429 retry, got %v", limited, err)
 		}
-		_, _ = w.Write([]byte(`{"status":"success"}`))
-	})
-	c.Quiet = true
-	if _, err := c.DoWrite("POST", "/placeorder", nil, nil); err != nil {
-		t.Fatalf("expected success after 429 retry, got %v", err)
+		if got := attempts.Load(); got != 2 {
+			t.Errorf("%s: attempts = %d, want 2", limited, got)
+		}
 	}
-	if got := attempts.Load(); got != 2 {
-		t.Errorf("attempts = %d, want 2", got)
+}
+
+// A MARKET order must not be placed a minute later at a price nobody looked at, and
+// nothing that may have been sent is ever sent again.
+func TestWait429(t *testing.T) {
+	write := func(c *Client) error { _, err := c.DoWrite("POST", "/placeorder", nil, nil); return err }
+	message := func(c *Client) error { _, err := c.DoNotify("POST", "/slack/notify", nil, nil); return err }
+	read := func(c *Client) error { _, err := c.Post("/quotes", nil); return err }
+	tests := []struct {
+		name, body, retryAfter string
+		send                   func(*Client) error
+		hint                   []string
+	}{
+		{"a write and a long wait", limiterReply, "60", write, []string{"60 seconds", "Nothing was sent"}},
+		{"a message and a long wait", limiterReply, "60", message, []string{"60 seconds", "Nothing was sent"}},
+		{"a read and a long wait", limiterReply, "60", read, []string{"60 seconds"}},
+		{"a wait beyond all numbers", limiterReply, "99999999999999", read, []string{"86400 seconds"}},
+		{"a wait until tomorrow", limiterReply, time.Now().Add(24 * time.Hour).UTC().Format(http.TimeFormat), write, []string{"seconds", "Nothing was sent"}},
+		{"the broker's limit", `{"status":"error","message":"Too many requests"}`, "", write, []string{"order book"}},
+		{"after some of several orders", `{"status":"error","message":"OpenAlgo is pacing requests to stay within your broker's rate limit, and this one would have had to wait too long for its turn."}`, "", write, []string{"order book"}},
+		{"a proxy", "", "", write, []string{"order book"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if attempts.Add(1) > 1 {
+					_, _ = w.Write([]byte(`{"status":"success"}`))
+					return
+				}
+				if tt.retryAfter != "" {
+					w.Header().Set("Retry-After", tt.retryAfter)
+				}
+				w.WriteHeader(429)
+				_, _ = w.Write([]byte(tt.body))
+			})
+			c.Quiet = true
+			done := make(chan error, 1)
+			go func() { done <- tt.send(c) }()
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("still waiting after 2 seconds, want the 429 at once")
+			}
+			apiErr, ok := err.(*APIError)
+			if !ok || apiErr.StatusCode != 429 || attempts.Load() != 1 {
+				t.Fatalf("got %T %v after %d requests, want the 429 at once", err, err, attempts.Load())
+			}
+			for _, want := range tt.hint {
+				if !strings.Contains(apiErr.Hint(), want) {
+					t.Errorf("hint = %q, want %q in it", apiErr.Hint(), want)
+				}
+			}
+		})
 	}
 }
 
@@ -566,12 +644,13 @@ func dropConnection(t *testing.T, w http.ResponseWriter, r *http.Request) {
 }
 
 // TestWriteFailuresPinned pins how DoWrite reports each failure of an order.
-// 502, 503 and 504 are "outcome unknown" even with an OpenAlgo error body:
-// for an order, wrongly saying "failed" can cause a duplicate.
+// 408 and every 5xx are "outcome unknown" even with an OpenAlgo error body: the
+// server answers 500 for any exception, also when only the broker's answer got
+// lost, and for an order, wrongly saying "failed" can cause a duplicate.
 func TestWriteFailuresPinned(t *testing.T) {
 	const (
 		envelope  = `{"status":"error","message":"no answer"}`
-		orderHint = "The request may have reached the server. Check `openalgo order list` / `openalgo order trades` before retrying."
+		orderHint = "The request may have reached the server. Look at the order book before sending it again: `openalgo order list` and `openalgo order trades`."
 		busyHint  = "Server or broker error. Check that OpenAlgo is running and the broker session is active (`openalgo doctor`)."
 	)
 	tests := []struct {
@@ -581,13 +660,28 @@ func TestWriteFailuresPinned(t *testing.T) {
 		wantMsg string
 		hint    string
 	}{
-		{"500 with error body", 500, envelope, "no answer", busyHint},
-		{"500 without error body", 500, "", "Internal Server Error", busyHint},
+		{"408", 408, "", "outcome unknown: Request Timeout", orderHint},
+		{"500 with error body", 500, envelope, "outcome unknown: no answer", orderHint},
+		{"500 without error body", 500, "", "outcome unknown: Internal Server Error", orderHint},
+		{"520 from a proxy", 520, "", "outcome unknown: ", orderHint},
 		{"502 with error body", 502, envelope, "outcome unknown: no answer", orderHint},
 		{"502 without error body", 502, "", "outcome unknown: Bad Gateway", orderHint},
 		{"503 with error body", 503, envelope, "outcome unknown: no answer", orderHint},
 		{"504 with error body", 504, envelope, "outcome unknown: no answer", orderHint},
 		{"connection lost", 0, "", "outcome unknown: ", orderHint},
+		// What OpenAlgo itself refuses before it contacts the broker stays a failure.
+		{
+			"position not read", 500, `{"status":"error","message":"OpenAlgo could not read your open position from broker1, so no order was sent. Check your positions and try again."}`,
+			"OpenAlgo could not read your open position from broker1, so no order was sent. Check your positions and try again.", busyHint,
+		},
+		{
+			"approval not read", 503, `{"status":"error","message":"OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment."}`,
+			"OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment.", busyHint,
+		},
+		{"no standing orders", 501, `{"status":"error","message":"GTT orders are not supported for broker 'broker1' yet"}`, "GTT orders are not supported for broker 'broker1' yet", ""},
+		// The same words under another status, or not from OpenAlgo, prove nothing.
+		{"the text under another status", 502, `{"status":"error","message":"GTT orders are not supported for broker 'broker1' yet"}`, "outcome unknown: GTT orders are not supported for broker 'broker1' yet", orderHint},
+		{"the text without OpenAlgo's reply", 501, "GTT orders are not supported for broker 'broker1' yet", "outcome unknown: GTT orders are not supported for broker 'broker1' yet", orderHint},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -620,6 +714,120 @@ func TestWriteFailuresPinned(t *testing.T) {
 				t.Errorf("attempts = %d, want 1", got)
 			}
 		})
+	}
+}
+
+// A 200 is no answer when it does not come from OpenAlgo or is cut off: an order that
+// nobody confirmed must not look placed.
+func TestWriteNeedsAnAnswerFromOpenAlgo(t *testing.T) {
+	tests := []struct{ name, body, want string }{
+		{"login page", "<!DOCTYPE html><html><title>Sign in</title></html>", "web page"},
+		{"empty", "", "empty"},
+		{"only a line break", "\n", "empty"},
+		{"cut off", `{"status":"success","orderid":"25040`, "orderid"},
+		{"text", "Welcome to the hotel\x1b[2J network", "Welcome to the hotel[2J network"},
+		{"a list", `[]`, "[]"},
+		{"no status", `{"orderid":"1"}`, `{"orderid":"1"}`},
+		{"no word of success", `{"status":"ok"}`, `{"status":"ok"}`},
+		{"echoes the key", testKey, "[REDACTED]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				attempts.Add(1)
+				_, _ = w.Write([]byte(tt.body))
+			})
+			for name, send := range map[string]func(string, string, url.Values, any) (json.RawMessage, error){"order list": c.DoWrite, "channel": c.DoNotify} {
+				attempts.Store(0)
+				_, err := send("POST", "/placeorder", nil, nil)
+				apiErr, ok := err.(*APIError)
+				if !ok || !strings.HasPrefix(apiErr.Message, "outcome unknown: ") || !strings.Contains(apiErr.Message, tt.want) {
+					t.Fatalf("got %T %v, want outcome unknown with %q", err, err, tt.want)
+				}
+				if !strings.Contains(apiErr.Hint(), name) || apiErr.ExitCode() != ExitAPIError || attempts.Load() != 1 {
+					t.Errorf("hint = %q, exit code %d, %d attempts", apiErr.Hint(), apiErr.ExitCode(), attempts.Load())
+				}
+			}
+		})
+	}
+
+	for _, body := range []string{`{"status":"success","orderid":"1"}`, `{"status":"success","data":{"pnl":NaN}}`} {
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) })
+		if got, err := c.DoWrite("POST", "/placeorder", nil, nil); err != nil || string(got) != body {
+			t.Errorf("%s: got %s, %v", body, got, err)
+		}
+	}
+}
+
+// A login page is no list of positions either, and an empty reply is no empty list.
+func TestReadNeedsAnAnswer(t *testing.T) {
+	const page = "<html><title>Sign in</title></html>"
+	for _, tt := range []struct {
+		path, body, want string // want is empty when the reply is passed on
+	}{
+		{"/positionbook", page, "web page"},
+		{"/positionbook", "", "empty"},
+		{"/portfolio/tearsheet", page, ""},
+		{"/instruments", "symbol,exchange\n", ""},
+	} {
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(tt.body)) })
+		got, err := c.Post(tt.path, nil)
+		if tt.want == "" {
+			if err != nil || string(got) != tt.body {
+				t.Errorf("%s: got %q, %v", tt.path, got, err)
+			}
+			continue
+		}
+		apiErr, ok := err.(*APIError)
+		if !ok || !strings.Contains(apiErr.Message, tt.want) || strings.Contains(apiErr.Message, "unknown") || !strings.Contains(apiErr.Hint(), "openalgo doctor") {
+			t.Errorf("%s %q: got %T %v", tt.path, tt.body, err, err)
+		}
+	}
+}
+
+// The server sends the candles of a time that has none as an empty text.
+func TestATickerCanBeEmpty(t *testing.T) {
+	for contentType, works := range map[string]bool{"text/plain; charset=utf-8": true, "text/html": false} {
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) { w.Header().Set("Content-Type", contentType) })
+		if _, err := c.Get("/ticker/NSE:SBIN", nil); (err == nil) != works {
+			t.Errorf("%s: got %v", contentType, err)
+		}
+	}
+}
+
+// The hint names the commands that show what became of the request: a standing
+// order is not in the order book, and nothing is in it after a switch of the mode.
+func TestOutcomeUnknownHintFitsTheRequest(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+		_, _ = w.Write([]byte(`{"status":"error","message":"Failed due to internal error"}`))
+	})
+	for path, want := range map[string][]string{
+		"/placeorder":         {"order list", "order trades"},
+		"/placegttorder":      {"gtt list", "order list"},
+		"/modifygttorder":     {"gtt list"},
+		"/closeposition":      {"position list", "order list"},
+		"/analyzer/toggle":    {"analyzer status"},
+		"/strategy/close_all": {"strategy status", "order list"},
+	} {
+		_, err := c.DoWrite("POST", path, nil, nil)
+		apiErr, ok := err.(*APIError)
+		if !ok || apiErr.Message != "outcome unknown: Failed due to internal error" || apiErr.ExitCode() != ExitAPIError {
+			t.Errorf("%s: got %T %v", path, err, err)
+			continue
+		}
+		for _, w := range want {
+			if !strings.Contains(apiErr.Hint(), "`openalgo "+w+"`") {
+				t.Errorf("%s: hint = %q, want it to name %q", path, apiErr.Hint(), w)
+			}
+		}
+	}
+	// No broker stands behind a setting, so OpenAlgo's own word is enough.
+	for _, path := range []string{"/chart", "/telegram/start"} {
+		if _, err := c.DoWrite("POST", path, nil, nil); err == nil || strings.Contains(err.Error(), "unknown") {
+			t.Errorf("%s: err = %v, want the plain failure", path, err)
+		}
 	}
 }
 
@@ -745,6 +953,7 @@ func TestNotifyRetriesOn429(t *testing.T) {
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if attempts.Add(1) == 1 {
 			w.WriteHeader(429)
+			_, _ = w.Write([]byte(limiterReply))
 			return
 		}
 		_ = json.NewDecoder(r.Body).Decode(&gotBody)

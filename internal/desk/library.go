@@ -21,8 +21,20 @@ const (
 	detailRetry   = 5 * time.Second
 	detailRetries = time.Minute     // the longest between two tries
 	unknownRetry  = 5 * time.Minute // for one that the server does not know
-	hoursEvery    = time.Hour
-	hoursRetry    = 30 * time.Second
+	// loadingRetry comes first, loadingTries times. While the server loads a new list of
+	// contracts, for up to a minute, it does not know those that it knew before.
+	loadingRetry = 30 * time.Second
+	loadingTries = 3
+	// listLoads is how long after a login to the broker the server surely has its new
+	// list. listBefore is how long before the market opens it has it on any other day.
+	listLoads  = 2 * time.Minute
+	listBefore = 15 * time.Minute
+
+	hoursEvery = time.Hour
+	hoursRetry = 30 * time.Second
+	// hoursBack is how many days back the hours are read when they are missing on the
+	// days around now. It is longer than any exchange stays closed for its holidays.
+	hoursBack = 14
 )
 
 // library is what is known about instruments and exchanges.
@@ -40,6 +52,8 @@ type library struct {
 // detail is when the details of an instrument were and will be read.
 type detail struct {
 	day      market.Date // of the last good answer, where it is traded
+	sentAt   time.Time   // when that was asked for
+	missing  int         // times in a row that the server did not know it
 	next     time.Time
 	failures int
 	job      *job // that has it on its way, or nil
@@ -48,6 +62,7 @@ type detail struct {
 // hours is what the server said about one date.
 type hours struct {
 	sessions []market.Session
+	known    bool // it has said something
 	next     time.Time
 }
 
@@ -72,8 +87,23 @@ func newLibrary() library {
 // Details
 // ---------------------------------------------------------------------------
 
+// listedAt returns since when the server has the list of contracts it has now, as far as
+// can be told. The lot size or the tick of a contract can be another one in a new list,
+// and nothing in the API says when that is there. But the server gets it after the trader
+// has logged in to the broker, and at the latest before the market opens.
+func (c *core) listedAt(exchange string) (at time.Time) {
+	if open := market.LastOpen(c.library.sessions, exchange, c.now.Add(listBefore)); !open.IsZero() && !market.Lookup(exchange).AlwaysOpen {
+		at = open.Add(-listBefore)
+	}
+	if loaded := c.loginAt.Add(listLoads); !c.loginAt.IsZero() && !loaded.After(c.now) {
+		at = latest(at, loaded)
+	}
+	return at
+}
+
 // readDetails reads the exact details of what a ticket needs, of what is held, and
-// of what is only listed, each at its own pace.
+// of what is only listed, each at its own pace. They are read once a day, and again when
+// the server has a new list. What was known stays until the answer is there.
 func (c *core) readDetails() {
 	c.readDetail(c.jobs.details, c.needs.Details)
 	c.readDetail(c.jobs.heldDetails, c.heldRefs())
@@ -92,7 +122,7 @@ func (c *core) readDetail(j *job, refs []market.Ref) {
 			c.library.details[ref] = d
 		}
 		switch {
-		case d.day == today, c.now.Before(d.next):
+		case d.day == today && !d.sentAt.Before(c.listedAt(ref.Exchange)), c.now.Before(d.next):
 			continue
 		case j.lane == LaneIdle && c.chain.has(ref):
 			continue // a chain has hundreds, and says enough to list them
@@ -110,22 +140,29 @@ func (c *core) readDetail(j *job, refs []market.Ref) {
 				return nil // an answer like any other
 			}
 			return failure
-		}, func(_ time.Time, err error) bool {
+		}, func(sent time.Time, err error) bool {
 			d.job = nil
 			switch {
 			case err != nil:
 				d.next = c.now.Add(min(detailRetry<<min(d.failures, 8), detailRetries))
 				d.failures++
 			case failure != nil:
+				d.missing++
+				d.next = c.now.Add(unknownRetry)
+				if d.missing <= loadingTries {
+					d.next = c.now.Add(loadingRetry)
+					if _, known := c.library.instruments[ref]; known {
+						break
+					}
+				}
 				c.library.instruments = without(c.library.instruments, ref)
 				c.library.unknown = maps.Clone(c.library.unknown)
 				c.library.unknown[ref] = failure.Error()
-				d.next = c.now.Add(unknownRetry)
 			default:
 				c.library.instruments = maps.Clone(c.library.instruments)
 				c.library.instruments[ref] = in
 				c.library.unknown = without(c.library.unknown, ref)
-				d.day, d.failures = today, 0
+				d.day, d.sentAt, d.failures, d.missing = today, sent, 0, 0
 			}
 			return err == nil
 		})
@@ -148,41 +185,61 @@ func without[V any](m map[market.Ref]V, ref market.Ref) map[market.Ref]V {
 
 // readHours reads the sessions of yesterday, today and tomorrow, since a session
 // can go on over midnight and the server's date is not known.
+//
+// The server leaves out an exchange on its holidays, and also one that it has no hours
+// for. So on a long weekend the days before tell which of the two it is.
 func (c *core) readHours() {
-	j := c.jobs.hours
-	if !c.due(j) {
-		return
-	}
 	today := market.DateOf(c.now, time.UTC)
-	maps.DeleteFunc(c.library.days, func(date market.Date, _ *hours) bool { return date.Before(today.AddDays(-1)) })
+	maps.DeleteFunc(c.library.days, func(date market.Date, _ *hours) bool { return date.Before(today.AddDays(-hoursBack)) })
+	known := true
 	for _, day := range []int{0, -1, 1} {
-		date := today.AddDays(day)
-		h := c.library.days[date]
-		if h == nil {
-			h = &hours{}
-			c.library.days[date] = h
-		}
-		if c.now.Before(h.next) {
-			continue
-		}
-		var sessions []market.Session
-		c.ask(j, func(ctx context.Context) (err error) {
-			sessions, err = c.cfg.Gateway.Timings(ctx, date)
-			return err
-		}, func(_ time.Time, err error) bool {
-			if err != nil {
-				h.next = c.now.Add(hoursRetry)
-				return false
-			}
-			h.sessions, h.next = sessions, c.now.Add(hoursEvery)
-			c.library.sessions = nil
-			for _, known := range c.library.days {
-				c.library.sessions = append(c.library.sessions, known.sessions...)
-			}
-			return true
-		})
-		return
+		known = c.readHoursOf(c.jobs.hours, today.AddDays(day)) && known
 	}
+	for day := -2; known && day >= -hoursBack && c.hoursMissing(); day-- {
+		if date := today.AddDays(day); c.library.days[date] == nil || !c.library.days[date].known { // the past does not change
+			c.readHoursOf(c.jobs.pastHours, date)
+		}
+	}
+}
+
+// hoursMissing reports whether the hours of an exchange on screen are not known.
+func (c *core) hoursMissing() bool {
+	for ref := range c.refs {
+		if c.marketOf(ref.Exchange) == market.MarketUnknown {
+			return true
+		}
+	}
+	return false
+}
+
+// readHoursOf reads those of one date when it is time to, and reports whether the server
+// has said something about it before.
+func (c *core) readHoursOf(j *job, date market.Date) (known bool) {
+	h := c.library.days[date]
+	if h == nil {
+		h = &hours{}
+		c.library.days[date] = h
+	}
+	if c.now.Before(h.next) || !c.due(j) {
+		return h.known
+	}
+	var sessions []market.Session
+	c.ask(j, func(ctx context.Context) (err error) {
+		sessions, err = c.cfg.Gateway.Timings(ctx, date)
+		return err
+	}, func(_ time.Time, err error) bool {
+		if err != nil {
+			h.next = c.now.Add(hoursRetry)
+			return false
+		}
+		h.sessions, h.known, h.next = sessions, true, c.now.Add(hoursEvery)
+		c.library.sessions = nil
+		for _, known := range c.library.days {
+			c.library.sessions = append(c.library.sessions, known.sessions...)
+		}
+		return true
+	})
+	return h.known
 }
 
 func (c *core) readIntervals() {

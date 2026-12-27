@@ -26,12 +26,12 @@ Commands act at once. There are **no confirmation prompts**.
 
 1. **Know the mode before any order.** Run `openalgo analyzer status --quiet`. `analyze_mode: true` is **sandbox mode** (also called analyzer mode): the server simulates orders. `false` is live: orders go to the broker with real money. The mode belongs to the server, not the CLI. **Strategy runs do not follow it:** `strategy start --mode live` sends real orders even in sandbox mode.
 2. **Never go live on your own.** Run `openalgo analyzer toggle --mode=false` or `openalgo strategy start --mode live` only when the user explicitly asks for it.
-3. **An order was placed only if the reply has an `orderid`** (`trigger_id` for `gtt place`). Exit code 0 alone does not prove it. For `order basket`, `order split`, `option multi-order` and split option orders, check `status`, `orderid` and `message` of every entry in `results`: some can fail while the command succeeds with exit code 0. Never resend the whole list; place only the entries that surely failed (rule 5).
+3. **An order was placed only if the reply has an `orderid`** (`trigger_id` for `gtt place`). Exit code 0 alone does not prove it. For `order basket`, `order split`, `option multi-order` and split option orders, check `status`, `orderid` and `message` of every entry in `results`: exit code 3 means that some failed and the others were placed, and 1 that all failed. Never resend the whole list; place only the entries that surely failed (rule 5).
 4. **`pending_order_id` or `"mode": "semi_auto"` means queued, not placed.** The server is in Semi-Auto mode and a person must approve the order in the OpenAlgo Action Center. Tell the user, and never resend it: each resend queues another order.
-5. **Never repeat an order after an error that starts with `outcome unknown`, after a timeout, or after a status of 500 or higher.** It may have reached the broker. The same holds for a failed entry in `results` whose `message` says the order may have been placed. Look in `openalgo order list` and `openalgo order trades` first.
+5. **Never repeat an order after an error that starts with `outcome unknown`, after a timeout, or after a status of 500 or higher.** It may have reached the broker. A redirect, a web page and an empty or cut reply to an order count the same. Follow the hint: it names the list to look at, `openalgo gtt list` for standing orders. The same holds for a failed entry in `results` whose `message` says the order may have been placed. Look in `openalgo order list` and `openalgo order trades` first.
 6. **Whole-account commands need an explicit request from the user:** `position close-all` (squares off every position), `order cancel-all` (cancels every open order). `strategy close-all --strategy-id N` exits every leg of that strategy. `--strategy` is only a tag for the order book and does not limit the first two.
 7. **Never guess a symbol, expiry or lot size.** Look it up (see Symbols).
-8. **Never start `openalgo tui` or `openalgo scalp`.** They are full-screen programs for a person and give you nothing to read, and in `scalp` single key presses trade at the market. Use `order`, `position`, `data` and `stream` instead. When the user wants to trade by hand, watch prices or see charts in the terminal, tell them to run one of the two themselves.
+8. **Never start `openalgo tui` or `openalgo scalp`.** They are full-screen programs for a person and give you nothing to read, and in `scalp` single key presses send orders without a question. Use `order`, `position`, `data` and `stream` instead. When the user wants to trade by hand, watch prices or see charts in the terminal, tell them to run one of the two themselves.
 9. **Preview when unsure:** `--dry-run` on any state-changing command prints the request body and sends nothing.
 
 ## Install and update
@@ -128,8 +128,9 @@ openalgo position list --quiet --csv
 | Exit code | Meaning |
 |---|---|
 | `0` | Success |
-| `1` | API or general error |
+| `1` | API or general error, also when every order of a list failed |
 | `2` | Refused (401 or 403), or no API key configured |
+| `3` | Some orders of a list failed and the others were placed: never resend the list |
 
 ### Exit code 2
 
@@ -143,7 +144,7 @@ The server answers the first two with the same `Invalid openalgo apikey`. Run `o
 
 ### Retries
 
-Reads are retried on 429 and 5xx, except that the slow commands (see Backtests) are not repeated after a 504. Orders and other changes are retried only on 429, so the CLI never places a duplicate by itself.
+Reads are retried on 429 (after at most 10 seconds) and 5xx, except that the slow commands (see Backtests) are not repeated after a 504. Orders and other changes are repeated only when OpenAlgo's own rate limiter refused them and the wait is at most 2 seconds, so the CLI never places a duplicate by itself.
 
 ## Orders
 
@@ -172,7 +173,8 @@ openalgo order status --orderid 250926000012345 --quiet
 - `LIMIT` and `SL` need `--price` above 0, also for each basket item and option leg. `SL` and `SL-M` need `--trigger-price` above 0; for basket items and option legs the CLI does not check this, so check it yourself.
 - Futures and options quantities are units, not lots, and must be a multiple of the lot size: `openalgo symbol get --symbol <symbol> --exchange NFO --jq .data.lotsize`.
 - In sandbox mode, `MIS` orders are refused after the exchange's square-off time (15:15 IST for NSE and BSE by default) until the next session. Use `CNC` for equity or `NRML` for futures and options.
-- `order modify` replaces the whole order: pass every field, including the ones that stay the same.
+- `order modify` replaces the whole order: pass every field, including the ones that stay the same. Without `--disclosed-quantity` it sends 0, so pass it when the order has one.
+- For a stop as a standing order use `gtt place` with `--pricetype LIMIT` and a price a little beyond the trigger. With `MARKET` it may not trade behind some brokers.
 - `--strategy` defaults to `openalgo-cli`, a tag that makes these orders easy to find in the order book.
 
 ### Set or flatten the position in one symbol
@@ -293,15 +295,17 @@ openalgo api POST /quotes --body '{"symbol":"RELIANCE","exchange":"NSE"}'
 | | `openalgo tui`, the trading terminal | `openalgo scalp`, the keyboard scalper |
 |---|---|---|
 | For | market, account, orders of every kind | fast trades in one contract |
-| Orders | each one is reviewed, Enter sends it | one key sends a market order at once. The arrow keys only after `a` and Enter; Esc or another symbol turns them off |
+| Orders | each one is reviewed, Enter sends it | one key sends an order at once: a market order, or for entries a limit order with a cap when the user chose that with `n`. The arrow keys only after `a` and Enter; Esc or another symbol turns them off |
 | From one to the other | `K` opens the scalper with the selected symbol | `q` comes back, when `K` opened it |
 | Stops | runs none; only `SL`, `SL-M` or good-till-triggered orders protect a position | run inside it, only while it is open, awake and connected. A target or a trailing stop alone does not limit a loss |
 | Tag in the order book | `openalgo-tui` | `openalgo-scalp` |
 
 - **The stops of the scalper are not orders at the broker** and do not appear in `order list`. On quitting it offers to leave a stop order at the broker.
+- **A limit entry of the scalper is cancelled after 2 seconds** by the scalper itself. When it was killed in that time, the order can still be open in `order list` with the tag `openalgo-scalp`, and fill without a stop. Tell the user; starting `openalgo scalp` again cancels it.
+- **The loss limit of the scalper (`l`) is only for the scalper.** It refuses new positions there for the rest of the day, closes nothing, and does not stop your `order` commands. When the user has reached it, do not trade on for them unless they ask for exactly that.
 - **One window on a computer trades an account,** whichever of the two it is. A second one only watches. This lock does not cover you: `order` and `position` commands act on the same account at the same time.
 - **Do not close or change a position the user is trading there unless they ask**, and never close one again because a reply was slow.
-- The terminal has no key that closes all positions or cancels all orders. In Semi-Auto mode its orders wait for approval, and so do the exits of the scalper, which then protects nothing.
+- `X` in the Orders pane of the terminal cancels all open orders of the account after a review, and `C` in its Positions pane closes all positions and cancels the orders on them first. Both also take what you have placed. The commands `order cancel-all` and `position close-all` act at once and without a list; `position close-all` leaves the orders on each position open, and some brokers answer success when a part failed, so read the order book and the position book afterwards. In Semi-Auto mode its orders wait for approval, and so do the exits of the scalper, which then protects nothing.
 - Do not delete the config folder while a position is open: the saved stops are in `scalp/`, and the API key in `profiles/`. The scalper finds saved stops only with the same server address and API key.
 
 ## Environment variables

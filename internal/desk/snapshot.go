@@ -145,14 +145,18 @@ type Price struct {
 	Close decimal.Decimal
 	// OpenInterest is as old as the last quote or chain.
 	OpenInterest decimal.NullDecimal
+	InterestAt   time.Time // when that was asked for
 	Source       Source
-	// At is when Last arrived here. For one that only came with an option chain it is
+	// At is when Last arrived here, or Bid and Ask when there is no Last, as for some
+	// options far from the money. For a price that only came with an option chain it is
 	// when that read started, since it can take half a minute.
 	At time.Time
-	// Stale is true when Last is older than StaleAfter, its market is not known to be
+	// Stale is true when At is longer ago than StaleAfter, its market is not known to be
 	// closed, and the price connection does not work or does not carry this
-	// instrument. Show it dimmed, and never as if it were live. A price that is only
-	// old because nobody trades is not stale: show its age.
+	// instrument, or has only just begun to: a price from before the instrument came on
+	// screen is stale until a tick or a quote confirms it. Show it dimmed, and never as if
+	// it were live. A price that is only old because nobody trades is not stale: show its
+	// age.
 	Stale bool
 	// Problem is why there is no live price, or "".
 	Problem string
@@ -205,6 +209,15 @@ type Chain struct {
 	// AtTheMoney is the strike nearest to the live price of Reference, or zero when
 	// it is not known.
 	AtTheMoney decimal.Decimal
+	// Width is how many strikes on each side of the money the newest read asked for, or 0
+	// before the first one. It is less than what is wanted until the wide read is there.
+	Width int
+	// Names is how the list of all strikes was read, when all are wanted. Listed is how many
+	// strikes it has, or 0 without one, and Incomplete says that the server has more, or may
+	// have more.
+	Names      Read
+	Listed     int
+	Incomplete bool
 	// Rows is sorted by strike, lowest first. Prices are in Snapshot.Prices.
 	Rows []ChainRow
 }
@@ -221,6 +234,9 @@ type ChainRow struct {
 type ChainLeg struct {
 	Instrument market.Instrument
 	Greeks     trade.Greeks
+	// Far is true for one that the last read of the chain does not have. It has no Greeks,
+	// and its open interest is the one in Snapshot.Prices.
+	Far bool
 }
 
 // Search is the answer to the newest text.

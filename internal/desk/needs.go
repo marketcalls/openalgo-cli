@@ -26,14 +26,16 @@ type Needs struct {
 	// those also named in Prices.
 	Chain *ChainNeed
 	// Details wants the exact instrument, with its freeze quantity, in
-	// Snapshot.Instruments. Each is read once a day. A ticket names its contracts
-	// here. Everything named in Prices is read too, but later.
+	// Snapshot.Instruments. Each is read once a day, the first one first, and before
+	// anything that is only shown: name here what the next key can trade, and no whole
+	// list. Everything named in Prices is read too, but later.
 	Details []market.Ref
 	Topics  Topic
 	// Strategy wants the runs and events of one strategy, or 0 for none.
 	Strategy int64
-	// Closely reads the position book every second instead of every three. Set it
-	// while a ticket is open or an order has no answer yet.
+	// Closely reads the position book every second instead of every three, and keeps big
+	// reads of the option chain away. Set it while a ticket is open or an order has no
+	// answer yet.
 	Closely bool
 }
 
@@ -62,12 +64,17 @@ type ChainNeed struct {
 	Expiry market.Date
 	// Strikes is how many to read on each side of the money, from 1 to 50.
 	Strikes int
+	// All wants every strike that the expiry has. Those far from the money have no Greeks.
+	// Strikes is then not used.
+	All bool
 }
 
 // Merge makes one list from those of all panels on screen: without doubles, in a
 // fixed order, and within the limits. When two want different chains or
-// strategies, the first one wins; pass the focused panel first. The result is the
-// same whenever the same things are wanted, so it can be compared with Equal.
+// strategies, the first one wins; pass the focused panel first. The details keep the
+// order of the panels, so that those of an open ticket are read first. The result is
+// the same whenever the same panels want the same things, so it can be compared with
+// Equal.
 func Merge(needs ...Needs) Needs {
 	var all Needs
 	for _, n := range needs {
@@ -88,12 +95,13 @@ func Merge(needs ...Needs) Needs {
 	all.Prices = limited(slices.Concat(all.Alerts, all.Prices), MaxPrices, compareRefs)
 	all.Alerts = limited(all.Alerts, MaxPrices, compareRefs)
 	all.Depth = limited(all.Depth, MaxDepth, compareRefs)
-	all.Details = limited(all.Details, MaxPrices, compareRefs)
+	all.Details = limited(all.Details, MaxPrices, nil)
 	all.Charts = limited(all.Charts, MaxCharts, compareCharts)
 	return all
 }
 
-// limited keeps the first of each value, at most limit of them, and sorts them.
+// limited keeps the first of each value, at most limit of them, and sorts them unless
+// compare is nil.
 func limited[T comparable](values []T, limit int, compare func(a, b T) int) []T {
 	seen := make(map[T]bool, len(values))
 	var kept []T
@@ -103,7 +111,9 @@ func limited[T comparable](values []T, limit int, compare func(a, b T) int) []T 
 			kept = append(kept, v)
 		}
 	}
-	slices.SortFunc(kept, compare)
+	if compare != nil {
+		slices.SortFunc(kept, compare)
+	}
 	return kept
 }
 

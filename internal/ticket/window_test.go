@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -62,25 +63,173 @@ func (w watched) Place(ctx context.Context, order trade.NewOrder) trade.SentResu
 	return w.Tickets.Place(ctx, order)
 }
 
+// breaks makes every write fail from now on, or work again.
+func (j *memoryJournal) breaks(err error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.fail = err
+}
+
+// takes makes every write from now on last so long.
+func (j *memoryJournal) takes(slow time.Duration) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.slow = slow
+}
+
 func TestJournalThatCannotBeWritten(t *testing.T) {
-	onBench(t, options{journal: &memoryJournal{fail: errors.New("disk full")}}, func(b *bench) {
-		b.server.Inject("/placeorder", fakeoa.Slow(5*time.Second))
-		id := b.send(market130())
+	onBench(t, options{}, func(b *bench) {
+		b.server.Plan(fakeoa.NeverFilled())
+		b.expect(b.send(Place{buying()}), Accepted, time.Second)
 		b.wait(time.Second)
+		row := b.desk.Snapshot().Orders.Rows[0]
+		b.journal.breaks(errors.New("disk full"))
+		r := b.expect(b.send(market130()), NotSent, 0)
+		if r.Text != "Not placed: it could not be written down on this computer first: disk full." {
+			t.Errorf("got %q", r.Text)
+		}
 		if got := b.tickets.Snapshot().JournalProblem; got != "disk full" {
 			t.Errorf("the problem is %q", got)
 		}
-		b.expect(id, Accepted, 10*time.Second)
-		b.journal.mu.Lock()
-		b.journal.fail = nil
-		b.journal.mu.Unlock()
+		b.requests("/placeorder", 1)
+		// A cancel makes no order that could be forgotten.
+		b.expect(b.send(Cancel{row}), Accepted, time.Second)
+		b.requests("/cancelorder", 1)
+		b.journal.breaks(nil)
 		b.send(Place{buying(on(stock, market.ProductMIS, "1"), atMarket)})
 		b.wait(time.Second)
 		if got := b.tickets.Snapshot().JournalProblem; got != "" {
 			t.Errorf("the problem stays: %q", got)
 		}
 		b.requests("/placeorder", 2)
+		if got := b.journal.list(); len(got) != 0 {
+			t.Errorf("the journal has %+v", got)
+		}
 	})
+}
+
+// A market order that waits for a disk would trade at a price that nobody has seen, and
+// perhaps a second time.
+func TestNoOrderLeavesLongAfterConfirm(t *testing.T) {
+	for _, slow := range []time.Duration{1100 * time.Millisecond, 5 * time.Second, time.Minute} {
+		t.Run(fmt.Sprintf("a write takes %s", slow), func(t *testing.T) {
+			onBench(t, options{journal: &memoryJournal{slow: slow}}, func(b *bench) {
+				id := b.send(market130())
+				if r := b.report(id); r.State != Sending {
+					t.Errorf("got %+v", r)
+				}
+				r := b.expect(id, NotSent, 1100*time.Millisecond)
+				if !strings.Contains(r.Text, "the disk did not answer within a second") {
+					t.Errorf("got %q", r.Text)
+				}
+				b.wait(3 * slow)
+				if r := b.report(id); r.State != NotSent {
+					t.Errorf("later it is %+v", r)
+				}
+				b.requests("/placeorder", 0)
+				b.journal.mu.Lock()
+				defer b.journal.mu.Unlock()
+				if len(b.journal.entries) != 0 || b.journal.writes != 2 {
+					t.Errorf("after %d writes the journal has %+v", b.journal.writes, b.journal.entries)
+				}
+			})
+		})
+	}
+	t.Run("a write that is only slow", func(t *testing.T) {
+		onBench(t, options{journal: &memoryJournal{slow: 900 * time.Millisecond}}, func(b *bench) {
+			b.expect(b.send(market130()), Accepted, time.Second)
+			b.requests("/placeorder", 1)
+		})
+	})
+	t.Run("a computer that slept", func(t *testing.T) {
+		onBench(t, options{}, func(b *bench) {
+			e, changes := b.tickets.(*engine), b.desk.Snapshot().Server.ModeChanges
+			look := func(ago time.Duration) string {
+				return e.lastLook(&sentRequest{Report: Report{Request: market130(), Result: trade.OrderResult{SentAt: time.Now().Add(-ago)}}, changes: changes})
+			}
+			if got := look(leaveTime); got != "" {
+				t.Errorf("got %q", got)
+			}
+			if got := look(leaveTime + time.Second); !strings.Contains(got, "review it again") {
+				t.Errorf("got %q", got)
+			}
+		})
+	})
+	t.Run("a position that does not come", func(t *testing.T) {
+		server := &slowPositions{}
+		onBench(t, options{wrap: func(t trade.Tickets) trade.Tickets { server.Tickets = t; return server }}, func(b *bench) {
+			split, _ := ClosePieces(b.ownTooMuch(), b.desk.Snapshot().Instruments[contract])
+			id := b.ready(split)
+			server.hang.Store(true)
+			if err := b.tickets.Confirm(id); err != nil {
+				t.Fatal(err)
+			}
+			if r := b.expect(id, NotSent, leaveTime+100*time.Millisecond); !strings.Contains(r.Text, "could not be read") {
+				t.Errorf("got %q", r.Text)
+			}
+			b.requests("/splitorder", 0)
+		})
+	})
+}
+
+// A position that nobody can close is worse than a request that is forgotten, so a full, a
+// read-only and a slow disk hold back no close.
+func TestACloseNeedsNoDisk(t *testing.T) {
+	for name, journal := range map[string]func() *memoryJournal{
+		"a full disk": func() *memoryJournal { return &memoryJournal{fail: errors.New("disk full")} },
+		"a slow disk": func() *memoryJournal { return &memoryJournal{slow: 1500 * time.Millisecond} },
+		"a dead disk": func() *memoryJournal { return &memoryJournal{slow: time.Minute} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Run("a close", func(t *testing.T) {
+				onBench(t, options{journal: journal()}, func(b *bench) {
+					id := b.send(Close{b.own(contract, market.ProductNRML, trade.Buy, "130")})
+					b.expect(id, Accepted, 1600*time.Millisecond)
+					b.wait(3 * time.Second)
+					b.requests("/placesmartorder", 1)
+					if held := b.server.Position(trade.ModeLive, contract, market.ProductNRML).Quantity; !held.IsZero() {
+						t.Errorf("%s are still held", held)
+					}
+				})
+			})
+			t.Run("a close in pieces", func(t *testing.T) {
+				onBench(t, options{journal: journal()}, func(b *bench) {
+					split, _ := ClosePieces(b.ownTooMuch(), b.desk.Snapshot().Instruments[contract])
+					b.expect(b.send(split), Accepted, 1600*time.Millisecond)
+					b.requests("/splitorder", 1)
+				})
+			})
+		})
+	}
+	for name, tt := range map[string]struct {
+		r    sentRequest
+		want bool
+	}{
+		"a stop of a run":  {sentRequest{Report: Report{Request: StopStrategy{}}}, true},
+		"a cancel":         {sentRequest{Report: Report{Request: Cancel{}}}, true},
+		"pieces that open": {sentRequest{Report: Report{Request: PlaceSplit{}}}, false},
+		"an order":         {sentRequest{Report: Report{Request: Place{}}}, false},
+		"a change":         {sentRequest{Report: Report{Request: Modify{}}}, false},
+		"a standing order": {sentRequest{Report: Report{Request: PlaceGTT{}}}, false},
+		"a start of a run": {sentRequest{Report: Report{Request: StartStrategy{}}}, false},
+	} {
+		if got := endsRisk(&tt.r); got != tt.want {
+			t.Errorf("%s: got %t", name, got)
+		}
+	}
+}
+
+// slowPositions never gets an answer about the positions once it hangs.
+type slowPositions struct {
+	trade.Tickets
+	hang atomic.Bool
+}
+
+func (s *slowPositions) Positions(ctx context.Context) trade.PositionBook {
+	if s.hang.Load() {
+		<-ctx.Done()
+	}
+	return s.Tickets.Positions(ctx)
 }
 
 func TestTheNextStartLooksAgain(t *testing.T) {
@@ -413,13 +562,14 @@ func TestRedactedWarnings(t *testing.T) {
 
 // The mode is looked at once more after the journal was written.
 func TestAModeChangeBeforeItLeavesCancelsIt(t *testing.T) {
-	onBench(t, options{journal: &memoryJournal{slow: 3 * time.Second}}, func(b *bench) {
+	onBench(t, options{journal: &memoryJournal{slow: 900 * time.Millisecond}}, func(b *bench) {
 		id := b.ready(market130())
 		if err := b.tickets.Confirm(id); err != nil {
 			t.Fatal(err)
 		}
 		b.server.SetMode(trade.ModeSandbox)
-		if r := b.expect(id, NotSent, 5*time.Second); !strings.Contains(r.Text, "mode") {
+		b.desk.read(b.Context())
+		if r := b.expect(id, NotSent, time.Second); !strings.Contains(r.Text, "mode") {
 			t.Errorf("got %q", r.Text)
 		}
 		b.requests("/placeorder", 0)
@@ -427,14 +577,18 @@ func TestAModeChangeBeforeItLeavesCancelsIt(t *testing.T) {
 }
 
 func TestTheEndWritesWhatCouldNotBeWritten(t *testing.T) {
-	onBench(t, options{journal: &memoryJournal{fail: errors.New("disk full")}}, func(b *bench) {
-		b.server.Inject("/placeorder", fakeoa.LostRequest())
-		b.expect(b.send(market130()), Unknown, LookFor+time.Second)
-		b.journal.mu.Lock()
-		b.journal.fail = nil
-		b.journal.mu.Unlock()
-		b.stop()
+	onBench(t, options{}, func(b *bench) {
+		b.server.Inject("/placeorder", fakeoa.Slow(time.Second))
+		id := b.send(market130())
+		b.journal.breaks(errors.New("disk full"))
+		b.expect(id, Accepted, 2*time.Second)
+		b.wait(time.Second)
 		if got := b.journal.list(); len(got) != 1 {
+			t.Errorf("before the end the journal has %+v", got)
+		}
+		b.journal.breaks(nil)
+		b.stop()
+		if got := b.journal.list(); len(got) != 0 {
 			t.Errorf("the journal has %+v", got)
 		}
 	})

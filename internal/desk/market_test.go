@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,12 +17,13 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// hoursOf gives every exchange these hours on every day, in UTC.
+// hoursOf gives every exchange these hours on every day, in UTC. The server never lists
+// one of indices.
 func hoursOf(from, to time.Duration) func(market.Date) []market.Session {
 	return func(date market.Date) []market.Session {
 		midnight := time.Date(date.Year, date.Month, date.Day, 0, 0, 0, 0, time.UTC)
 		var all []market.Session
-		for _, exchange := range []string{"NSE", "NFO", "NSE_INDEX", "MCX"} {
+		for _, exchange := range []string{"NSE", "NFO", "MCX"} {
 			all = append(all, market.Session{Exchange: exchange, Open: midnight.Add(from), Close: midnight.Add(to)})
 		}
 		return all
@@ -62,6 +65,48 @@ func TestLivePrices(t *testing.T) {
 	})
 }
 
+// Who waits for a new high of the day must not look at an old one until the next quote.
+func TestHighAndLowFollowThePrice(t *testing.T) {
+	day := func(high, low string) fakeoa.Day {
+		return fakeoa.Day{Open: dec("100"), High: dec(high), Low: dec(low), Close: dec("100")}
+	}
+	unknown := fakeoa.Put
+	onDesk(t, func(s *fakeoa.Server, _ *Config) {
+		s.Behave(func(b *fakeoa.Behavior) { b.Sessions = hoursOf(9*time.Hour, 15*time.Hour) })
+		s.SetDay(fakeoa.Call, day("130", "85"))
+		s.SetDay(unknown, fakeoa.Day{}) // some brokers do not send them
+		time.Sleep(9*time.Hour - 30*time.Second)
+	}, func(b *bench) {
+		b.Watch(prices(fakeoa.Call, unknown, fakeoa.Stock))
+		b.after(20 * time.Second)
+		want := func(last, high, low string) {
+			t.Helper()
+			b.server.Move(fakeoa.Call, last)
+			got := b.after(200 * time.Millisecond).Prices[fakeoa.Call]
+			if !got.Last.Equal(dec(last)) || !got.High.Equal(dec(high)) || !got.Low.Equal(dec(low)) {
+				t.Errorf("%s: last %v, high %v, low %v at %v, want high %s and low %s", last, got.Last, got.High, got.Low, got.At.UTC(), high, low)
+			}
+		}
+		want("140", "130", "85") // before the open that is still the day before
+		b.server.SetDay(fakeoa.Call, day("101", "99"))
+		for i := range 15 { // the connection works
+			b.server.Move(fakeoa.Stock, decimal.NewFromInt(int64(1500+i)).String())
+			b.after(time.Second)
+		}
+		want("100", "101", "99") // the first quote of the day does not wait for its turn
+		want("142", "142", "99")
+		want("120", "142", "99")
+		want("80", "142", "80")
+		b.server.SetDay(fakeoa.Call, day("143", "79"))
+		b.after(FullQuotesEvery)
+		want("120", "143", "79") // the server knows better
+		b.server.Move(unknown, "7")
+		if got := b.after(200 * time.Millisecond).Prices[unknown]; !got.High.IsZero() || !got.Low.IsZero() {
+			t.Errorf("a high that nobody told is %v, the low %v", got.High, got.Low)
+		}
+	})
+}
+
 // A quiet instrument is not stale while others move, and is asked for only now
 // and then.
 func TestQuietInstrument(t *testing.T) {
@@ -80,6 +125,28 @@ func TestQuietInstrument(t *testing.T) {
 		}
 		if s := b.Snapshot(); s.At.Sub(s.Prices[fakeoa.Call].At) > QuietEvery+5*time.Second {
 			t.Errorf("the quiet price is %v old", s.At.Sub(s.Prices[fakeoa.Call].At))
+		}
+	})
+}
+
+// The server can stop sending one instrument while the others go on. Nothing shows that,
+// so a quote is asked for soon when an order may be about it.
+func TestInstrumentThatStops(t *testing.T) {
+	onDesk(t, nil, func(b *bench) {
+		b.Watch(Needs{Prices: []market.Ref{fakeoa.Call, fakeoa.Put}, Details: []market.Ref{fakeoa.Call}})
+		b.after(2 * time.Second)
+		b.server.SetPrice(fakeoa.Call, fakeoa.Price{Last: dec("77"), Bid: dec("76"), Ask: dec("78")})
+		b.server.SendPrice(fakeoa.Call, fakeoa.Price{Last: dec("50")}) // the last that it sends, and not the price of now
+		before := b.asked("/multiquotes")
+		for i := range 60 {
+			b.server.Move(fakeoa.Put, decimal.NewFromInt(int64(100+i)).String())
+			s := b.after(time.Second)
+			if got := s.Prices[fakeoa.Call]; got.Stale || got.Problem != "" || i >= 13 && !got.Last.Equal(dec("77")) {
+				t.Fatalf("after %d seconds: %+v", i+1, got)
+			}
+		}
+		if n := b.asked("/multiquotes") - before; n > 7 {
+			t.Errorf("quotes were read %d times in a minute", n)
 		}
 	})
 }
@@ -173,6 +240,83 @@ func TestClosedMarket(t *testing.T) {
 	})
 }
 
+// An index moves only while its exchange is open. In the evening its silence means
+// nothing, and nothing is asked for again and again.
+func TestIndexAfterHours(t *testing.T) {
+	onDesk(t, func(s *fakeoa.Server, _ *Config) {
+		s.Behave(func(b *fakeoa.Behavior) { b.Sessions = hoursOf(9*time.Hour, 15*time.Hour) })
+		time.Sleep(20 * time.Hour)
+	}, func(b *bench) {
+		b.Watch(prices(fakeoa.Index, fakeoa.Call))
+		b.after(time.Minute)
+		if n := b.during(10*time.Minute, "/multiquotes"); n > 4 {
+			t.Errorf("quotes were read %d times in ten minutes of the evening", n)
+		}
+		s := b.Snapshot()
+		if got := s.Prices[fakeoa.Index]; s.Feed.Silent || got.Problem != "" || got.Stale || s.Markets["NSE_INDEX"] != market.MarketClosed {
+			t.Errorf("got %+v, markets %v, silent %t", got, s.Markets, s.Feed.Silent)
+		}
+	})
+	// A price before the open starts no candle, as with every other instrument.
+	onDesk(t, func(s *fakeoa.Server, _ *Config) {
+		s.Behave(func(b *fakeoa.Behavior) { b.Sessions = hoursOf(9*time.Hour+15*time.Minute, 15*time.Hour) })
+		time.Sleep(9*time.Hour + 7*time.Minute)
+		last := candles(1)
+		last[0].Start = last[0].Start.Add(-18*time.Hour - 12*time.Minute)
+		s.SetHistory(fakeoa.Index, "5m", last)
+	}, func(b *bench) {
+		key := ChartKey{fakeoa.Index, "5m"}
+		b.after(time.Second) // the hours are read
+		b.Watch(Needs{Charts: []ChartKey{key}})
+		before := len(b.after(5 * time.Second).Charts[key].Series.Candles)
+		b.server.Move(fakeoa.Index, "24600")
+		if after := len(b.after(time.Second).Charts[key].Series.Candles); before != 1 || after != 1 {
+			t.Errorf("%d candles before a price at 09:07, %d after it", before, after)
+		}
+	})
+}
+
+// On a long weekend none of the days around now has a session. The market is closed all
+// the same. An exchange that the server never lists stays unknown, and is not looked for
+// again and again.
+func TestLongWeekend(t *testing.T) {
+	last := market.Date{Year: 2000, Month: time.January, Day: 6} // the Friday after it is a holiday
+	world := market.Ref{Exchange: "GLOBAL_INDEX", Symbol: "SOMEWHERE"}
+	onDesk(t, func(s *fakeoa.Server, _ *Config) {
+		usual := hoursOf(9*time.Hour, 15*time.Hour)
+		s.Behave(func(b *fakeoa.Behavior) {
+			b.Sessions = func(date market.Date) []market.Session {
+				if last.Before(date) {
+					return nil
+				}
+				return usual(date)
+			}
+		})
+		time.Sleep(time.Until(time.Date(2000, time.January, 9, 10, 0, 0, 0, time.UTC))) // Sunday, and Monday is one too
+	}, func(b *bench) {
+		b.Watch(prices(fakeoa.Call))
+		b.after(20 * time.Second)
+		if n := b.during(10*time.Minute, "/multiquotes"); n > 4 {
+			t.Errorf("quotes were read %d times in ten minutes of a long weekend", n)
+		}
+		s := b.Snapshot()
+		if got := s.Prices[fakeoa.Call]; s.Feed.Silent || got.Problem != "" || s.Markets["NFO"] != market.MarketClosed {
+			t.Errorf("got %+v, markets %v, silent %t", got, s.Markets, s.Feed.Silent)
+		}
+		if n := b.asked("/market/timings"); n > 5 {
+			t.Errorf("the hours of %d days were read, and the third day before lists them", n)
+		}
+
+		b.Watch(prices(fakeoa.Call, world))
+		if s := b.after(time.Minute); s.Markets["GLOBAL_INDEX"] != market.MarketUnknown {
+			t.Errorf("got %v", s.Markets)
+		}
+		if n := b.during(30*time.Minute, "/market/timings"); n > 3 {
+			t.Errorf("the hours were read %d times in half an hour", n)
+		}
+	})
+}
+
 // What an open ticket is about, what is held, and what an alert waits for comes
 // before the rest.
 func TestQuotesInOrder(t *testing.T) {
@@ -183,12 +327,16 @@ func TestQuotesInOrder(t *testing.T) {
 		refs = append(refs, ref)
 		c.refs[ref] = true
 		c.prices[ref] = &price{askedAt: c.now.Add(-time.Hour - time.Duration(i)*time.Second)}
+		c.subs[stream.Subscription{Ref: ref, Level: stream.ModeQuote}] = c.now
 	}
+	// One that has left the screen a second ago comes back or is let go of. Either way a
+	// quote of it is for nobody now.
+	c.subs[stream.Subscription{Ref: refs[79], Level: stream.ModeQuote}] = c.now.Add(-time.Second)
 	c.needs.Details = refs[:1]
 	c.held = []held{{Position: trade.Position{Ref: refs[1], Quantity: decimal.NewNullDecimal(dec("1"))}}}
 	c.needs.Alerts = refs[2:3]
 	got := c.quotable()
-	if len(got) != trade.MaxQuotes || got[0] != refs[0] || got[1] != refs[1] || got[2] != refs[2] || got[3] != refs[79] || got[4] != refs[78] {
+	if len(got) != trade.MaxQuotes || got[0] != refs[0] || got[1] != refs[1] || got[2] != refs[2] || got[3] != refs[78] || got[4] != refs[77] || slices.Contains(got, refs[79]) {
 		t.Errorf("got %v", got)
 	}
 }
@@ -298,6 +446,63 @@ func TestChartsInOrder(t *testing.T) {
 	if fresh := (&graph{key: ChartKey{fakeoa.Put, "1m"}, next: time.Unix(5, 0)}); !earlier(fresh, loaded) || earlier(loaded, fresh) {
 		t.Error("a chart without candles must go first")
 	}
+}
+
+// After a short loss of the price connection the candles that were missed are read at
+// once, and not with the next correction.
+func TestChartAfterReconnect(t *testing.T) {
+	onDesk(t, nil, func(b *bench) {
+		b.Watch(Needs{Charts: []ChartKey{{fakeoa.Call, "1h"}, {fakeoa.Call, "D"}}})
+		b.after(3 * time.Second)
+		if n := b.during(10*time.Second, "/history"); n != 0 {
+			t.Fatalf("history was read %d times while nothing was missed", n)
+		}
+		b.server.DropFeed(1006)
+		for range 50 {
+			if b.after(100*time.Millisecond).Feed.Status == stream.Connected {
+				break
+			}
+		}
+		if n := b.during(time.Second, "/history"); n != 1 {
+			t.Errorf("history was read %d times after the connection came back, want once, for the chart that takes live prices", n)
+		}
+	})
+}
+
+// counted counts the reads of each lane.
+type counted struct {
+	Pacer
+	lanes [LaneIdle + 1]atomic.Int32
+}
+
+func (c *counted) Wait(ctx context.Context, lane Lane) error {
+	c.lanes[lane].Add(1)
+	return c.Pacer.Wait(ctx, lane)
+}
+
+// The first candles of a chart go before the details of all that is held, which the
+// trader does not look at.
+func TestFirstChartGoesBeforeTheRest(t *testing.T) {
+	key, pace := ChartKey{fakeoa.Stock, "5m"}, &counted{Pacer: NewPacer()}
+	onDesk(t, func(s *fakeoa.Server, cfg *Config) {
+		cfg.Pace = pace
+		for i := range 20 {
+			ref := market.Ref{Exchange: "NFO", Symbol: fmt.Sprintf("NIFTY29DEC26%dPE", 24000+50*i)}
+			s.TradeElsewhere(trade.ModeLive, ref, market.ProductNRML, trade.Buy, "65")
+		}
+	}, func(b *bench) {
+		b.after(100 * time.Millisecond) // the reads of a start have used up what may go at once
+		b.Watch(Needs{Charts: []ChartKey{key}, Prices: []market.Ref{fakeoa.Stock}, Depth: []market.Ref{fakeoa.Stock}, Topics: TopicOrders | TopicTrades | TopicFunds})
+		s := b.after(700 * time.Millisecond)
+		if s.Charts[key].At.IsZero() {
+			t.Errorf("the chart still waits, behind %d other requests", len(b.server.Requests("")))
+		}
+		// One that was read before is only corrected, which can wait for the rest.
+		b.after(time.Minute)
+		if first, others := pace.lanes[LaneChart].Load(), pace.lanes[LaneSlow].Load(); first != 1 || others < 1 {
+			t.Errorf("%d reads of the chart went first, and %d after the rest", first, others)
+		}
+	})
 }
 
 func TestDaysOfHistory(t *testing.T) {
@@ -468,7 +673,7 @@ func TestDetails(t *testing.T) {
 		s.TradeElsewhere(trade.ModeLive, fakeoa.Put, market.ProductNRML, trade.Buy, "65")
 		zone := market.Lookup(fakeoa.Stock.Exchange).Location
 		tomorrow := market.DateOf(time.Now(), zone).AddDays(1)
-		time.Sleep(time.Until(time.Date(tomorrow.Year, tomorrow.Month, tomorrow.Day, 0, 0, 0, 0, zone)) - 3*time.Minute)
+		time.Sleep(time.Until(time.Date(tomorrow.Year, tomorrow.Month, tomorrow.Day, 0, 0, 0, 0, zone)) - 3*time.Minute - listLoads)
 	}, func(b *bench) {
 		b.Watch(Needs{Details: []market.Ref{fakeoa.Call, missing}, Prices: []market.Ref{fakeoa.Stock, fakeoa.Perpetual}})
 		s := b.after(2 * time.Second)
@@ -478,6 +683,7 @@ func TestDetails(t *testing.T) {
 		if s = b.after(3 * time.Second); s.Instruments[fakeoa.Stock].Symbol == "" || s.Instruments[fakeoa.Perpetual].Symbol == "" {
 			t.Errorf("the rest is not read: %v", s.Instruments)
 		}
+		b.after(listLoads) // the server may still load its list when the terminal starts
 		before := b.asked("/symbol")
 		b.Watch(Needs{Details: []market.Ref{fakeoa.Call}, Prices: []market.Ref{fakeoa.Stock}})
 		b.after(2 * time.Minute)
@@ -514,7 +720,7 @@ func TestSearch(t *testing.T) {
 		}
 		// Who types a part of a contract wants the contract, not the chain.
 		b.Search("24500CE")
-		if first := b.after(time.Second).Search.Results[0]; first.Options || first.Ref != fakeoa.Call {
+		if first := b.after(time.Second).Search.Results[0]; first.Options || !strings.HasSuffix(first.Symbol, "24500CE") {
 			t.Errorf("the first for a part of a contract is %+v", first)
 		}
 		b.Search("NIF")
@@ -651,6 +857,92 @@ func TestPanic(t *testing.T) {
 		}
 		if s.Orders.At.IsZero() || s.Server.Mode != trade.ModeLive || s.At.Sub(s.Positions.At) > 4*time.Second {
 			t.Errorf("the rest stands still: orders %+v, server %+v", s.Orders, s.Server)
+		}
+	})
+}
+
+// relisted is a server whose list of contracts changes.
+type relisted struct {
+	*trade.Client
+	lot  atomic.Int32 // of every contract
+	gone atomic.Bool  // the list is being loaded
+}
+
+func (r *relisted) Instrument(ctx context.Context, ref market.Ref) (market.Instrument, error) {
+	in, err := r.Client.Instrument(ctx, ref)
+	if r.gone.Load() {
+		return market.Instrument{}, &trade.ReadError{Failure: trade.FailureNotFound, Message: "Symbol not found"}
+	}
+	in.LotSize = decimal.NewFromInt32(r.lot.Load())
+	return in, err //nolint:wrapcheck // it stands for the client
+}
+
+// A lot size changes with the list of contracts that the server loads in the morning. A
+// terminal that was open all night must not trade by the old one.
+func TestDetailsOfANewList(t *testing.T) {
+	list := &relisted{}
+	list.lot.Store(65)
+	onList := func(t *testing.T, at time.Duration, test func(b *bench)) {
+		t.Helper()
+		onDesk(t, func(s *fakeoa.Server, cfg *Config) {
+			s.Behave(func(b *fakeoa.Behavior) { b.Sessions = hoursOf(9*time.Hour, 15*time.Hour) })
+			list.Client = cfg.Gateway.(*trade.Client)
+			cfg.Gateway = list
+			time.Sleep(at)
+		}, func(b *bench) {
+			b.Watch(Needs{Details: []market.Ref{fakeoa.Call}})
+			test(b)
+		})
+	}
+	lot := func(b *bench, after time.Duration, want int64) {
+		t.Helper()
+		s := b.after(after)
+		if got := s.Instruments[fakeoa.Call].LotSize; !got.Equal(decimal.NewFromInt(want)) || s.Unknown[fakeoa.Call] != "" {
+			t.Errorf("at %s a lot is %v, want %d, unknown %q", s.At.UTC().Format(time.TimeOnly), got, want, s.Unknown[fakeoa.Call])
+		}
+	}
+
+	onList(t, 8*time.Hour+35*time.Minute, func(b *bench) {
+		lot(b, 5*time.Minute, 65)
+		list.lot.Store(75)
+		lot(b, 4*time.Minute, 65)
+		lot(b, 2*time.Minute, 75) // some minutes before the market opens
+		if n := b.during(30*time.Minute, "/symbol"); n != 0 {
+			t.Errorf("they were read %d times more on the same day", n)
+		}
+	})
+
+	// Who logs in to the broker and starts the terminal at once is before the server.
+	onList(t, 10*time.Hour, func(b *bench) {
+		lot(b, time.Second, 75)
+		list.lot.Store(20)
+		lot(b, listLoads+time.Second, 20)
+	})
+
+	// The broker ends every login in the night, and a new one makes the server load.
+	onList(t, 10*time.Hour, func(b *bench) {
+		lot(b, 5*time.Minute, 20)
+		b.server.Refuse("/positionbook", http.StatusForbidden, invalidKey)
+		b.server.Refuse("/analyzer", http.StatusForbidden, invalidKey)
+		b.server.Refuse("/ping", http.StatusForbidden, invalidKey)
+		if s := b.after(2 * time.Minute); s.Server.Reach != Refused {
+			t.Fatalf("got %+v", s.Server)
+		}
+		for _, path := range []string{"/positionbook", "/analyzer", "/ping"} {
+			b.server.Refuse(path, 0, "")
+		}
+		b.Refresh(TopicPositions)
+		list.lot.Store(30)
+		list.gone.Store(true)
+		lot(b, listLoads+20*time.Second, 20) // the old one stays while the server knows none
+		list.gone.Store(false)
+		lot(b, loadingRetry, 30)
+
+		// One that has gone for good does not stay for long.
+		list.gone.Store(true)
+		b.Desk.(*desk).call(func(c *calls) { c.change = append(c.change, func(c *core) { c.loginAt = c.now }) })
+		if s := b.after(listLoads + (loadingTries+1)*loadingRetry); s.Unknown[fakeoa.Call] == "" || len(s.Instruments) != 0 {
+			t.Errorf("a contract that is not listed any more is still %v", s.Instruments)
 		}
 	})
 }

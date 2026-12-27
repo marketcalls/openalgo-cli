@@ -78,6 +78,7 @@ func decode(data []byte) (p Prefs, lost []string, err error) {
 	take(chain, "underlying", &p.Chain.Underlying, func(ref market.Ref) bool { return ref == market.Ref{} || isRef(ref) })
 	take(chain, "expiry", &p.Chain.Expiry, nil)
 	take(chain, "strikes", &p.Chain.Strikes, func(n int) bool { return n >= 1 && n <= 50 })
+	take(chain, "all", &p.Chain.All, nil)
 	take(chain, "greeks", &p.Chain.Greeks, nil)
 
 	takeAll(d, "channels", &p.Channels, func(c trade.Channel) bool { return slices.Contains(trade.Channels(), c) })

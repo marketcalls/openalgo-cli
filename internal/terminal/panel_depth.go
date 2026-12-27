@@ -103,9 +103,13 @@ func (p *depthPanel) Caption(f Frame) string {
 	if f.Symbol == (market.Ref{}) {
 		return ""
 	}
-	text := f.Symbol.Name()
-	if depth := f.Desk.Depth[f.Symbol]; depth.Problem != "" || depth.Stale {
+	text, depth := f.Symbol.Name(), f.Desk.Depth[f.Symbol]
+	age := f.ageOf(f.Symbol, depth.At, depth.Stale)
+	switch {
+	case depth.Problem != "":
 		text += "  " + f.Fresh(depth.Read)
+	case age != "":
+		text += "  " + age
 	}
 	return text
 }

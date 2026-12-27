@@ -29,7 +29,7 @@ type popup interface {
 type turnOn struct{}
 
 func (*turnOn) name(m *model) string {
-	return fmt.Sprint("turn on ", m.snap.Setup.Number, m.snap.Mode, m.snap.Activation.Blocked)
+	return fmt.Sprint("turn on ", m.snap.Setup.Number, m.snap.Mode, m.snap.Activation.Blocked, m.snap.Limit.Amount, m.snap.Limit.NotCounted)
 }
 
 func (*turnOn) press(m *model, key, _ string, repeat bool) (tea.Cmd, bool) {
@@ -47,6 +47,10 @@ func (*turnOn) press(m *model, key, _ string, repeat bool) (tea.Cmd, bool) {
 		}
 	case key == "m" && !m.gate.reports:
 		m.popup = &measureKeys{}
+	case key == "n" && !repeat:
+		m.popup = newEntryOrders(m.snap, &turnOn{})
+	case key == "l" && !repeat:
+		m.openLossLimit(&turnOn{})
 	default:
 		return nil, false
 	}
@@ -79,15 +83,28 @@ func (*turnOn) view(m *model, width, _ int) []string {
 		row("Product", t.bold.Render(orUnknown(string(setup.Product)))),
 		row("One press", t.bold.Render(lotsLabel(setup))),
 		row("Stops", protectionLabel(s.Standard)),
+		row("Loss limit", t.lossLabel(s.Limit)),
+		row("Entries", entriesLabel(s)),
 		row("Held keys", heldKeysLabel(m.gate)), "")
 
+	if s.EntryCapUnread {
+		for _, line := range wrap(unreadCap+".", inner, 2) {
+			lines = append(lines, t.warn.Render(left(line, inner)))
+		}
+	}
 	if s.Activation.Blocked != "" {
 		for _, line := range wrap("Not now: "+s.Activation.Blocked, inner, 3) {
 			lines = append(lines, t.warn.Render(left(line, inner)))
 		}
 		return m.window(t.frameOff, "TURN ON KEYBOARD SCALPING", lines, width, "Esc close")
 	}
-	for _, line := range wrap("The arrow keys buy and sell at the market at once, with no further question. Esc turns them off.", inner, 3) {
+	text := "The arrow keys buy and sell at the market at once, with no further question. Esc turns them off."
+	if s.EntryCap.IsSet() {
+		if text = limitNote; s.Mode == trade.ModeSandbox {
+			text += sandboxNote
+		}
+	}
+	for _, line := range wrap(text, inner, 4) {
 		lines = append(lines, left(line, inner))
 	}
 	return m.window(m.frameFor(s.Mode), "TURN ON KEYBOARD SCALPING?", lines, width, "Enter turn on   Esc cancel")
@@ -99,6 +116,13 @@ func orUnknown(text string) string {
 		return "not known"
 	}
 	return flat(text)
+}
+
+func entriesLabel(s *engine.Snapshot) string {
+	if s.EntryCap.IsSet() {
+		return "LIMIT, at most " + s.EntryCap.String() + " beyond the best price"
+	}
+	return "MARKET, n changes it"
 }
 
 func heldKeysLabel(g *gate) string {
@@ -244,6 +268,8 @@ var helpKeys = [][2]string{
 	{"Tab", "select the next position"},
 	{"[ ]  + -", "strike, lots"},
 	{"s", "stop, target and trail"},
+	{"l", "loss limit of the day"},
+	{"n", "OFF: entries as market orders, or as limit orders with a cap"},
 	{"/  1-9", "find a symbol, open a recent one"},
 	{"e  p  t", "next expiry, product, chart interval"},
 	{"c  o", "chart on or off, open it in the browser"},
@@ -255,7 +281,9 @@ var helpKeys = [][2]string{
 var helpNotes = []string{
 	"Stops run in this terminal, and only while it is open. They stop working when you close it, when the computer sleeps, or when the connection is lost.",
 	"A stop set in the web scalper for the same contract runs as well. Use only one of the two.",
-	"Orders go to the market. The price you get can differ from the price on screen.",
+	"Entries go to the market unless n has set a cap. Closing, stops and targets always go to the market. The price you get can differ from the price on screen.",
+	"What a limit entry has not filled after 2 seconds is cancelled. If this program is killed or the computer fails in that time, the order stays at the broker and can fill without a stop, until you cancel it there or start the scalper again.",
+	"The loss limit of the day counts what this scalper bought and sold, without charges and without what was traded anywhere else. It stops entries until the next day and closes nothing.",
 	"One key press sends at most one order. Holding a key sends one, once it was measured in this terminal how a held key repeats.",
 	"A single wrong price that is close to the real one cannot be told apart from a real one, and can set off a stop.",
 }
