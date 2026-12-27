@@ -609,7 +609,7 @@ func (m *model) paste(content string) tea.Cmd {
 		return nil
 	}
 	if m.popup != nil && !m.covered() {
-		if cmd, used := m.popup.press(m, keyPaste, clean(content), false); used {
+		if cmd, used := m.popup.press(m, keyPaste, content, false); used {
 			return cmd
 		}
 	}

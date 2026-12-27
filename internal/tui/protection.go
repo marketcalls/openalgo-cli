@@ -24,6 +24,11 @@ type protectionForm struct {
 	problem string
 }
 
+const (
+	fieldRoom = 10 // characters
+	noRoom    = "there is no room for a number that long"
+)
+
 var protectionFields = [3][2]string{
 	{"Stop", "closes this far against you"},
 	{"Target", "closes this far in your favor"},
@@ -106,7 +111,7 @@ func (f *protectionForm) press(m *model, key, text string, repeat bool) (tea.Cmd
 			f.save(m)
 		}
 	case keyPaste:
-		f.add(text)
+		f.paste(text)
 	default:
 		if text == "" || strings.Trim(text, "0123456789.%") != "" {
 			return nil, false
@@ -117,14 +122,33 @@ func (f *protectionForm) press(m *model, key, text string, repeat bool) (tea.Cmd
 }
 
 func (f *protectionForm) add(text string) {
+	value := f.fields[f.at]
 	if !f.typed && text != "%" { // which only makes 10 points 10 percent
-		f.fields[f.at] = ""
+		value = ""
 	}
-	f.typed = true
-	if len(f.fields[f.at])+len(text) <= 10 {
-		f.fields[f.at] += text
+	if len(value)+len(text) > fieldRoom {
+		f.problem = noRoom
+		return
 	}
-	f.problem = ""
+	f.fields[f.at], f.typed, f.problem = value+text, true, ""
+}
+
+// paste takes the whole text or nothing. A part of a number is another number, and an
+// empty field would turn the stop off.
+func (f *protectionForm) paste(text string) {
+	value := strings.TrimSpace(text)
+	if f.typed {
+		value = f.fields[f.at] + value
+	}
+	offset, err := market.ParseOffset(value)
+	switch {
+	case err != nil, !offset.IsSet(), strings.TrimSpace(text) == "":
+		f.problem = "nothing was pasted: only a number above zero goes here, such as 10 or 5%."
+	case len(value) > fieldRoom:
+		f.problem = "nothing was pasted: " + noRoom
+	default:
+		f.fields[f.at], f.typed, f.problem = value, true, ""
+	}
 }
 
 func (f *protectionForm) save(m *model) {

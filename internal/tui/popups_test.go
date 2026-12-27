@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -51,6 +52,8 @@ func TestWindows(t *testing.T) {
 		{"stops, typed over", optionsScene(), join("s", pause, typed("5"), down, 50*ms, typed("30"), up, 50*ms, typed("%"), enter, pause), []string{callProtect + "SL 5% TGT 30 TRAIL 10"}, ""},
 		{"stops, corrected and typed on", optionsScene(), join("s", pause, backspace, 50*ms, typed("2"), enter, pause), []string{callProtect + "SL 12 TGT 20 TRAIL 10"}, ""},
 		{"stops, off", optionsScene(), join("s", pause, times(3, backspace, 50*ms), up, 50*ms, times(3, backspace, 50*ms), enter, pause), []string{callProtect + "SL  TGT 20 TRAIL "}, ""},
+		{"stops, pasted", optionsScene(), join("s", pause, pasteOn+" 12.5\n"+pasteOff, pause, down, 50*ms, pasteOn+"15 %"+pasteOff, pause, enter, pause), []string{callProtect + "SL 12.5 TGT 15% TRAIL 10"}, ""},
+		{"stops, a long number typed", optionsScene(), join("s", pause, typed("12345.678901"), pause), nil, "no room for a number that long"},
 		{"stops, for new entries", optionsScene(), join("s", pause, tab, pause, backspace, 50*ms, enter, pause), []string{"protect  SL 1 TGT 20 TRAIL 10"}, ""},
 		{"stops, not a number", optionsScene(), join("s", pause, typed(".."), enter, pause), nil, "STOP, TARGET AND TRAIL"},
 		{"stops, not possible", optionsScene(), join("s", pause, times(2, backspace, 50*ms), typed("150%"), enter, pause), nil, "STOP, TARGET AND TRAIL"},
@@ -85,6 +88,33 @@ func TestWindows(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A pasted value that does not go in leaves the field as it was. An empty field would
+// turn the stop off with the next Enter.
+func TestPasteThatDoesNotFitKeepsTheStop(t *testing.T) {
+	const pause = 500 * ms
+	for name, pasted := range map[string]string{
+		"too long": "12.3456789012", "much too long": strings.Repeat("9", 5000), "in groups": "1,234.50", "with a comma": "12,50", "words": "SL 15",
+		"digits of another script": "\u0967\u0968", "a minus": "\u22125", "a currency": "\u20b9", "blanks": "  \t ", "zero": "0", "two cells": "12\t34", "two lines": "12\r\n34",
+	} {
+		for field, moves := range []int{0, 1, 2} {
+			t.Run(fmt.Sprint(name, ", field ", field+1), func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					s := start(t, optionsScene(), typical)
+					s.do(join("s", pause, times(moves, down, 50*ms), pasteOn+pasted+pasteOff, pause)...)
+					if page := s.page(); !strings.Contains(page, "nothing was pasted") {
+						t.Errorf("does not say why:\n%s", page)
+					}
+					s.do(enter, pause)
+					if got, want := s.did(), []string{"protect NIFTY29DEC2624500CE SL 10 TGT 20 TRAIL 10"}; !slices.Equal(got, want) {
+						t.Errorf("did %q, want %q", got, want)
+					}
+				})
+			})
+		}
 	}
 }
 
