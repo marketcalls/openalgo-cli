@@ -125,6 +125,11 @@ func (e *engine) book(name bookName) (read func(ctx context.Context) error, use 
 			for _, o := range e.orders() {
 				o.settle(b)
 			}
+			for _, r := range e.sent {
+				if r.sweep != nil && b.Mode == r.Mode {
+					r.sweep.sawPositions(b)
+				}
+			}
 		}
 	case strategyBook:
 		var list []trade.Strategy
@@ -164,8 +169,12 @@ func (e *engine) startReads(view *desk.Snapshot, now time.Time) {
 		for _, name := range e.needed(r, view) {
 			// The run, the size of a position and the order to change can be another one
 			// while the review is open.
-			if keepsReading(r.Request, name) || !e.readSince(name, r.Mode, r.began) {
-				e.want(name, r.began, now)
+			since := r.began
+			if _, all := r.Request.(CloseAll); all && name == positionBook {
+				since = r.list.base.orders.At // see baseline
+			}
+			if keepsReading(r.Request, name) || !e.readSince(name, r.Mode, since) {
+				e.want(name, since, now)
 			}
 		}
 	}
@@ -216,7 +225,7 @@ func (e *engine) startReads(view *desk.Snapshot, now time.Time) {
 
 // keepsReading reports whether a book is read again and again while a review is open.
 func keepsReading(request Request, name bookName) bool {
-	if _, all := request.(CancelAll); all {
+	if sweeps(request) {
 		return name == orderBook || name == positionBook
 	}
 	return name == strategyBook || name == positionBook || modifies(request)
@@ -246,8 +255,11 @@ func (e *engine) needed(r *openReview, view *desk.Snapshot) []bookName {
 		if noOrders {
 			return []bookName{orderBook}
 		}
-	case CancelAll:
-		list := []bookName{orderBook, positionBook, strategyBook}
+	case CancelAll, CloseAll:
+		list := []bookName{orderBook, strategyBook}
+		if _, closes := r.Request.(CloseAll); !closes || !r.list.base.orders.At.IsZero() {
+			list = append(list, positionBook)
+		}
 		if !view.GTTs.Unsupported {
 			list = append(list, gttBook)
 		}
@@ -285,6 +297,9 @@ func (e *engine) waitsFor(r *openReview, view *desk.Snapshot, now time.Time) (mi
 			missing = append(missing, theOrderBook)
 		}
 		return missing, now.Sub(r.began) < CostTime && len(e.unreadBooks(r, view)) > 0
+	case CloseAll:
+		wanted := len(e.unreadBooks(r, view)) > 0 || detailsMissing(request, view)
+		return r.list.closeAllMissing(request), now.Sub(r.began) < CostTime && wanted
 	case Modify:
 		switch {
 		case !changesQuantity(request, view):

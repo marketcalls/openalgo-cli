@@ -35,6 +35,7 @@ func requests() []Request {
 		Modify{Was: row, Order: order},
 		Cancel{row},
 		CancelAll{Orders: []trade.OrderRow{row}, More: 3},
+		CloseAll{Positions: []SweepPosition{{Position: trade.Position{Ref: contract, Quantity: privateNull, AveragePrice: private, PnL: privateNull, Multiplier: private}, Orders: []trade.OrderRow{row}}}, More: 3},
 		Close{trade.Position{Ref: contract, Quantity: privateNull, AveragePrice: private, PnL: privateNull, Multiplier: private}},
 		PlaceBasket{[]trade.NewOrder{order}},
 		PlaceSplit{order, decimal.NewFromInt(65)},
@@ -64,7 +65,10 @@ func TestRedactedHidesTheAccount(t *testing.T) {
 					ID: 2, Request: request, Line: secret, State: Accepted, Text: secret, Found: []string{secret},
 					Result: trade.OrderResult{Outcome: trade.OutcomeAccepted, OrderID: secret, PendingID: secret, Message: secret},
 					Legs:   []trade.LegResult{{Ref: contract, Quantity: private, OrderID: secret, Message: secret}},
-					Lines:  []SweepLine{{Order: requests()[2].(Cancel).Order, End: SweepStillOpen, Reason: secret, Private: true}},
+					Lines: []SweepLine{
+						{Order: requests()[2].(Cancel).Order, End: SweepStillOpen, Reason: secret, Private: true},
+						{Position: trade.Position{Ref: contract, Quantity: privateNull, AveragePrice: private, PnL: privateNull}, End: SweepKept},
+					},
 				}},
 			}
 			before := fmt.Sprintf("%+v", full.Review)
@@ -129,6 +133,44 @@ func TestRedactedReportOfACancelAll(t *testing.T) {
 	}
 	if r.Lines[0].Reason != secret {
 		t.Error("Redacted changed the report it was called on")
+	}
+}
+
+func TestRedactedReportOfACloseAll(t *testing.T) {
+	position := func(ref market.Ref) trade.Position {
+		return trade.Position{Ref: ref, Product: market.ProductNRML, Quantity: privateNull, AveragePrice: private, LastPrice: private}
+	}
+	r := Report{
+		ID: 5, Request: CloseAll{Positions: []SweepPosition{{Position: position(contract)}, {Position: position(put)}}, More: 1}, Line: secret, Mode: trade.ModeLive, State: Partly, Text: secret,
+		Lines: []SweepLine{
+			{Position: position(contract), End: SweepBare, Stop: true, Reason: secret, Private: true},
+			{Position: position(put), End: SweepClosed},
+		},
+	}
+	got := (&Snapshot{Reports: []Report{r}}).Redacted().Reports[0]
+	if got.Line != "close 2 of 3 positions" || got.Text != "1 IS OPEN WITHOUT ITS STOP: NIFTY29DEC2624500CE. 1 closed." || got.State != Partly {
+		t.Errorf("got %+v", got)
+	}
+	want := SweepLine{Position: trade.Position{Ref: contract, Product: market.ProductNRML}, End: SweepBare, Stop: true, Reason: desk.Hidden, Private: true}
+	if len(got.Lines) != 2 || !reflect.DeepEqual(got.Lines[0], want) {
+		t.Errorf("the lines are %+v", got.Lines)
+	}
+	if !r.Lines[0].Position.Quantity.Valid || r.Lines[0].Reason != secret {
+		t.Error("Redacted changed the report it was called on")
+	}
+}
+
+// The review says which ones stay, but not what tells their size or side.
+func TestRedactedReviewOfACloseAll(t *testing.T) {
+	positions := []SweepPosition{{Stays: staysLarge}, {Stays: staysSold}, {Stays: "the market is closed"}}
+	got := (&Snapshot{Review: &Review{Request: CloseAll{Positions: positions}}}).Redacted().Review.Request.(CloseAll).Positions
+	for i, want := range []string{"it cannot be closed together with others", "it cannot be closed together with others", "the market is closed"} {
+		if got[i].Stays != want {
+			t.Errorf("position %d stays because %q", i+1, got[i].Stays)
+		}
+	}
+	if positions[0].Stays != staysLarge {
+		t.Error("Redacted changed the review it was called on")
 	}
 }
 

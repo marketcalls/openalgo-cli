@@ -18,7 +18,7 @@ import (
 // money available, the size and the value of the position a full close is about, order
 // numbers, and what an order to cancel or change has already done. Reports of earlier
 // orders lose everything but their contract, mode and state, how many orders are left
-// open, and how many a CancelAll has cancelled.
+// open, and what became of each line of a CancelAll or a CloseAll.
 func (s *Snapshot) Redacted() *Snapshot {
 	out := *s
 	if s.HeldBy != nil {
@@ -55,6 +55,8 @@ func (s *Snapshot) Redacted() *Snapshot {
 			line = "a strategy"
 		case CancelAll:
 			line = cancelAllLine(request)
+		case CloseAll:
+			line = closeAllLine(request)
 		default:
 			if refs := Contracts(request); len(refs) > 0 {
 				line = refs[0].Name()
@@ -90,7 +92,7 @@ func redactedLines(lines []SweepLine) []SweepLine {
 	out := slices.Clone(lines)
 	for i := range out {
 		l := &out[i]
-		l.Order = redactedRow(l.Order)
+		l.Order, l.Position = redactedRow(l.Order), redactedPosition(l.Position)
 		switch {
 		case !l.Private:
 		case l.End == SweepCancelled:
@@ -113,6 +115,10 @@ func redactedRow(o trade.OrderRow) trade.OrderRow {
 	return trade.OrderRow{Order: trade.Order{
 		Ref: o.Ref, Product: o.Product, Side: o.Side, PriceType: o.PriceType, Status: o.Status, Trigger: o.Trigger,
 	}, Price: o.Price}
+}
+
+func redactedPosition(p trade.Position) trade.Position {
+	return trade.Position{Ref: market.Ref{Exchange: p.Exchange, Symbol: p.Symbol}, Product: p.Product}
 }
 
 // redactedRequest removes what a request says about the account as it is.
@@ -138,7 +144,20 @@ func redactedRequest(request Request) Request {
 		}
 		return r
 	case Close:
-		r.Position = trade.Position{Ref: market.Ref{Exchange: r.Position.Exchange, Symbol: r.Position.Symbol}, Product: r.Position.Product}
+		r.Position = redactedPosition(r.Position)
+		return r
+	case CloseAll:
+		r.Positions = slices.Clone(r.Positions)
+		for i := range r.Positions {
+			p := &r.Positions[i]
+			p.Position, p.Orders = redactedPosition(p.Position), slices.Clone(p.Orders)
+			for j := range p.Orders {
+				p.Orders[j] = redactedRow(p.Orders[j])
+			}
+			if p.Stays == staysLarge || p.Stays == staysSold { // these tell its size or its side
+				p.Stays = "it cannot be closed together with others"
+			}
+		}
 		return r
 	case ModifyGTT:
 		r.Was = standing(r.Was)

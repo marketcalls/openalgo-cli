@@ -12,6 +12,7 @@ import (
 	"github.com/marketcalls/openalgo-cli/internal/desk"
 	"github.com/marketcalls/openalgo-cli/internal/market"
 	"github.com/marketcalls/openalgo-cli/internal/trade"
+	"github.com/shopspring/decimal"
 )
 
 const (
@@ -39,17 +40,23 @@ const (
 // The review
 // ---------------------------------------------------------------------------
 
-// sweepList is what the review of a CancelAll knows besides its rows.
+// sweepList is what the review of a CancelAll or a CloseAll knows besides its rows.
 type sweepList struct {
 	had     bool // orders were open when it began
 	made    bool // the rows are chosen, and none is added any more
-	empty   bool // the newest book lists nothing at all, although there were open orders
-	nothing bool // it lists no open order, and is believed
-	// seen has every open order of the book that the rows were chosen from, and later the
-	// open ones that have come since.
+	empty   bool // the newest order book lists nothing at all, although there were open orders
+	nothing bool // the newest book lists nothing open, and is believed
+	// seen has every open row of the book that the rows were chosen from, and later the open
+	// ones that have come since.
 	seen, later map[string]bool
 	nameless    int // open orders without a number
 	appeared    int // how many of later are still open
+
+	// These are only for a CloseAll.
+	base           baseline
+	hadPositions   bool // positions were open when it began
+	emptyPositions bool // the newest position book lists nothing at all, although there were some
+	emptyOrders    bool // the order book lists nothing at all, and nothing speaks against it
 }
 
 func openRows(rows []trade.OrderRow) []trade.OrderRow {
@@ -282,29 +289,34 @@ func enumerate(words []string) string {
 // The run
 // ---------------------------------------------------------------------------
 
-// sweep is a confirmed CancelAll. It is called so because a run is something of a
-// strategy. Each cancel is a request like any other and leaves through deliver; its
-// report is a line of the parent. Everything in it is guarded by engine.mu, except
-// life and news.
+// sweep is a confirmed CancelAll or CloseAll. It is called so because a run is something of
+// a strategy. Each cancel and each close is a request like any other and leaves through
+// deliver; its report is a line of the parent. Everything in it is guarded by engine.mu,
+// except life and news.
 type sweep struct {
 	parent *sentRequest
-	lines  []*sweepLine
+	lines  []*sweepLine    // every order that it cancels
+	closes []*closeLine    // the positions of a CloseAll, or nil
 	life   context.Context //nolint:containedctx // of Run
 	news   chan struct{}   // has room for one: an answer, Halt or the end of the program
 
-	halted  bool
-	over    bool      // nothing about it changes any more
-	leftAt  time.Time // when the last cancel left
-	slow    bool      // OpenAlgo has refused one
-	refused int       // how many it has refused in a row, and why the last one
-	refusal string
-	strayed bool      // an answer came in the other mode
-	silent  time.Time // since when nothing new was heard of the mode
+	halted   bool
+	over     bool      // it sends nothing more, and reads nothing of its own
+	leftAt   time.Time // when the last request left
+	closedAt time.Time // when the last close left
+	unreadAt time.Time // since when no order book could be read
+	queued   string    // a contract whose close waits for approval
+	slow     bool      // OpenAlgo has refused one
+	refused  int       // how many it has refused in a row, and why the last one
+	refusal  string
+	strayed  bool      // an answer came in the other mode
+	silent   time.Time // since when nothing new was heard of the mode
 }
 
 // sweepLine is one order of it.
 type sweepLine struct {
 	row     trade.OrderRow
+	was     decimal.NullDecimal // for a CloseAll: how much was filled when the list was made
 	begun   bool
 	request *sentRequest // the cancel for it, or nil. It can be one that the trader sent beside it
 	// skipped is why no cancel is sent for it, private when the server said so.
@@ -313,6 +325,9 @@ type sweepLine struct {
 	// readAt is when the newest order book was asked for, and openAt is the same when that
 	// one showed the order as open.
 	readAt, openAt time.Time
+	// workedAt is when the newest order book that shows it as open was asked for, also when a
+	// later one does not list it.
+	workedAt time.Time
 }
 
 // hold does something while it has the lock, and lets go of it whatever happens.
@@ -322,16 +337,21 @@ func (e *engine) hold(do func()) {
 	do()
 }
 
-// sweeping reports whether a CancelAll is not over yet.
+// sweeping reports whether a CancelAll or a CloseAll is not over yet.
 func (e *engine) sweeping() bool {
 	return slices.ContainsFunc(e.sent, func(r *sentRequest) bool { return r.sweep != nil && !r.sweep.over })
 }
 
 // startSweep begins to send what was confirmed. The lock is held.
-func (e *engine) startSweep(r *openReview, all CancelAll, view *desk.Snapshot, now time.Time) {
+func (e *engine) startSweep(r *openReview, view *desk.Snapshot, now time.Time) {
 	s := &sweep{life: e.run, news: make(chan struct{}, 1)}
-	for _, row := range all.Orders {
-		s.lines = append(s.lines, &sweepLine{row: row})
+	switch all := r.Request.(type) {
+	case CancelAll:
+		for _, row := range all.Orders {
+			s.lines = append(s.lines, &sweepLine{row: row})
+		}
+	case CloseAll:
+		s.closeLines(all, r.list.base)
 	}
 	s.parent = &sentRequest{
 		Report: Report{ID: r.ID, Request: r.Request, Line: line(r.Request, view), Mode: r.Mode, Result: trade.OrderResult{SentAt: now}},
@@ -371,19 +391,37 @@ func (s *sweep) pause(d time.Duration) {
 	}
 }
 
-// runSweep sends the cancels one after the other, and then reads the order book until it
-// shows what became of the orders. Run waits for it, so it also works while the program
-// ends; then it sends nothing more.
+// runSweep sends the requests one after the other, and then reads the books until they show
+// what became of the orders and positions. Run waits for it, so it also works while the
+// program ends; then it begins nothing more.
 func (e *engine) runSweep(s *sweep) {
 	defer e.endSweep(s)
 	defer func() {
 		if fault := recover(); fault != nil {
-			e.log.Error("cancelling all failed", "reason", fmt.Sprint(fault), "stack", string(debug.Stack()))
+			e.log.Error("a cancel all or close all failed", "reason", fmt.Sprint(fault), "stack", string(debug.Stack()))
 			e.hold(func() { s.skip("this program failed", false) })
 		}
 	}()
 	stop := context.AfterFunc(s.life, s.poke)
 	defer stop()
+	if s.closes != nil {
+		e.runCloses(s)
+	} else {
+		e.runCancels(s)
+	}
+	for !e.settled(s) {
+		e.readOrders(s)
+		if slices.ContainsFunc(s.closes, (*closeLine).asksPosition) {
+			e.readNow(s, positionBook, endFor)
+		}
+		if e.settled(s) {
+			return
+		}
+		s.pause(sweepEvery)
+	}
+}
+
+func (e *engine) runCancels(s *sweep) {
 	for next := 0; next < len(s.lines); {
 		var wait time.Duration
 		e.hold(func() {
@@ -392,7 +430,7 @@ func (e *engine) runSweep(s *sweep) {
 			if why, private := s.ends(view.Server, now); why != "" {
 				s.skip(why, private)
 				next = len(s.lines)
-			} else if wait = s.wait(view.Server, now); wait <= 0 {
+			} else if wait = s.wait(view.Server, now, nil); wait <= 0 {
 				e.cancelLine(s, s.lines[next], view, now)
 				next++
 			}
@@ -402,13 +440,6 @@ func (e *engine) runSweep(s *sweep) {
 		if wait > 0 {
 			s.pause(wait)
 		}
-	}
-	for !e.settled(s) {
-		e.readOrders(s)
-		if e.settled(s) {
-			return
-		}
-		s.pause(sweepEvery)
 	}
 }
 
@@ -420,8 +451,12 @@ func (s *sweep) ends(server desk.Server, now time.Time) (why string, private boo
 		return "stopped by you", false
 	case s.life.Err() != nil:
 		return "the program ended", false
+	case now.Round(0).Sub(s.parent.Result.SentAt.Round(0)) > sweepFor && s.closes != nil:
+		return "it took too long, and the prices may be somewhere else by now", false
 	case now.Round(0).Sub(s.parent.Result.SentAt.Round(0)) > sweepFor:
 		return "it took too long, and the orders may be others by now", false
+	case s.queued != "":
+		return "the close of " + s.queued + " waits for approval in OpenAlgo, so expect the same for these", false
 	case errors.Is(mode, ErrModeUnknown):
 		return "it is not known any more whether OpenAlgo is in live or sandbox mode", false
 	case mode != nil, s.strayed:
@@ -434,8 +469,9 @@ func (s *sweep) ends(server desk.Server, now time.Time) (why string, private boo
 	return "", false
 }
 
-// wait returns how long the next cancel has to wait.
-func (s *sweep) wait(server desk.Server, now time.Time) time.Duration {
+// wait returns how long the next line has to wait. closes is the position of a CloseAll that
+// is next, or nil.
+func (s *sweep) wait(server desk.Server, now time.Time, closes *closeLine) time.Duration {
 	if !recent(server.ModeAt, now) {
 		if s.silent.IsZero() {
 			s.silent = now
@@ -443,11 +479,22 @@ func (s *sweep) wait(server desk.Server, now time.Time) time.Duration {
 		return tick
 	}
 	s.silent = time.Time{}
+	switch {
+	case closes == nil:
+		return s.pace(now, cancelGap, maxUnanswered)
+	case len(closes.open()) > 0: // it needs two requests, and gives up a stop with the first
+		return s.pace(now, cancelGap, maxUnanswered-1)
+	}
+	return max(s.pace(now, cancelGap, maxUnanswered), s.closePace(now, false))
+}
+
+// pace returns how long the next request has to wait for those before it. Fewer than most may
+// be without an answer.
+func (s *sweep) pace(now time.Time, gap time.Duration, most int) time.Duration {
 	waiting := s.unanswered()
-	if len(waiting) >= maxUnanswered {
+	if len(waiting) >= most {
 		return sweepEvery // an answer ends the wait at once
 	}
-	gap := cancelGap
 	if s.slow {
 		gap = slowGap
 	}
@@ -459,7 +506,7 @@ func (s *sweep) wait(server desk.Server, now time.Time) time.Duration {
 	return wait
 }
 
-// unanswered lists the cancels without an answer, the last one at the end.
+// unanswered lists the requests without an answer, the last one at the end.
 func (s *sweep) unanswered() []*sentRequest {
 	var list []*sentRequest
 	for _, l := range s.lines {
@@ -467,11 +514,25 @@ func (s *sweep) unanswered() []*sentRequest {
 			list = append(list, l.request)
 		}
 	}
+	for _, c := range s.closes {
+		if c.request != nil && c.request.State == Sending {
+			list = append(list, c.request)
+		}
+	}
+	slices.SortStableFunc(list, func(a, b *sentRequest) int { return a.Result.SentAt.Compare(b.Result.SentAt) })
 	return list
 }
 
 // skip gives up every line that has not begun.
 func (s *sweep) skip(why string, private bool) {
+	for _, c := range s.closes {
+		if !c.begun {
+			c.leave(SweepNotSent, why, private)
+		}
+	}
+	if s.closes != nil {
+		return
+	}
 	for _, l := range s.lines {
 		if !l.begun {
 			l.begun, l.skipped, l.private = true, why, private
@@ -507,9 +568,11 @@ func (e *engine) cancelLine(s *sweep, l *sweepLine, view *desk.Snapshot, now tim
 	e.work.Go(func() { e.deliver(child) })
 }
 
-// answered takes note of the answer to one of its cancels.
+// answered takes note of the answer to one of its requests.
 func (s *sweep) answered(r *sentRequest) {
 	switch r.State {
+	case Queued:
+		s.queued = Contracts(r.Request)[0].Symbol
 	case NotSent:
 		s.slow, s.refusal = true, r.Result.Message
 		s.refused++
@@ -520,6 +583,20 @@ func (s *sweep) answered(r *sentRequest) {
 	}
 	s.sum(false)
 	s.poke()
+}
+
+// leaves takes note of a request that is about to leave.
+func (s *sweep) leaves(request Request, now time.Time) {
+	s.leftAt = now
+	if _, closes := request.(Close); closes {
+		s.closedAt = now
+	}
+}
+
+func (s *sweep) sawPositions(b trade.PositionBook) {
+	for _, c := range s.closes {
+		c.sawPosition(b, s.parent.Mode)
+	}
 }
 
 // know takes the orders that the desk already shows as ended: an update can be faster than
@@ -550,7 +627,7 @@ func (s *sweep) saw(b trade.OrderRows) {
 			continue
 		}
 		if l.row = b.Rows[i]; !l.row.Status.Ended() {
-			l.openAt = b.SentAt
+			l.openAt, l.workedAt = b.SentAt, b.SentAt
 		}
 	}
 }
@@ -560,7 +637,7 @@ func (s *sweep) saw(b trade.OrderRows) {
 func (e *engine) settled(s *sweep) (done bool) {
 	e.hold(func() {
 		now, view := time.Now(), e.view()
-		s.know(view)
+		s.follow(view, now)
 		s.sum(false)
 		e.publish()
 		if len(s.unanswered()) > 0 {
@@ -573,6 +650,12 @@ func (e *engine) settled(s *sweep) (done bool) {
 		// Nothing can be read about an account that the server does not serve any more.
 		gone := view.Server.Mode != trade.ModeUnknown && view.Server.Mode != s.parent.Mode
 		done = true
+		for _, c := range s.closes {
+			done = done && (gone || c.found(now, limit, s.parent.Report))
+		}
+		if s.closes != nil {
+			return
+		}
 		for _, l := range s.lines {
 			if l.request == nil || l.end(false, s.parent.Report).End != SweepChecking {
 				continue
@@ -585,19 +668,27 @@ func (e *engine) settled(s *sweep) (done bool) {
 }
 
 // readOrders reads the order book now. When the program ends it does not wait long.
-func (e *engine) readOrders(s *sweep) {
-	ctx, cancel := context.WithTimeout(context.Background(), endFor)
+func (e *engine) readOrders(s *sweep) { e.readNow(s, orderBook, endFor) }
+
+func (e *engine) readNow(s *sweep, name bookName, patience time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), patience)
 	defer cancel()
 	stop := context.AfterFunc(s.life, func() { time.AfterFunc(quitFor, cancel) })
 	defer stop()
-	if err := e.readBook(ctx, orderBook); err != nil {
-		e.log.Info("the order book could not be read after a cancel all", "error", err)
+	if err := e.readBook(ctx, name); err != nil {
+		e.log.Info("a book could not be read for a cancel all or close all", "error", err)
 	}
 }
 
-// endSweep writes down what became of it. Nothing is read about it after that.
+// endSweep writes down what became of it. Nothing more is read for it after that. A close
+// without a certain outcome is looked for like any other, and its line follows.
 func (e *engine) endSweep(s *sweep) {
 	e.hold(func() {
+		for _, c := range s.closes {
+			if c.working() {
+				c.leave(SweepKept, "this program failed", false)
+			}
+		}
 		s.sum(true)
 		s.over = true
 		s.parent.Result.EndedAt = time.Now()
@@ -609,8 +700,9 @@ func (e *engine) endSweep(s *sweep) {
 				}
 			}
 		}
-		// One without a certain outcome stays in the journal until the report is dismissed.
-		e.sent = slices.DeleteFunc(e.sent, func(r *sentRequest) bool { return r.parent == s.parent && !unsure(r.State) })
+		// One without a certain outcome stays in the journal until the report is dismissed. A
+		// close stays in any case: another one for the same position has to wait for it.
+		e.sent = slices.DeleteFunc(e.sent, func(r *sentRequest) bool { return r.parent == s.parent && len(r.orders) == 0 && !unsure(r.State) })
 		e.publish()
 	})
 	e.cfg.Desk.Refresh(desk.TopicOrders | desk.TopicPositions)
@@ -624,6 +716,9 @@ func (e *engine) endSweep(s *sweep) {
 
 // stillOpen reports whether an order book from after the answer shows the order as open.
 func (l *sweepLine) stillOpen() bool { return !l.openAt.IsZero() && !l.openAt.Before(l.request.since) }
+
+// worked reports whether any order book from after the answer to its cancel shows it as open.
+func (l *sweepLine) worked() bool { return !l.workedAt.IsZero() && !l.workedAt.Before(l.request.since) }
 
 // end works out what became of the order. last is true when nothing more is read.
 func (l *sweepLine) end(last bool, whole Report) SweepLine {
@@ -669,16 +764,24 @@ func (l *sweepLine) end(last bool, whole Report) SweepLine {
 
 // sum works out the lines of the report, its state and its text.
 func (s *sweep) sum(last bool) {
-	if s.over {
+	if s.over && s.closes == nil {
 		return
 	}
+	last = last || s.over
 	r := &s.parent.Report
-	r.Lines = make([]SweepLine, len(s.lines))
+	r.Lines = make([]SweepLine, 0, len(s.lines))
+	if s.closes == nil {
+		for _, l := range s.lines {
+			r.Lines = append(r.Lines, l.end(last, *r))
+		}
+	}
+	for _, c := range s.closes {
+		r.Lines = append(r.Lines, c.end(last, *r))
+	}
 	count, good := map[SweepEnd]int{}, 0
-	for i, l := range s.lines {
-		r.Lines[i] = l.end(last, *r)
-		count[r.Lines[i].End]++
-		if r.Lines[i].End.Good() {
+	for _, l := range r.Lines {
+		count[l.End]++
+		if l.End.Good() {
 			good++
 		}
 	}
@@ -693,18 +796,20 @@ func (s *sweep) sum(last bool) {
 		r.State = Unknown
 	case good == len(r.Lines):
 		r.State = Accepted
-	case good > 0:
+	case good > 0 || count[SweepLook] > 0:
 		r.State = Partly
+	case count[SweepQueued] > 0:
+		r.State = Queued
 	default:
 		r.State = NotSent
 	}
 	r.Text = r.sumUp()
 }
 
-// Running reports whether this is a CancelAll that is not over yet.
+// Running reports whether this is a CancelAll or a CloseAll that is not over yet.
 func (r Report) Running() bool { return r.Lines != nil && !r.State.Ended() }
 
-// Waits reports whether something of a CancelAll is still to be sent.
+// Waits reports whether a line of a CancelAll or a CloseAll has not begun yet.
 func (r Report) Waits() bool {
 	return slices.ContainsFunc(r.Lines, func(l SweepLine) bool { return l.End == SweepWaiting })
 }
@@ -719,6 +824,9 @@ func (r Report) sumUp() string {
 			}
 		}
 		return list
+	}
+	if len(r.Lines) > 0 && r.Lines[0].Position.Symbol != "" {
+		return strings.Join(r.howFar(r.sumUpCloses(of), of), " ")
 	}
 	var parts []string
 	for _, bad := range []struct {
@@ -735,13 +843,9 @@ func (r Report) sumUp() string {
 		}
 	}
 	if list := of(SweepNotSent); len(list) > 0 {
-		why := because(list[0].Reason)
-		if slices.ContainsFunc(list, func(l SweepLine) bool { return l.Reason != list[0].Reason }) {
-			why = ""
-		}
-		parts = append(parts, fmt.Sprintf("%d not sent%s.", len(list), why))
+		parts = append(parts, fmt.Sprintf("%d not sent%s.", len(list), sameReason(list)))
 	}
-	cancelled, before, open := of(SweepCancelled), of(SweepBefore), of(SweepWaiting, SweepSending, SweepChecking)
+	cancelled, before := of(SweepCancelled), of(SweepBefore)
 	switch {
 	case len(cancelled) == len(r.Lines) && len(cancelled) == 1:
 		parts = append(parts, "It is cancelled.")
@@ -756,13 +860,26 @@ func (r Report) sumUp() string {
 	if partly := slices.DeleteFunc(slices.Clone(cancelled), func(l SweepLine) bool { return l.Reason == "" }); len(partly) > 0 {
 		parts = append(parts, fmt.Sprintf("%s filled in part before.", some(len(partly), "of them was", "of them were")))
 	}
-	switch waiting := len(of(SweepWaiting)); {
+	return strings.Join(r.howFar(parts, of), " ")
+}
+
+// howFar adds how far it is while it runs.
+func (r Report) howFar(parts []string, of func(ends ...SweepEnd) []SweepLine) []string {
+	switch waiting, open := len(of(SweepWaiting)), len(of(SweepWaiting, SweepSending, SweepChecking)); {
 	case r.State == Sending:
 		parts = append(parts, fmt.Sprintf("Now at %d of %d.", len(r.Lines)-waiting, len(r.Lines)))
-	case len(open) > 0:
-		parts = append(parts, fmt.Sprintf("%d being checked in the order book.", len(open)))
+	case open > 0:
+		parts = append(parts, fmt.Sprintf("%d being checked in the order book.", open))
 	}
-	return strings.Join(parts, " ")
+	return parts
+}
+
+// sameReason is why some lines have their end, or "" when it is not the same for all.
+func sameReason(list []SweepLine) string {
+	if slices.ContainsFunc(list, func(l SweepLine) bool { return l.Reason != list[0].Reason }) {
+		return ""
+	}
+	return because(list[0].Reason)
 }
 
 // namesOf lists the symbols of some contracts, each once. Two exchanges can list the same
@@ -784,25 +901,37 @@ func namesOf(refs []market.Ref) []string {
 
 // symbolsOf names the contracts of some lines, the first three of them.
 func symbolsOf(lines []SweepLine) string {
-	refs := make([]market.Ref, len(lines))
-	for i, l := range lines {
-		refs[i] = l.Order.Ref
-	}
-	names := namesOf(refs)
+	names := symbolsIn(lines)
 	if len(names) > 3 {
 		names = append(names[:3], fmt.Sprintf("and %d more", len(names)-3))
 	}
 	return strings.Join(names, ", ")
 }
 
+func symbolsIn(lines []SweepLine) []string {
+	refs := make([]market.Ref, len(lines))
+	for i, l := range lines {
+		if refs[i] = l.Order.Ref; refs[i].Symbol == "" {
+			refs[i] = l.Position.Ref
+		}
+	}
+	return namesOf(refs)
+}
+
 // progress is what the journal says about it while it runs.
 func (s *sweep) progress() string {
-	done, at := 0, s.lines[0].row.Ref
-	for i, l := range s.lines {
-		if l.begun {
-			at = l.row.Ref
+	done, at := 0, market.Ref{}
+	for i, l := range s.parent.Lines {
+		ref, begun := l.Position.Ref, false
+		if s.closes != nil {
+			begun = s.closes[i].begun
+		} else {
+			ref, begun = l.Order.Ref, s.lines[i].begun
 		}
-		if s.parent.Lines[i].End.Over() {
+		if begun || i == 0 {
+			at = ref
+		}
+		if l.End.Over() {
 			done++
 		}
 	}

@@ -522,7 +522,7 @@ func TestACancelAllThatTheLastProgramDidNotFinish(t *testing.T) {
 		}
 		r := reports[1]
 		if r.State != Unknown || r.Line != left[0].Line || r.Lines != nil ||
-			!strings.Contains(r.Text, "The program ended before this was over. What came after that was not sent. Look at your orders and positions.") {
+			!strings.Contains(r.Text, "The program ended before this was over. What came after that was not sent. Look at your orders and positions: a stop may be gone.") {
 			t.Errorf("got %+v", r)
 		}
 		b.requests("/cancelorder", 0)

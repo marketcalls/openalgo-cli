@@ -71,7 +71,7 @@ func (e *engine) sawOrders(b trade.OrderRows) {
 			r.lookForChange(was, b, real)
 		case Cancel:
 			r.lookForCancel(was, b, real)
-		case CancelAll:
+		case CancelAll, CloseAll:
 			// See sweep.saw.
 		default:
 			e.match(r, false, b.Book, real, ids, func(o *sentOrder, i int) bool { return o.looksLike(b.Rows[i]) }, nil)

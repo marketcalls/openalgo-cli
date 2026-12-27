@@ -51,7 +51,7 @@ func (r *sentRequest) tell(s *desk.Snapshot) {
 	case r.sweep != nil:
 		return // see sweep.sum
 	case r.cut:
-		text = "The program ended before this was over. What came after that was not sent. Look at your orders and positions."
+		text = "The program ended before this was over. What came after that was not sent. Look at your orders and positions: a stop may be gone."
 	case len(r.orders) == 0:
 		text = r.tellChange()
 	case len(r.orders) == 1:

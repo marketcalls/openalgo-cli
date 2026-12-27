@@ -20,7 +20,7 @@ type openReview struct {
 	changes uint64 // desk.Server.ModeChanges when it began
 	// closing is true for a split that closes a whole position.
 	closing bool
-	list    sweepList // for a CancelAll
+	list    sweepList // for a CancelAll or a CloseAll
 
 	ctx            context.Context //nolint:containedctx // the reads for the cost end with the review
 	stop           context.CancelFunc
@@ -54,6 +54,7 @@ func (e *engine) Review(request Request) uint64 {
 		r.closing = all.IsPositive() && split.Order.Side == trade.ClosingSide(size) && split.Order.Quantity.Equal(all)
 	}
 	r.list.had = view.Orders.Mode == r.Mode && len(openRows(view.Orders.Rows)) > 0
+	r.list.hadPositions = view.Positions.Mode == r.Mode && slices.ContainsFunc(view.Positions.Rows, func(p desk.Position) bool { return openPosition(p.Position) })
 	e.review = r
 	e.judge(r, view, now)
 	e.publish()
@@ -73,6 +74,8 @@ func inMode(request Request, mode trade.Mode) Request {
 		return r
 	case CancelAll:
 		return CancelAll{}
+	case CloseAll:
+		return CloseAll{}
 	case PlaceBasket:
 		r.Legs = slices.Clone(r.Legs)
 		for i := range r.Legs {
@@ -143,9 +146,15 @@ func (e *engine) judge(r *openReview, view *desk.Snapshot, now time.Time) {
 	}
 	problems, missing := e.refusals(r, view), []string(nil)
 	soon, lagging, late := false, "", map[string]Problem{}
-	if _, all := r.Request.(CancelAll); all && len(problems) == 0 {
-		turned = e.listOrders(r, view, now)
-		problems, late[theOrderBook] = r.list.problems(r.Request.(CancelAll)), r.list.tooLate()
+	if len(problems) == 0 {
+		switch r.Request.(type) {
+		case CancelAll:
+			turned = e.listOrders(r, view, now)
+			problems, late[theOrderBook] = r.list.problems(r.Request.(CancelAll)), r.list.tooLate()
+		case CloseAll:
+			turned = e.listPositions(r, view, now)
+			problems, late = r.list.problemsOf(r.Request.(CloseAll)), r.list.closeAllLate()
+		}
 	}
 	if len(problems) == 0 {
 		problems, missing = check(r.Request, view)
@@ -187,7 +196,7 @@ func (e *engine) judge(r *openReview, view *desk.Snapshot, now time.Time) {
 	}
 
 	var unread []bookName
-	if _, all := r.Request.(CancelAll); all && !soon {
+	if sweeps(r.Request) && !soon {
 		unread = e.unreadBooks(r, view)
 	}
 	_, order := r.Request.(Modify)
@@ -222,7 +231,7 @@ func (e *engine) refusals(r *openReview, view *desk.Snapshot) []Problem {
 	case mode != nil:
 		return []Problem{{Text: mode.Error()}}
 	}
-	if _, all := r.Request.(CancelAll); all && e.sweeping() {
+	if sweeps(r.Request) && e.sweeping() {
 		return []Problem{{Text: ErrSweeping.Error()}}
 	}
 	return nil
@@ -252,7 +261,16 @@ func (e *engine) earlier(r *openReview, view *desk.Snapshot, now time.Time, late
 	default:
 		return nil, nil, ""
 	}
-	held, _ := position(view, keyOf(p))
+	if e.closingNow(r.Mode, keyOf(p)) {
+		return []Problem{{Text: "close all is working on this contract"}}, nil, ""
+	}
+	return e.earlierFor(keyOf(p), nil, r.began, view, now, late)
+}
+
+// earlierFor is earlier for one position. The orders in own do not count, and an order book
+// from before since proves nothing.
+func (e *engine) earlierFor(key market.Key, own []string, since time.Time, view *desk.Snapshot, now time.Time, late map[string]Problem) (problems []Problem, missing []string, lagging string) {
+	held, _ := position(view, key)
 	side := trade.ClosingSide(held.Quantity.Decimal)
 	block := func(format string, args ...any) ([]Problem, []string, string) {
 		return []Problem{{
@@ -260,7 +278,7 @@ func (e *engine) earlier(r *openReview, view *desk.Snapshot, now time.Time, late
 		}}, nil, ""
 	}
 	for _, o := range e.orders() {
-		if !o.reduces(view.Server.Mode, keyOf(p), side) || o.state == Queued {
+		if !o.reduces(view.Server.Mode, key, side) || o.state == Queued || o.id != "" && slices.Contains(own, o.id) {
 			continue
 		}
 		name := "order " + o.id
@@ -280,7 +298,7 @@ func (e *engine) earlier(r *openReview, view *desk.Snapshot, now time.Time, late
 			}
 		case !o.endedAt.IsZero(), o.row.ID == "" && now.Sub(o.since) >= LookFor:
 			lagging = name
-		case o.row.ID == "" || o.readAt.Before(r.began):
+		case o.row.ID == "" || o.readAt.Before(since):
 			missing = append(missing, "an order book that shows "+name)
 		default:
 			return block("%s from here has not ended: %s. Cancel it first, or wait", name, cmp.Or(o.line, o.Symbol))

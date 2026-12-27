@@ -1,6 +1,7 @@
 package ticket
 
 import (
+	"slices"
 	"time"
 
 	"github.com/marketcalls/openalgo-cli/internal/market"
@@ -41,6 +42,43 @@ type CancelAll struct {
 	Orders []trade.OrderRow
 	// More is how many open orders there were above MaxCancels.
 	More int
+}
+
+// MaxCloses is how many positions one CloseAll lists.
+const MaxCloses = 25
+
+// CloseAll closes the open positions at the market, one after the other. The open orders of
+// a position are cancelled first, and it is closed once they are known to have ended. Leave
+// it empty: Review fills it from the first books that were asked for after it began, whatever
+// is in it before. From then on nothing is added to it, and only the figures change.
+type CloseAll struct {
+	// Positions are in the order in which they are closed: the short ones first, and among
+	// those of one side the ones without orders of their own.
+	Positions []SweepPosition
+	// More is how many open positions there were above MaxCloses.
+	More int
+}
+
+// SweepPosition is one position of a CloseAll.
+type SweepPosition struct {
+	trade.Position
+	// Orders are its own open orders. Each is cancelled before the position is closed. One
+	// that has ended since is still listed, and nothing is sent for it.
+	Orders []trade.OrderRow
+	// Closed is true once the position is flat. Its orders are cancelled all the same, since
+	// they could open a new one.
+	Closed bool
+	// Stays is why the position is left as it is, with its orders, or "". It can change while
+	// the review is open.
+	Stays string
+	// Changes counts how often the position turned around, or moved to those that stay or
+	// back. The trader has to look at it again after each.
+	Changes int
+}
+
+// Sent reports whether anything is sent for the position.
+func (p SweepPosition) Sent() bool {
+	return p.Stays == "" && (!p.Closed || slices.ContainsFunc(p.Orders, func(o trade.OrderRow) bool { return !o.Status.Ended() }))
 }
 
 // Close closes a whole position at the market. The server reads the position and
@@ -89,10 +127,20 @@ type StopStrategy struct {
 
 // Guard is how long the review of a request has to be on screen before it can be confirmed.
 func Guard(request Request) time.Duration {
-	if _, all := request.(CancelAll); all {
+	if sweeps(request) {
 		return SweepGuardTime
 	}
 	return GuardTime
+}
+
+// sweeps reports whether a request is about many orders or positions, each with requests of
+// its own.
+func sweeps(request Request) bool {
+	switch request.(type) {
+	case CancelAll, CloseAll:
+		return true
+	}
+	return false
 }
 
 // ModeOf is the mode in which a request takes effect. A run of a strategy has its
@@ -123,6 +171,7 @@ func (Modify) request()        {}
 func (Cancel) request()        {}
 func (CancelAll) request()     {}
 func (Close) request()         {}
+func (CloseAll) request()      {}
 func (PlaceBasket) request()   {}
 func (PlaceSplit) request()    {}
 func (PlaceGTT) request()      {}
@@ -145,6 +194,12 @@ func Contracts(request Request) []market.Ref {
 		refs := make([]market.Ref, len(r.Orders))
 		for i, o := range r.Orders {
 			refs[i] = o.Ref
+		}
+		return refs
+	case CloseAll:
+		refs := make([]market.Ref, len(r.Positions))
+		for i, p := range r.Positions {
+			refs[i] = p.Ref
 		}
 		return refs
 	case Close:

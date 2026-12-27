@@ -203,9 +203,9 @@ type sentRequest struct {
 	run       trade.StrategyResult
 	wasRun    int64 // the run of the strategy before the request
 
-	sweep  *sweep       // of a CancelAll, whose own report this is
-	parent *sentRequest // the CancelAll that this is one cancel of, or nil
-	cut    bool         // a CancelAll that the last program did not finish
+	sweep  *sweep       // of a CancelAll or a CloseAll, whose own report this is
+	parent *sentRequest // the one of these that this was sent for, or nil
+	cut    bool         // one of these that the last program did not finish
 
 	// What was open on the contract when a book was first read after the position was
 	// closed, and still is. nil until then.

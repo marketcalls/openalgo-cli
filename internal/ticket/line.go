@@ -22,6 +22,8 @@ func line(request Request, s *desk.Snapshot) string {
 		return fmt.Sprintf("cancel order %s, %s %s %s", r.Order.ID, r.Order.Side, r.Order.Quantity, r.Order.Name())
 	case CancelAll:
 		return cancelAllLine(r)
+	case CloseAll:
+		return closeAllLine(r)
 	case Close:
 		return strings.TrimSpace(fmt.Sprintf("close %s %s", r.Position.Name(), r.Position.Product))
 	case PlaceBasket:

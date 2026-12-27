@@ -175,20 +175,30 @@ const (
 	// WarnStopsGo (must accept, for cancelling all): some of the orders are stops of open
 	// positions, which have none then.
 	WarnStopsGo WarningKind = "stops_go"
-	// WarnStrategies (warning, for cancelling all): strategies are running. Their orders
-	// can be in the list, and they can send new ones.
+	// WarnStrategies (warning for cancelling all, must accept for closing all): strategies
+	// are running. Their orders can be in the list, and they can send new ones: an exit that
+	// comes after its position was closed opens another.
 	WarnStrategies WarningKind = "strategies"
-	// WarnAppeared (warning, for cancelling all): orders that came after the list was made
-	// stay open.
+	// WarnAppeared (warning, for cancelling or closing all): what came after the list was
+	// made stays open.
 	WarnAppeared WarningKind = "appeared"
-	// WarnMore (warning, for cancelling all): there are more open orders than one list
-	// holds, or some that cannot be cancelled from here.
+	// WarnMore (warning, for cancelling or closing all): there is more than one list holds,
+	// or something that cannot be cancelled or closed from here.
 	WarnMore WarningKind = "more"
-	// WarnNotRead (warning, for cancelling all): the positions, the standing orders or the
-	// strategies could not be read, so what they would say is not known.
+	// WarnNotRead (warning, for cancelling or closing all): the positions, the standing
+	// orders or the strategies could not be read, so what they would say is not known.
 	WarnNotRead WarningKind = "not_read"
 	// WarnStanding (note, for cancelling all): standing orders stay.
 	WarnStanding WarningKind = "standing"
+	// WarnGap (warning, for closing all): positions have open orders of their own, which are
+	// cancelled first.
+	WarnGap WarningKind = "gap"
+	// WarnOthersOpen (warning, for closing all): open orders on other contracts stay, and can
+	// open a new position.
+	WarnOthersOpen WarningKind = "others_open"
+	// WarnEmptyBook (warning, for closing all): the order book lists nothing at all, which
+	// many brokers also answer when it could not be read.
+	WarnEmptyBook WarningKind = "empty_book"
 	// WarnSellAll (must accept, for closing a coin): it sells the whole free balance.
 	WarnSellAll WarningKind = "sell_all"
 	// WarnApproval (must accept, for a new order): the server kept an earlier one for

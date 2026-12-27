@@ -39,7 +39,7 @@ func (e *engine) deliver(r *sentRequest) {
 	a := answer{OrderResult: trade.OrderResult{Outcome: trade.OutcomeNotSent, Message: problem, SentAt: time.Now(), EndedAt: time.Now()}}
 	if problem == "" {
 		if r.parent != nil {
-			e.hold(func() { r.parent.sweep.leftAt = time.Now() })
+			e.hold(func() { r.parent.sweep.leaves(r.Request, time.Now()) })
 		}
 		a = e.send(r.Request, r.Mode)
 	}
@@ -61,7 +61,7 @@ func (e *engine) deliver(r *sentRequest) {
 	e.publish()
 	e.mu.Unlock()
 
-	if r.parent == nil { // a CancelAll reads the books itself
+	if r.parent == nil { // a CancelAll and a CloseAll read the books themselves
 		e.cfg.Desk.Refresh(topics(r.Request))
 	}
 	_ = e.save()

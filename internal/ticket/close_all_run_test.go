@@ -1,0 +1,1324 @@
+package ticket
+
+import (
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/marketcalls/openalgo-cli/internal/desk"
+	"github.com/marketcalls/openalgo-cli/internal/fakeoa"
+	"github.com/marketcalls/openalgo-cli/internal/market"
+	"github.com/marketcalls/openalgo-cli/internal/trade"
+	"github.com/shopspring/decimal"
+)
+
+// closes lists the contracts of the full closes that reached OpenAlgo, in their order.
+func (b *bench) closes() []string {
+	var list []string
+	for _, r := range b.server.Requests("/placesmartorder") {
+		list = append(list, fmt.Sprint(r.Body["exchange"], " ", r.Body["symbol"]))
+	}
+	return list
+}
+
+// line is what became of one position.
+func (b *bench) line(r Report, ref market.Ref) SweepLine {
+	b.Helper()
+	for _, l := range r.Lines {
+		if l.Position.Ref == ref {
+			return l
+		}
+	}
+	b.Fatalf("%s has no line: %+v", ref.Symbol, r.Lines)
+	return SweepLine{}
+}
+
+// holds is what is really held of a contract.
+func (b *bench) holds(ref market.Ref, product market.Product, want string) {
+	b.Helper()
+	if got := b.server.Position(b.server.Mode(), ref, product).Quantity; !got.Equal(d(want)) {
+		b.Errorf("held are %s of %s, want %s", got, ref.Symbol, want)
+	}
+}
+
+func (b *bench) confirm(id uint64) {
+	b.Helper()
+	if err := b.tickets.Confirm(id); err != nil {
+		b.Fatalf("Confirm: %v", err)
+	}
+	synctest.Wait()
+}
+
+func TestCloseAllClosesOneAfterTheOther(t *testing.T) {
+	for _, mode := range []trade.Mode{trade.ModeLive, trade.ModeSandbox} {
+		t.Run(string(mode), func(t *testing.T) {
+			onTwoExchanges(t, options{mode: mode}, func(b *bench) {
+				b.hold(longCall, longShare, longTwin, shortPut)
+				stop := b.leave(callStop)
+				id := b.closeAll()
+				if r := b.report(id); r.State != Sending || r.Line != "close all 4 positions" || len(r.Lines) != 4 || len(b.tickets.Snapshot().Reports) != 1 || !b.tickets.Snapshot().Waiting() {
+					t.Errorf("at first the report is %+v", r)
+				}
+				r := b.over(id, 30*time.Second)
+				if r.State != Accepted || r.Text != "All 4 are closed." || r.Mode != mode {
+					t.Errorf("at the end it is %+v", r)
+				}
+				if got, want := b.closes(), namesFor(put, stock, twin, contract); !slices.Equal(got, want) {
+					t.Errorf("closed were %v, want %v", got, want)
+				}
+				if got := b.cancels(); !slices.Equal(got, stop) {
+					t.Errorf("cancelled were %v, want %v", got, stop)
+				}
+				requests := b.server.Requests("/placesmartorder")
+				for i := range len(requests) - 1 {
+					if gap := requests[i+1].At.Sub(requests[i].At); gap < closeGap {
+						t.Errorf("a close came %s after the one before", gap)
+					}
+				}
+				if !requests[3].At.After(b.server.Requests("/cancelorder")[0].Handled) {
+					t.Error("the position was closed before its stop was cancelled")
+				}
+				if left := b.server.Positions(mode); len(left) != 0 {
+					t.Errorf("held are still %+v", left)
+				}
+				b.requests("/closeposition", 0)
+				b.requests("/cancelallorder", 0)
+				b.requests("/placeorder", 1) // the stop
+				if len(b.tickets.Snapshot().Reports) != 1 || len(b.journal.list()) != 0 {
+					t.Errorf("reports %+v, journal %+v", b.tickets.Snapshot().Reports, b.journal.list())
+				}
+				b.wait(LookFor)
+				b.requests("/placesmartorder", 4)
+			})
+		})
+	}
+}
+
+// OpenAlgo works out a full close from a position book that can be old, so it must not be
+// sent before the fill of a stop shows there.
+func TestCloseAllWhenItsOwnOrderFills(t *testing.T) {
+	for _, behind := range []time.Duration{0, time.Second, 5 * time.Second, 15 * time.Second} {
+		for name, tt := range map[string]struct {
+			part  string
+			after time.Duration // after Enter; the cancel works after 4 seconds
+			hides bool
+		}{
+			"all, before its cancel":  {"", 0, false},
+			"all, after its cancel":   {"", 2 * time.Second, false},
+			"part, before its cancel": {"65", 0, false},
+			"part, after its cancel":  {"65", 2 * time.Second, false},
+			"part, and nobody says":   {"65", 0, true},
+		} {
+			t.Run(fmt.Sprintf("%s, a book that is %s old", name, behind), func(t *testing.T) {
+				if tt.hides && behind > time.Second {
+					t.Skip("nothing at all shows this fill in time")
+				}
+				onBench(t, options{}, func(b *bench) {
+					b.hold(longCall)
+					stop := b.leave(callStop)[0]
+					b.wait(behind)
+					b.server.Behave(func(h *fakeoa.Behavior) {
+						h.BookDelay, h.HideFilled = behind, tt.hides
+						if tt.after > 0 {
+							h.CancelDelay = 4 * time.Second
+						}
+					})
+					id := b.readyToClose()
+					fill := func() {
+						if tt.part == "" {
+							b.fills(stop)
+						} else {
+							b.server.FillPart(trade.ModeLive, stop, tt.part)
+						}
+						b.server.CacheBook()
+					}
+					if tt.after > 0 {
+						time.AfterFunc(tt.after, fill)
+						b.confirm(id)
+					} else {
+						fill()
+						b.confirm(id)
+					}
+					r := b.over(id, 45*time.Second)
+					l := b.line(r, contract)
+					switch {
+					case behind > endFor && tt.part == "":
+						b.holds(contract, market.ProductNRML, "0")
+						if l.End != SweepUnknown || !strings.Contains(l.Reason, "the position book does not show it") || len(b.closes()) != 0 {
+							t.Errorf("got %+v and %v", l, b.closes())
+						}
+					case behind > endFor:
+						b.holds(contract, market.ProductNRML, "65")
+						if l.End != SweepUnknown || !l.Stop || len(b.closes()) != 0 {
+							t.Errorf("got %+v and %v", l, b.closes())
+						}
+					case tt.part == "":
+						b.holds(contract, market.ProductNRML, "0")
+						if l.End != SweepBefore || l.Reason != "its own order closed it" || r.State != Accepted || len(b.closes()) != 0 {
+							t.Errorf("got %+v and %v", r, b.closes())
+						}
+					default:
+						b.holds(contract, market.ProductNRML, "0")
+						if l.End != SweepClosed || r.State != Accepted || len(b.closes()) != 1 {
+							t.Errorf("got %+v and %v", r, b.closes())
+						}
+					}
+				})
+			})
+		}
+	}
+}
+
+// What the position book says is not always the newest, and not always the truth.
+func TestCloseAllReadsThePositionBookWithCare(t *testing.T) {
+	// OpenAlgo has kept its position book from a moment before the fill showed.
+	t.Run("the book that OpenAlgo has kept", func(t *testing.T) {
+		onBench(t, options{}, func(b *bench) {
+			b.hold(longCall)
+			stop := b.leave(callStop)[0]
+			b.server.Behave(func(h *fakeoa.Behavior) { h.BookDelay = 4 * time.Second })
+			b.wait(5 * time.Second)
+			id := b.readyToClose()
+			b.server.FillPart(trade.ModeLive, stop, "65")
+			filled := time.Now()
+			b.confirm(id)
+			time.AfterFunc(3900*time.Millisecond, b.server.CacheBook)
+			if l := b.line(b.over(id, time.Minute), contract); l.End != SweepClosed {
+				t.Errorf("got %+v", l)
+			}
+			b.holds(contract, market.ProductNRML, "0")
+			if at := b.server.Requests("/placesmartorder")[0].At.Sub(filled); at < 4*time.Second+settleTime {
+				t.Errorf("the close left %s after the fill", at)
+			}
+		})
+	})
+	// It has the first part of the fills for some seconds, and then all of them.
+	t.Run("a part of the fills", func(t *testing.T) {
+		onBench(t, options{}, func(b *bench) {
+			b.hold(longCall)
+			stop := b.leave(callStop)[0]
+			b.server.Behave(func(h *fakeoa.Behavior) { h.BookDelay = 6 * time.Second })
+			b.wait(7 * time.Second)
+			id := b.readyToClose()
+			b.server.FillPart(trade.ModeLive, stop, "1")
+			b.wait(3500 * time.Millisecond)
+			b.server.FillPart(trade.ModeLive, stop, "64")
+			b.confirm(id)
+			if l := b.line(b.over(id, time.Minute), contract); l.End != SweepClosed {
+				t.Errorf("got %+v", l)
+			}
+			b.holds(contract, market.ProductNRML, "0")
+		})
+	})
+	// An empty answer in between says nothing, also when it comes more than once.
+	t.Run("empty answers", func(t *testing.T) {
+		onBench(t, options{}, func(b *bench) {
+			b.hold(longCall, longShare)
+			stop := b.leave(callStop)[0]
+			b.server.Behave(func(h *fakeoa.Behavior) { h.BookDelay = 6 * time.Second })
+			b.wait(7 * time.Second)
+			id := b.readyToClose()
+			b.server.FillPart(trade.ModeLive, stop, "65")
+			b.confirm(id)
+			b.server.Inject("/positionbook", slices.Repeat([]fakeoa.Fault{{Status: 200, Body: `{"status":"success","mode":"live","data":[]}`}}, 14)...)
+			if l := b.line(b.over(id, time.Minute), contract); l.End != SweepClosed {
+				t.Errorf("got %+v", l)
+			}
+			b.holds(contract, market.ProductNRML, "0")
+		})
+	})
+	// Only this one was held, and the broker leaves flat rows out. The order book and two
+	// empty position books agree.
+	t.Run("nothing is left at all", func(t *testing.T) {
+		onBench(t, options{}, func(b *bench) {
+			b.hold(longCall)
+			stop := b.leave(callStop)[0]
+			b.server.Behave(func(h *fakeoa.Behavior) { h.HideFlatRows = true })
+			id := b.readyToClose()
+			b.fills(stop)
+			b.confirm(id)
+			if l := b.line(b.over(id, time.Minute), contract); l.End != SweepBefore || l.Reason != "its own order closed it" {
+				t.Errorf("got %+v", l)
+			}
+			b.requests("/placesmartorder", 0)
+		})
+	})
+}
+
+// As long as an order may still work, the position is not closed, and the others are.
+func TestCloseAllKeepsWhatCannotBeCancelled(t *testing.T) {
+	for name, tt := range map[string]struct {
+		setUp  func(b *bench)
+		reason string
+		end    SweepEnd
+		works  bool
+	}{
+		"the cancel is refused": {func(b *bench) { b.server.Inject("/cancelorder", fakeoa.RateLimited()) }, "Rate limit exceeded", SweepKept, true},
+		"the cancel is refused and the order book is silent": {func(b *bench) {
+			b.server.Inject("/cancelorder", fakeoa.RateLimited())
+			b.server.Refuse("/orderbook", 500, "no")
+		}, "slow down your requests. No order book has shown its order since, so it was not closed. Look at both", SweepUnknown, true},
+		"the cancel is ignored": {func(b *bench) {
+			b.server.Behave(func(h *fakeoa.Behavior) { h.IgnoreCancels = true })
+		}, "OpenAlgo accepted the cancel of its order, and it may still arrive. Look at the order", SweepKept, true},
+		// Its stop was seen after the answer, and one empty answer does not take that back.
+		"the cancel is ignored and the order book is empty at the end": {func(b *bench) {
+			b.server.Behave(func(h *fakeoa.Behavior) { h.IgnoreCancels = true })
+			time.AfterFunc(8*time.Second, func() { b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = true }) })
+		}, "OpenAlgo accepted the cancel of its order, and it may still arrive. Look at the order", SweepKept, true},
+		"the request is lost": {func(b *bench) { b.server.Inject("/cancelorder", fakeoa.LostRequest()) },
+			"it is not known whether the cancel of its order arrives, and it may still do so. Look at the order", SweepKept, true},
+		"nothing is known at all": {func(b *bench) {
+			b.server.Inject("/cancelorder", fakeoa.LostReply())
+			b.server.Refuse("/orderbook", 500, "no")
+		}, "it is not known whether its order was cancelled, so it was not closed. Look at both", SweepUnknown, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBench(t, options{}, func(b *bench) {
+				b.hold(longCall, longShare)
+				stop := b.leave(callStop)[0]
+				id := b.readyToClose()
+				b.server.Inject("/placesmartorder", fakeoa.Fault{})
+				b.confirm(id)
+				tt.setUp(b)
+				r := b.over(id, time.Minute)
+				if l := b.line(r, contract); l.End != tt.end || !strings.Contains(l.Reason, tt.reason) || l.Stop == strings.Contains(name, "empty at the end") {
+					t.Errorf("got %+v", l)
+				}
+				if got := b.closes(); !slices.Equal(got, namesFor(stock)) {
+					t.Errorf("closed were %v", got)
+				}
+				if b.working(stop) != tt.works {
+					t.Errorf("the stop works: %t", !tt.works)
+				}
+				b.holds(contract, market.ProductNRML, "130")
+				b.wait(LookFor)
+				b.requests("/cancelorder", 1)
+				b.requests("/placesmartorder", 1)
+			})
+		})
+	}
+}
+
+// With two orders, the second one stays when the first cannot be cancelled.
+func TestCloseAllStopsAtTheFirstRefusedCancel(t *testing.T) {
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall)
+		ids := b.leave(callStop, callGoal)
+		id := b.readyToClose()
+		b.server.Inject("/cancelorder", fakeoa.RateLimited())
+		b.confirm(id)
+		r := b.over(id, time.Minute)
+		if l := b.line(r, contract); l.End != SweepKept || !l.Stop || r.State != NotSent {
+			t.Errorf("got %+v", r)
+		}
+		if got := b.cancels(); !slices.Equal(got, ids[1:]) || !b.working(ids[0]) || !b.working(ids[1]) {
+			t.Errorf("cancelled were %v of %v", got, ids)
+		}
+		b.requests("/placesmartorder", 0)
+	})
+	// The goal is gone by then, and the stop is not.
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall)
+		ids := b.leave(callStop, callGoal)
+		id := b.readyToClose()
+		b.server.Inject("/cancelorder", fakeoa.Fault{}, fakeoa.RateLimited())
+		b.confirm(id)
+		r := b.over(id, time.Minute)
+		if l := b.line(r, contract); l.End != SweepKept || !l.Stop || !b.working(ids[0]) || b.working(ids[1]) {
+			t.Errorf("got %+v", r)
+		}
+		b.requests("/placesmartorder", 0)
+	})
+}
+
+// The trader has confirmed the close, and its stop is gone, so books that cannot be read do
+// not keep it back.
+func TestCloseAllGoesOnBlind(t *testing.T) {
+	for name, tt := range map[string]struct {
+		setUp func(b *bench)
+		end   SweepEnd
+		text  string
+	}{
+		"the order book cannot be read": {func(b *bench) { b.server.Refuse("/orderbook", 500, "no") }, SweepLook, "it could not be seen whether its order has ended: look at it"},
+		"no book can be read": {func(b *bench) {
+			b.server.Refuse("/orderbook", 500, "no")
+			b.server.Refuse("/positionbook", 500, "no")
+			b.desk.show(func(s *desk.Snapshot) { s.Server.ModeAt = time.Now() })
+		}, SweepUnknown, "its close was accepted, and the books do not show what became of it. Look at the position"},
+		"the order book answers very late": {func(b *bench) {
+			b.server.Inject("/orderbook", slices.Repeat([]fakeoa.Fault{{Hold: 6 * time.Second, Ignore: true, Drop: true}}, 20)...)
+		}, SweepLook, "it could not be seen whether its order has ended: look at it"},
+		"the order book is empty": {func(b *bench) {
+			b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = true })
+		}, SweepLook, "it could not be seen whether its order has ended: look at it"},
+		"the order book comes back after the close": {func(b *bench) {
+			b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = true })
+			time.AfterFunc(12*time.Second, func() { b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = false }) })
+		}, SweepClosed, ""},
+		"the position book is empty": {func(b *bench) {
+			row := fakeoa.Fault{Status: 200, Body: `{"status":"success","mode":"live","data":[]}`}
+			b.server.Inject("/positionbook", slices.Repeat([]fakeoa.Fault{row}, 10)...)
+		}, SweepClosed, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBench(t, options{}, func(b *bench) {
+				b.hold(longCall)
+				b.leave(callStop)
+				id := b.readyToClose()
+				b.server.Inject("/cancelorder", fakeoa.Fault{Delay: 100 * time.Millisecond})
+				b.confirm(id)
+				tt.setUp(b)
+				r := b.over(id, time.Minute)
+				b.holds(contract, market.ProductNRML, "0")
+				if got := b.closes(); len(got) != 1 {
+					t.Fatalf("closed were %v: %+v", got, r)
+				}
+				if took := b.server.Requests("/placesmartorder")[0].At.Sub(b.server.Requests("/cancelorder")[0].At); took > endFor+time.Second {
+					t.Errorf("it was without its stop for %s", took)
+				}
+				if l := b.line(r, contract); l.End != tt.end || !strings.Contains(l.Reason, tt.text) {
+					t.Errorf("got %+v", l)
+				}
+			})
+		})
+	}
+}
+
+// Its stop was filled after all, and only the position book says what is held then.
+func TestCloseAllWhenAStopFillsAfterABlindClose(t *testing.T) {
+	for name, tt := range map[string]struct {
+		after time.Duration
+		held  string
+		end   SweepEnd
+	}{
+		"before the close": {5 * time.Second, "0", SweepBefore},
+		"after the close":  {10800 * time.Millisecond, "-130", SweepUnknown},
+		// Its close is refused then.
+		"before a close that is refused": {5 * time.Second, "0", SweepBefore},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBench(t, options{}, func(b *bench) {
+				b.hold(longCall)
+				stop := b.leave(callStop)[0]
+				id := b.readyToClose()
+				b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders, h.IgnoreCancels = true, true })
+				if strings.Contains(name, "refused") {
+					b.server.Inject("/placesmartorder", fakeoa.RateLimited())
+				}
+				b.confirm(id)
+				time.AfterFunc(tt.after, func() { b.fills(stop) })
+				time.AfterFunc(11*time.Second, func() { b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = false }) })
+				r := b.over(id, time.Minute)
+				b.holds(contract, market.ProductNRML, tt.held)
+				if l := b.line(r, contract); l.End != tt.end || tt.end == SweepUnknown && l.Reason != "one of its orders was filled at about the same time as its close. Look at the position" {
+					t.Errorf("got %+v", l)
+				}
+			})
+		})
+	}
+}
+
+// A position book from before the fill of the stop shows no position, and it is not the truth.
+func TestCloseAllCountsWhatItsOrdersTraded(t *testing.T) {
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall)
+		stop := b.leave(callStop)[0]
+		b.server.Behave(func(h *fakeoa.Behavior) { h.BookDelay = 3 * time.Second })
+		b.wait(4 * time.Second)
+		id := b.readyToClose()
+		b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders, h.IgnoreCancels = true, true })
+		b.confirm(id)
+		time.AfterFunc(11*time.Second, func() { b.fills(stop) })
+		time.AfterFunc(11500*time.Millisecond, func() { b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = false }) })
+		r := b.over(id, time.Minute)
+		b.holds(contract, market.ProductNRML, "-130")
+		if l := b.line(r, contract); l.End != SweepUnknown {
+			t.Errorf("got %+v", l)
+		}
+	})
+}
+
+// No book of the old mode can be read any more, so nobody knows whether the stop is gone.
+func TestCloseAllDoesNotSayMoreThanItKnows(t *testing.T) {
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall)
+		b.leave(callStop)
+		id := b.readyToClose()
+		b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay, h.Shapes.BlankOrders = 15*time.Second, true })
+		b.confirm(id)
+		b.wait(500 * time.Millisecond)
+		b.server.SetMode(trade.ModeSandbox)
+		r := b.over(id, time.Minute)
+		if l := b.line(r, contract); l.End != SweepUnknown || !l.Stop || !strings.HasPrefix(l.Reason, "OpenAlgo changed its mode") {
+			t.Errorf("got %+v", l)
+		}
+		if r.Text != "1 MAY BE OPEN WITHOUT ITS STOP: "+contract.Symbol+"." || r.State != Unknown {
+			t.Errorf("got %q in the state %d", r.Text, r.State)
+		}
+		b.requests("/placesmartorder", 0)
+	})
+}
+
+// OpenAlgo finds nothing when the broker answers it with an empty book too. That is not a
+// closed position.
+func TestCloseAllWhenOpenAlgoFindsNothing(t *testing.T) {
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall)
+		b.leave(callStop)
+		id := b.readyToClose()
+		b.server.Behave(func(h *fakeoa.Behavior) { h.EmptyBook = true })
+		b.confirm(id)
+		r := b.over(id, time.Minute)
+		b.holds(contract, market.ProductNRML, "130")
+		if l := b.line(r, contract); l.End != SweepUnknown || !l.Stop || l.Reason != "OpenAlgo found nothing to close. Look at your broker" || r.State != Unknown {
+			t.Errorf("got %+v", r)
+		}
+		b.requests("/placesmartorder", 1)
+	})
+	for _, isError := range []bool{false, true} {
+		onBench(t, options{}, func(b *bench) {
+			b.hold(longCall, longShare)
+			b.leave(callStop)
+			b.server.Behave(func(h *fakeoa.Behavior) { h.FlatIsError = isError })
+			id := b.readyToClose()
+			b.confirm(id)
+			// Another program is faster.
+			b.server.TradeElsewhere(trade.ModeLive, contract, market.ProductNRML, trade.Sell, "130")
+			r := b.over(id, time.Minute)
+			b.holds(contract, market.ProductNRML, "0")
+			if l := b.line(r, contract); l.End != SweepBefore || r.State != Accepted || r.Text != "1 closed. 1 was closed before." {
+				t.Errorf("got %+v", r)
+			}
+			if len(b.cancels()) != 1 {
+				t.Error("its stop is left, which can open a new position")
+			}
+		})
+	}
+}
+
+// The row is flat by the time of the close. The side of the close is still the one that takes
+// away from what was held, since an order without an answer is looked for by it.
+func TestCloseAllKeepsTheSideOfAClose(t *testing.T) {
+	onBench(t, options{}, func(b *bench) {
+		b.hold(shortPut)
+		b.leave(putStop)
+		id := b.readyToClose()
+		b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 3 * time.Second })
+		b.confirm(id)
+		b.server.TradeElsewhere(trade.ModeLive, put, market.ProductNRML, trade.Buy, "65")
+		b.over(id, time.Minute)
+		if got := b.server.Requests("/placesmartorder"); len(got) != 1 || got[0].Body["action"] != "BUY" {
+			t.Errorf("got %+v", got)
+		}
+	})
+}
+
+// Once a close is refused, no more stops are given up on that exchange and product.
+func TestCloseAllWhenTheMarketTakesNoClose(t *testing.T) {
+	for name, tt := range map[string]struct {
+		setUp  func(b *bench)
+		reason string
+	}{
+		"by the answer": {func(b *bench) {
+			b.server.Inject("/placesmartorder", fakeoa.Fault{Status: 400, Body: `{"status":"error","message":"not after 15:15"}`, Ignore: true})
+		}, "not after 15:15"},
+		"by the order book":  {func(b *bench) { b.server.Plan(fakeoa.Plan{Delay: 2 * time.Second, Reject: "not after 15:15"}) }, "the broker rejected its close"},
+		"by an error answer": {func(b *bench) { b.server.Inject("/placesmartorder", refusedBy("not after 15:15", false)) }, "its close was most probably not placed: not after 15:15"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBench(t, options{}, func(b *bench) {
+				b.hold(shortPut, longShare, longCall)
+				ids := b.leave(putStop, callStop)
+				id := b.readyToClose()
+				tt.setUp(b)
+				b.confirm(id)
+				r := b.over(id, time.Minute)
+				if l := b.line(r, put); l.End != SweepBare || !l.Stop || !strings.Contains(l.Reason, tt.reason) {
+					t.Errorf("the put: %+v", l)
+				}
+				if l := b.line(r, stock); l.End != SweepClosed {
+					t.Errorf("the share: %+v", l)
+				}
+				if l := b.line(r, contract); l.End != SweepKept || !l.Stop || l.Reason != "the close of "+put.Symbol+" was refused on the same exchange and product" {
+					t.Errorf("the call: %+v", l)
+				}
+				if got := b.cancels(); !slices.Equal(got, ids[:1]) || !b.working(ids[1]) {
+					t.Errorf("cancelled were %v of %v", got, ids)
+				}
+				if !strings.HasPrefix(r.Text, "1 IS OPEN WITHOUT ITS STOP: "+put.Symbol+".") || r.State != Partly {
+					t.Errorf("got %q in the state %d", r.Text, r.State)
+				}
+				b.holds(put, market.ProductNRML, "-65")
+				b.holds(contract, market.ProductNRML, "130")
+				b.wait(LookFor)
+				b.requests("/placesmartorder", 2)
+			})
+		})
+	}
+}
+
+// An unknown close is never sent again, and holds back only its own contract.
+func TestCloseAllWithAnUnknownClose(t *testing.T) {
+	for name, tt := range map[string]struct {
+		fault fakeoa.Fault
+		held  string
+	}{
+		"the reply is lost":   {fakeoa.LostReply(), "0"},
+		"the request is lost": {fakeoa.LostRequest(), "40"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onTwoExchanges(t, options{}, func(b *bench) {
+				b.hold(longShare, longTwin)
+				id := b.readyToClose()
+				b.server.Inject("/placesmartorder", tt.fault)
+				b.confirm(id)
+				r := b.over(id, time.Minute)
+				if l := b.line(r, stock); l.End != SweepUnknown || l.Reason == "" || r.State != Unknown || !strings.HasPrefix(r.Text, "1 UNKNOWN: ABC") {
+					t.Errorf("got %+v", r)
+				}
+				if l := b.line(r, twin); l.End != SweepClosed {
+					t.Errorf("got %+v", l)
+				}
+				b.holds(stock, market.ProductMIS, tt.held)
+				if len(b.journal.list()) == 0 {
+					t.Error("the journal has forgotten it")
+				}
+				b.tickets.Review(Close{held(stock, market.ProductMIS, "40")})
+				b.wait(time.Second)
+				if now := b.review(); now.State != Blocked || tt.held != "0" && !strings.Contains(now.Problems[0].Text, "an earlier request") {
+					t.Errorf("c is %+v", now)
+				}
+				b.wait(LookFor)
+				b.requests("/placesmartorder", 2)
+			})
+		})
+	}
+}
+
+// What has changed since Enter counts, and not the review.
+func TestCloseAllLooksAgainBeforeEveryLine(t *testing.T) {
+	for name, tt := range map[string]struct {
+		change  func(b *bench)
+		end     SweepEnd
+		reason  string
+		held    string
+		cancels int
+		closes  int
+	}{
+		"an order was added": {func(b *bench) { b.leave(callGoal) }, SweepKept, "an order was added to it since", "130", 0, 1},
+		"it is larger": {func(b *bench) {
+			b.server.TradeElsewhere(trade.ModeLive, contract, market.ProductNRML, trade.Buy, "65")
+		}, SweepClosed, "", "0", 1, 2},
+		"it has turned around": {func(b *bench) {
+			b.server.TradeElsewhere(trade.ModeLive, contract, market.ProductNRML, trade.Sell, "195")
+		}, SweepClosed, "", "0", 1, 2},
+		"it was closed elsewhere": {func(b *bench) {
+			b.server.TradeElsewhere(trade.ModeLive, contract, market.ProductNRML, trade.Sell, "130")
+		}, SweepBefore, "", "0", 1, 2},
+		"the market has closed": {func(b *bench) {
+			b.desk.show(func(s *desk.Snapshot) { s.Markets = map[string]market.MarketState{"NFO": market.MarketClosed} })
+		}, SweepKept, "the market is closed", "130", 0, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBench(t, options{}, func(b *bench) {
+				b.hold(longShare, longCall)
+				b.leave(callStop)
+				id := b.readyToClose()
+				b.server.Inject("/placesmartorder", fakeoa.Slow(5*time.Second))
+				b.confirm(id)
+				tt.change(b)
+				r := b.over(id, time.Minute)
+				if l := b.line(r, contract); l.End != tt.end || l.Reason != tt.reason {
+					t.Errorf("got %+v", l)
+				}
+				b.holds(contract, market.ProductNRML, tt.held)
+				b.requests("/cancelorder", tt.cancels)
+				b.requests("/placesmartorder", tt.closes)
+			})
+		})
+	}
+	// Without orders of its own there is nothing to cancel, and nothing is sent.
+	onTwoExchanges(t, options{}, func(b *bench) {
+		b.hold(longShare, longTwin)
+		id := b.readyToClose()
+		b.server.Inject("/placesmartorder", fakeoa.Slow(5*time.Second))
+		b.confirm(id)
+		b.server.TradeElsewhere(trade.ModeLive, twin, market.ProductMIS, trade.Sell, "10")
+		r := b.over(id, time.Minute)
+		if l := b.line(r, twin); l.End != SweepBefore || r.State != Accepted {
+			t.Errorf("got %+v", r)
+		}
+		b.requests("/placesmartorder", 1)
+	})
+}
+
+// One close of the trader for a contract that has not begun yet goes first, and one for the
+// contract at hand has to wait.
+func TestCloseAllBesideACloseForOnePosition(t *testing.T) {
+	onTwoExchanges(t, options{}, func(b *bench) {
+		b.hold(longShare, longTwin, longCall)
+		b.leave(callStop)
+		id := b.readyToClose()
+		b.server.Inject("/placesmartorder", fakeoa.Slow(2500*time.Millisecond))
+		b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 4 * time.Second })
+		b.confirm(id)
+		b.wait(200 * time.Millisecond)
+		b.send(Close{held(twin, market.ProductMIS, "10")})
+		for !b.report(id).State.Ended() && len(b.cancels()) == 0 {
+			b.wait(100 * time.Millisecond)
+		}
+		b.tickets.Review(Close{held(contract, market.ProductNRML, "130")})
+		b.wait(500 * time.Millisecond)
+		if r := b.review(); r.State != Blocked || r.Problems[0].Text != "close all is working on this contract" {
+			t.Errorf("got %+v", r)
+		}
+		r := b.over(id, time.Minute)
+		if len(b.server.Positions(trade.ModeLive)) != 0 || len(b.closes()) != 3 {
+			t.Errorf("held are %+v after %v: %+v", b.server.Positions(trade.ModeLive), b.closes(), r)
+		}
+	})
+}
+
+func TestCloseAllWhenOpenAlgoRefuses(t *testing.T) {
+	onBench(t, options{}, func(b *bench) {
+		b.hold(shortPut, longShare)
+		b.hold(buying(on(contract, market.ProductMIS, "65")))
+		id := b.readyToClose()
+		b.server.Inject("/placesmartorder", fakeoa.RateLimited())
+		b.confirm(id)
+		r := b.over(id, time.Minute)
+		if l := b.line(r, put); l.End != SweepStillOpen || l.Stop || !strings.Contains(l.Reason, "Rate limit") || !l.Private || r.State != Partly {
+			t.Errorf("got %+v", r)
+		}
+		requests := b.server.Requests("/placesmartorder")
+		if len(requests) != 3 {
+			t.Fatalf("closed were %v", b.closes())
+		}
+		for i := range 2 {
+			if gap := requests[i+1].At.Sub(requests[i].At); gap < slowGap {
+				t.Errorf("a close came %s after the one before", gap)
+			}
+		}
+	})
+}
+
+func TestCloseAllWithApprovals(t *testing.T) {
+	t.Run("live", func(t *testing.T) {
+		onTwoExchanges(t, options{}, func(b *bench) {
+			b.hold(shortPut, longShare, longTwin)
+			stop := b.leave(putStop)[0]
+			id := b.readyToClose()
+			b.server.SetSemiAuto(true)
+			b.confirm(id)
+			r := b.over(id, time.Minute)
+			if l := b.line(r, put); l.End != SweepKept || !l.Stop || !b.working(stop) {
+				t.Errorf("the put: %+v", l)
+			}
+			if l := b.line(r, stock); l.End != SweepQueued {
+				t.Errorf("the share: %+v", l)
+			}
+			if l := b.line(r, twin); l.End != SweepNotSent || l.Reason != "the close of ABC waits for approval in OpenAlgo, so expect the same for these" {
+				t.Errorf("the other share: %+v", l)
+			}
+			b.requests("/placesmartorder", 1)
+			if r.State != Queued {
+				t.Errorf("got %+v", r)
+			}
+		})
+	})
+	t.Run("sandbox", func(t *testing.T) {
+		onBench(t, options{mode: trade.ModeSandbox}, func(b *bench) {
+			b.hold(longCall)
+			b.leave(callStop)
+			id := b.readyToClose()
+			b.server.SetSemiAuto(true)
+			b.confirm(id)
+			r := b.over(id, time.Minute)
+			if l := b.line(r, contract); l.End != SweepBare || !l.Stop || !strings.HasPrefix(l.Reason, "its close waits for approval in OpenAlgo") {
+				t.Errorf("got %+v", l)
+			}
+			if !strings.HasPrefix(r.Text, "1 IS OPEN WITHOUT ITS STOP: "+contract.Symbol) || r.State != NotSent {
+				t.Errorf("got %q in the state %d", r.Text, r.State)
+			}
+		})
+	})
+}
+
+func TestCloseAllWhenTheModeChanges(t *testing.T) {
+	t.Run("between two lines", func(t *testing.T) {
+		onTwoExchanges(t, options{}, func(b *bench) {
+			b.hold(shortPut, longShare, longTwin)
+			id := b.readyToClose()
+			b.server.Inject("/placesmartorder", fakeoa.Slow(2*time.Second))
+			b.confirm(id)
+			b.server.SetMode(trade.ModeSandbox)
+			r := b.over(id, time.Minute)
+			for _, l := range r.Lines[1:] {
+				if l.End != SweepNotSent || l.Reason != "OpenAlgo changed its mode" {
+					t.Errorf("got %+v", l)
+				}
+			}
+			b.requests("/placesmartorder", 1)
+		})
+	})
+	t.Run("on the way", func(t *testing.T) {
+		onBench(t, options{}, func(b *bench) {
+			b.hold(shortPut, longShare)
+			id := b.readyToClose()
+			b.server.Inject("/placesmartorder", fakeoa.Fault{Hold: 300 * time.Millisecond, Status: 200, Body: `{"status":"success","mode":"analyze","orderid":"77"}`, Ignore: true})
+			b.confirm(id)
+			r := b.over(id, time.Minute)
+			if r.Text != "1 answered in SANDBOX mode, not in LIVE mode: "+put.Symbol+". 1 not sent: OpenAlgo changed its mode." {
+				t.Errorf("got %q", r.Text)
+			}
+			if r.State != WrongMode || b.line(r, put).End != SweepWrongMode || r.Result.Mode != trade.ModeSandbox || b.line(r, stock).End != SweepNotSent {
+				t.Errorf("got %+v", r)
+			}
+			b.requests("/placesmartorder", 1)
+		})
+	})
+}
+
+// At most three requests are without an answer, and a stop is not given up when its close
+// would have to wait.
+func TestCloseAllWithoutAnswers(t *testing.T) {
+	onTwoExchanges(t, options{}, func(b *bench) {
+		b.hold(shortPut, longShare, longTwin, longCall)
+		b.hold(buying(on(contract, market.ProductMIS, "65")), buying(on(put, market.ProductMIS, "65")))
+		b.leave(callStop)
+		id := b.readyToClose()
+		for range 6 {
+			b.server.Inject("/placesmartorder", fakeoa.Fault{Hold: 20 * time.Second, Ignore: true, Drop: true})
+		}
+		b.confirm(id)
+		b.wait(15 * time.Second)
+		b.requests("/placesmartorder", maxUnanswered)
+		b.requests("/cancelorder", 0)
+		b.over(id, 3*time.Minute)
+		requests := b.server.Requests("/placesmartorder")
+		for i := range requests {
+			if i >= maxUnanswered && requests[i].At.Sub(requests[i-maxUnanswered].At) < 20*time.Second {
+				t.Errorf("request %d left while %d others had no answer", i+1, maxUnanswered)
+			}
+		}
+	})
+}
+
+func TestCloseAllDoesNotGoOnForEver(t *testing.T) {
+	sleeps := func(b *bench, ago time.Duration) {
+		e := b.tickets.(*engine)
+		e.hold(func() {
+			for _, r := range e.sent {
+				r.Result.SentAt = r.Result.SentAt.Round(0).Add(-ago)
+				if r.sweep != nil {
+					for _, c := range r.sweep.closes {
+						c.beganAt = c.beganAt.Round(0).Add(-ago)
+					}
+				}
+			}
+		})
+	}
+	t.Run("between two lines", func(t *testing.T) {
+		onTwoExchanges(t, options{}, func(b *bench) {
+			b.hold(longShare, longTwin)
+			id := b.readyToClose()
+			b.server.Inject("/placesmartorder", fakeoa.Slow(2*time.Second))
+			b.confirm(id)
+			b.wait(time.Second)
+			sleeps(b, sweepFor+time.Second)
+			r := b.over(id, time.Minute)
+			if l := b.line(r, twin); l.End != SweepNotSent || l.Reason != "it took too long, and the prices may be somewhere else by now" || b.line(r, stock).End != SweepClosed {
+				t.Errorf("got %+v", r)
+			}
+			b.requests("/placesmartorder", 1)
+		})
+	})
+	t.Run("directly before a close", func(t *testing.T) {
+		onBench(t, options{}, func(b *bench) {
+			b.hold(longShare, longCall)
+			b.leave(callStop)
+			id := b.readyToClose()
+			b.confirm(id)
+			for len(b.cancels()) == 0 {
+				b.wait(10 * time.Millisecond)
+			}
+			b.requests("/placesmartorder", 1) // the second one waits for the time between two
+			sleeps(b, time.Hour)
+			r := b.over(id, time.Minute)
+			b.requests("/placesmartorder", 1)
+			if l := b.line(r, contract); l.End != SweepBare || !l.Stop || !strings.Contains(l.Reason, "it took too long") {
+				t.Errorf("got %+v", l)
+			}
+		})
+	})
+	// The stop is cancelled when the computer goes to sleep. An hour later the market is
+	// somewhere else, so the trader decides.
+	t.Run("in the middle of one", func(t *testing.T) {
+		onBench(t, options{}, func(b *bench) {
+			b.hold(longCall)
+			b.leave(callStop)
+			id := b.readyToClose()
+			b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 4 * time.Second })
+			b.confirm(id)
+			b.wait(2 * time.Second)
+			sleeps(b, time.Hour)
+			b.wait(3 * time.Second)
+			r := b.over(id, time.Minute)
+			b.requests("/placesmartorder", 0)
+			if l := b.line(r, contract); l.End != SweepBare && l.End != SweepKept || !strings.Contains(l.Reason, "it took too long") && !strings.Contains(l.Reason, "it may still arrive") {
+				t.Errorf("got %+v", l)
+			}
+		})
+	})
+}
+
+// A close can open nothing, so no disk keeps it back.
+func TestCloseAllWithoutTheJournal(t *testing.T) {
+	for name, tt := range map[string]struct {
+		fail error
+		slow time.Duration
+	}{
+		"a full disk": {fail: errors.New("disk full")},
+		"a dead disk": {slow: 5 * time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBench(t, options{}, func(b *bench) {
+				b.hold(shortPut, longCall, longShare)
+				b.leave(callStop)
+				id := b.readyToClose()
+				b.journal.breaks(tt.fail)
+				b.journal.takes(tt.slow)
+				b.confirm(id)
+				if r := b.over(id, time.Minute); r.State != Accepted || len(b.server.Positions(trade.ModeLive)) != 0 {
+					t.Errorf("got %+v", r)
+				}
+			})
+		})
+	}
+}
+
+func TestHaltFinishesThePositionAtHand(t *testing.T) {
+	onBench(t, options{}, func(b *bench) {
+		b.hold(shortPut, longCall)
+		ids := b.leave(putStop, callStop)
+		b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 3 * time.Second })
+		id := b.closeAll()
+		b.wait(time.Second)
+		b.requests("/placesmartorder", 0)
+		b.tickets.Halt(id)
+		r := b.over(id, time.Minute)
+		if b.line(r, put).End != SweepClosed || r.Text != "1 not sent: stopped by you. 1 closed." || r.State != Partly || !b.working(ids[1]) {
+			t.Errorf("got %+v", r)
+		}
+		b.wait(time.Minute)
+		b.requests("/placesmartorder", 1)
+		b.requests("/cancelorder", 1)
+	})
+}
+
+// The program is left with a stop gone: the position is still closed, and when that does not
+// work the text at the end says so.
+func TestTheEndOfTheProgramDuringACloseAll(t *testing.T) {
+	for name, tt := range map[string]struct {
+		setUp func(b *bench)
+		end   SweepEnd
+		state ReportState
+		text  string
+		held  string
+		left  int // in the journal
+	}{
+		"it is closed": {func(*bench) {}, SweepClosed, Partly, "1 not sent: the program ended. 1 closed.", "0", 0},
+		"its close may be refused": {func(b *bench) { b.server.Inject("/placesmartorder", refusedBy("no", false)) },
+			SweepUnknown, Unknown, "1 MAY BE OPEN WITHOUT ITS STOP: " + put.Symbol + ". 1 not sent: the program ended.", "-65", 1},
+		"its close is refused": {func(b *bench) { b.server.Inject("/placesmartorder", fakeoa.RateLimited()) }, SweepBare, NotSent, "1 IS OPEN WITHOUT ITS STOP: " + put.Symbol + ". 1 not sent: the program ended.", "-65", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBench(t, options{}, func(b *bench) {
+				b.hold(shortPut, longCall)
+				b.leave(putStop, callStop)
+				b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 3 * time.Second })
+				tt.setUp(b)
+				id := b.closeAll()
+				b.wait(time.Second)
+				if got := b.journal.list(); len(got) == 0 || !got[0].Sweep || got[0].Line != "close all 2 positions: 0 done, then at "+put.Symbol+" on NFO" {
+					t.Errorf("in the middle the journal has %+v", got)
+				}
+				b.stop()
+				r := b.report(id)
+				if l := b.line(r, put); l.End != tt.end || r.State != tt.state || r.Text != tt.text {
+					t.Errorf("got %+v", r)
+				}
+				b.holds(put, market.ProductNRML, tt.held)
+				b.requests("/placesmartorder", 1)
+				b.requests("/cancelorder", 1)
+				if got := b.journal.list(); len(got) != tt.left {
+					t.Errorf("at the end the journal has %+v", got)
+				}
+			})
+		})
+	}
+}
+
+// An order that opens a new position when it fills is named after the close.
+func TestCloseAllNamesTheOrdersThatAreLeft(t *testing.T) {
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall)
+		b.leave(callStop)
+		id := b.readyToClose()
+		b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 3 * time.Second })
+		b.confirm(id)
+		b.wait(time.Second)
+		b.leave(callGoal) // from another program
+		r := b.over(id, time.Minute)
+		if l := b.line(r, contract); l.End != SweepLook || l.Reason != "1 order on it is still open and can open a new position" || r.State != Partly {
+			t.Errorf("got %+v", r)
+		}
+	})
+}
+
+func TestReportsOfACloseAll(t *testing.T) {
+	onBench(t, options{}, func(b *bench) {
+		b.hold(shortPut, longShare)
+		id := b.readyToClose()
+		b.server.Plan(fakeoa.NeverFilled())
+		b.confirm(id)
+		b.wait(500 * time.Millisecond)
+		b.tickets.Dismiss(id)
+		b.report(id) // it cannot be dismissed while it runs
+		r := b.over(id, time.Minute)
+		if l := b.line(r, put); l.End != SweepStillOpen || l.Reason != "its close was accepted, and has not filled yet. Look at the order" || r.State != Partly {
+			t.Errorf("got %+v", r)
+		}
+		if reports := b.tickets.Snapshot().Reports; len(reports) != 1 {
+			t.Errorf("%d reports", len(reports))
+		}
+		// Later its close fills, and the line follows.
+		b.server.Finish(trade.ModeLive, b.server.Orders(trade.ModeLive)[len(b.server.Orders(trade.ModeLive))-2].ID)
+		b.wait(5 * time.Second)
+		if r = b.report(id); b.line(r, put).End != SweepClosed || r.State != Accepted {
+			t.Errorf("after it has filled: %+v", r)
+		}
+		b.tickets.Dismiss(id)
+		b.wait(time.Second)
+		e := b.tickets.(*engine)
+		e.hold(func() {
+			if len(e.sent) != 0 || len(b.tickets.Snapshot().Reports) != 0 {
+				t.Errorf("something of it is left: %+v", e.sent)
+			}
+		})
+	})
+}
+
+// A dismissed report must not open the way for a second close of the same position.
+func TestADismissedCloseAllStillKeepsACloseBack(t *testing.T) {
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longShare)
+		b.server.Behave(func(h *fakeoa.Behavior) { h.BookDelay = 6 * time.Second })
+		id := b.closeAll()
+		if r := b.over(id, time.Minute); r.State != Accepted {
+			t.Fatalf("got %+v", r)
+		}
+		b.tickets.Dismiss(id)
+		b.tickets.Review(Close{held(stock, market.ProductMIS, "40")})
+		b.wait(500 * time.Millisecond)
+		if r := b.review(); r.State != Checking {
+			t.Errorf("another close can be sent: %+v", r)
+		}
+	})
+}
+
+func TestTheModeIsNotChangedDuringACloseAll(t *testing.T) {
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall)
+		b.leave(callStop)
+		b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 5 * time.Second })
+		id := b.closeAll()
+		for !b.report(id).State.Ended() {
+			if err := b.tickets.Snapshot().SwitchRefused(b.desk.Snapshot().Server, time.Now()); !errors.Is(err, ErrSwitchSending) {
+				t.Fatalf("in the state %d: %v", b.report(id).State, err)
+			}
+			b.wait(500 * time.Millisecond)
+		}
+	})
+}
+
+func TestAFaultDuringACloseAll(t *testing.T) {
+	onBench(t, options{wrap: func(t trade.Tickets) trade.Tickets { return brokenCancel{t} }}, func(b *bench) {
+		b.hold(longCall)
+		b.leave(callStop)
+		r := b.over(b.closeAll(), time.Minute)
+		if l := b.line(r, contract); l.End != SweepKept || !l.Stop {
+			t.Errorf("got %+v", r)
+		}
+		b.requests("/placesmartorder", 0)
+	})
+}
+
+// Whatever happens, no position grows or turns around, nothing outside the review is touched,
+// and a position that is left without its stop is named.
+func TestCloseAllRandom(t *testing.T) {
+	for seed := range uint64(200) {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) { randomCloses(t, seed) })
+	}
+}
+
+func randomCloses(t *testing.T, seed uint64) {
+	r := rand.New(rand.NewPCG(seed, 11))
+	chance := func(percent int) bool { return r.IntN(100) < percent }
+	pick := func(delays ...time.Duration) time.Duration { return delays[r.IntN(len(delays))] }
+	mode := trade.ModeLive
+	if chance(20) {
+		mode = trade.ModeSandbox
+	}
+	type held struct {
+		ref     market.Ref
+		product market.Product
+		size    int64
+		stop    string // a trigger that its stop has, which is never met by itself
+		against string // the same for a short one
+	}
+	all := []held{
+		{contract, market.ProductNRML, 130, "60", "190"}, {put, market.ProductNRML, 130, "60", "190"}, {contract, market.ProductMIS, 65, "60", "190"},
+		{stock, market.ProductMIS, 40, "1400", "1600"}, {twin, market.ProductMIS, 10, "1400", "1600"}, {stock, market.ProductCNC, 5, "1400", "1600"},
+	}
+	r.Shuffle(len(all), func(i, j int) { all[i], all[j] = all[j], all[i] })
+	all = all[:1+r.IntN(len(all))]
+	onTwoExchanges(t, options{mode: mode}, func(b *bench) {
+		var open, own []trade.NewOrder
+		short := map[market.Key]bool{}
+		for _, h := range all {
+			side := trade.Buy
+			if chance(40) && h.product != market.ProductCNC {
+				side = trade.Sell
+			}
+			size := decimal.NewFromInt(h.size)
+			open = append(open, buying(on(h.ref, h.product, size.String()), func(o *trade.NewOrder) { o.Side = side }))
+			key := market.NewKey(h.ref, h.product)
+			short[key] = side == trade.Sell
+			if !chance(60) {
+				continue
+			}
+			// One or two that take away from it, and together no more than all of it.
+			parts := []decimal.Decimal{size}
+			if h.size%2 == 0 && h.size != 130 && chance(40) || h.size == 130 && chance(40) {
+				parts = []decimal.Decimal{size.Div(d("2")), size.Div(d("2"))}
+			}
+			trigger := h.stop
+			if side == trade.Sell {
+				trigger = h.against
+			}
+			for i, part := range parts {
+				o := buying(on(h.ref, h.product, part.String()), func(o *trade.NewOrder) { o.Side = side.Opposite() })
+				if i == 0 {
+					priced(trade.PriceStopMarket, "0", trigger)(&o)
+				} else {
+					priced(trade.PriceStopLimit, trigger, trigger)(&o)
+				}
+				own = append(own, o)
+			}
+		}
+		b.hold(open...)
+		ids := b.leave(own...)
+		stranger := b.leave(buying(on(put, market.ProductMIS, "65"), priced(trade.PriceLimit, "1", "0")))
+		hides, behind := chance(25), pick(0, 0, 0, time.Second, 3*time.Second, 6*time.Second, 20*time.Second)
+		if hides && behind > time.Second {
+			behind = time.Second // see TestCloseAllWhenItsOwnOrderFills
+		}
+		b.server.Behave(func(h *fakeoa.Behavior) {
+			h.IgnoreCancels = chance(8)
+			h.CancelDelay = pick(0, 0, time.Second, 4*time.Second, 15*time.Second)
+			h.HideFilled, h.BookDelay = hides, behind
+			h.HideFlatRows, h.FlatIsError = chance(30), chance(30)
+		})
+		b.wait(behind + time.Second)
+		id := b.tickets.Review(CloseAll{})
+		b.wait(CostTime + SweepGuardTime + 200*time.Millisecond)
+		if b.review().State != Ready {
+			t.Fatalf("got %+v", b.review())
+		}
+		for _, w := range b.review().Warnings {
+			b.tickets.Accept(id, w.Kind)
+		}
+		listed := map[market.Key]bool{}
+		for _, p := range b.positions() {
+			if p.Sent() {
+				listed[keyOf(p.Position)] = true
+			}
+		}
+		faults := func() (list []fakeoa.Fault) {
+			for range 12 {
+				list = append(list, []fakeoa.Fault{
+					{}, {}, {}, {}, {}, {}, fakeoa.LostReply(), fakeoa.LostRequest(), fakeoa.ErrorAfter(), fakeoa.ErrorBefore(), fakeoa.RateLimited(),
+					fakeoa.Slow(5 * time.Second), fakeoa.Late(6 * time.Second), fakeoa.Unanswered(),
+				}[r.IntN(14)])
+			}
+			return list
+		}
+		b.server.Inject("/cancelorder", faults()...)
+		b.server.Inject("/placesmartorder", faults()...)
+		for range 6 {
+			b.server.Plan([]fakeoa.Plan{{}, {}, {}, {Delay: 2 * time.Second}, {Reject: "no"}, {Delay: 3 * time.Second, Reject: "no"}, fakeoa.NeverFilled()}[r.IntN(7)])
+		}
+		b.confirm(id)
+		quit, quitAt := chance(20), r.IntN(24)
+		touched := map[market.Key]bool{} // traded by another program
+		// The orders of a line that is over are not followed any more, so what happens to one
+		// of them then is not in the report.
+		moved := map[market.Key]bool{}
+		one := func() string {
+			n := r.IntN(len(ids))
+			key := market.NewKey(own[n].Ref, own[n].Product)
+			for _, l := range b.report(id).Lines {
+				moved[key] = moved[key] || keyOf(l.Position) == key && l.End.Over()
+			}
+			return ids[n]
+		}
+		for step := range 60 {
+			b.wait(250 * time.Millisecond)
+			switch r.IntN(16) {
+			case 0, 1:
+				if len(ids) > 0 {
+					b.fills(one())
+				}
+			case 2:
+				if len(ids) > 0 {
+					b.server.Expire(mode, one())
+				}
+			case 3:
+				if len(ids) > 0 {
+					if stop := one(); b.working(stop) {
+						b.server.FillPart(mode, stop, "1")
+					}
+				}
+			case 4:
+				b.server.Inject("/orderbook", emptyOrders(b.server.Mode()))
+			case 5:
+				b.server.Inject("/orderbook", fakeoa.ErrorBefore(), fakeoa.ErrorBefore())
+			case 6:
+				b.server.Inject("/positionbook", fakeoa.ErrorBefore())
+			case 7:
+				b.server.Inject("/positionbook", fakeoa.Fault{Status: 200, Body: `{"status":"success","mode":"` + inAnswers(b.server.Mode()) + `","data":[]}`})
+			case 8:
+				if chance(10) {
+					b.tickets.Halt(id)
+				}
+			case 9:
+				if chance(8) {
+					b.server.SetMode(OtherMode(b.server.Mode()))
+				}
+			case 10:
+				if h := all[r.IntN(len(all))]; chance(15) && b.server.Mode() == mode {
+					side := []trade.Side{trade.Buy, trade.Sell}[r.IntN(2)]
+					b.server.TradeElsewhere(mode, h.ref, h.product, side, decimal.NewFromInt(h.size).String())
+					touched[market.NewKey(h.ref, h.product)] = true
+				}
+			case 11:
+				b.server.CacheBook()
+			}
+			if quit && step == quitAt {
+				b.stop()
+				break
+			}
+		}
+		if quit {
+			b.stop()
+		}
+		got := b.over(id, 4*time.Minute)
+		// Nothing leaves twice, and nothing that was not in the review.
+		seen := map[string]int{}
+		for _, order := range b.cancels() {
+			if seen[order]++; seen[order] > 1 || !slices.Contains(ids, order) {
+				t.Errorf("order %s got %d requests", order, seen[order])
+			}
+		}
+		for _, request := range b.server.Requests("/placesmartorder") {
+			key := market.NewKey(market.Ref{Exchange: fmt.Sprint(request.Body["exchange"]), Symbol: fmt.Sprint(request.Body["symbol"])}, market.Product(fmt.Sprint(request.Body["product"])))
+			if seen[name(key)]++; seen[name(key)] > 1 || !listed[key] {
+				t.Errorf("%v got %d closes", key, seen[name(key)])
+			}
+		}
+		truth := map[string]fakeoa.Order{}
+		for _, o := range b.server.Orders(mode) {
+			truth[o.ID] = o
+		}
+		if truth[stranger[0]].Status.Ended() {
+			t.Error("an order on another contract was cancelled")
+		}
+		if len(got.Lines) != len(listed) {
+			t.Errorf("%d lines for %d positions", len(got.Lines), len(listed))
+		}
+		for _, l := range got.Lines {
+			key := keyOf(l.Position)
+			now := b.server.Position(mode, l.Position.Ref, l.Position.Product).Quantity
+			if !l.End.Over() {
+				t.Errorf("the run is over, and the line is not: %+v", l)
+			}
+			if l.Reason == "" && !l.End.Good() && l.End != SweepQueued {
+				t.Errorf("there is no reason: %+v", l)
+			}
+			if touched[key] {
+				continue
+			}
+			var size decimal.Decimal
+			for _, h := range all {
+				if market.NewKey(h.ref, h.product) == key {
+					size = decimal.NewFromInt(h.size)
+				}
+			}
+			if short[key] {
+				now = now.Neg()
+			}
+			if now.GreaterThan(size) {
+				t.Errorf("%v has grown from %s to %s: %+v", key, size, now, l)
+			}
+			if now.IsNegative() && l.End != SweepLook && l.End != SweepUnknown {
+				t.Errorf("%v has turned around from %s to %s: %+v", key, size, now, l)
+			}
+			if now.IsNegative() && !slices.ContainsFunc(ids, func(id string) bool { // an order that was still open after the close
+				o := truth[id]
+				return market.NewKey(o.Ref, o.Product) == key && o.Filled.Decimal.IsPositive() && l.End != SweepClosed
+			}) {
+				t.Errorf("a close has turned %v around from %s to %s: %+v", key, size, now, l)
+			}
+			if l.End.Good() && !now.IsZero() {
+				t.Errorf("%v is not closed, %s is held: %+v", key, now, l)
+			}
+			// A close can still fill when nobody looks at the order book any more.
+			later := strings.Contains(l.Reason, "has not filled yet") && (quit || len(b.server.Modes()) > 1)
+			if (l.End == SweepStillOpen || l.End == SweepBare) && now.IsZero() && !moved[key] && !later {
+				t.Errorf("%v is not open, and the report says %+v", key, l)
+			}
+			stopGone, stopLeft := false, false
+			for i, id := range ids {
+				if market.NewKey(own[i].Ref, own[i].Product) != key || own[i].PriceType != trade.PriceStopMarket && own[i].PriceType != trade.PriceStopLimit {
+					continue
+				}
+				stopLeft = stopLeft || !truth[id].Status.Ended()
+				stopGone = stopGone || truth[id].Status == trade.OrderCancelled && seen[id] > 0
+			}
+			if now.IsPositive() && stopGone && !stopLeft && !moved[key] {
+				named := l.End == SweepBare || l.End == SweepUnknown || l.End == SweepWrongMode || l.End == SweepKept && strings.Contains(l.Reason, "arrive")
+				if !named || !strings.Contains(got.Text, l.Position.Symbol) {
+					t.Errorf("%v is open without its stop, and the report says %+v in %q", key, l, got.Text)
+				}
+			}
+		}
+		if got := b.journal.list(); slices.ContainsFunc(got, func(e Entry) bool { return e.Sweep }) {
+			t.Errorf("the journal still has the run: %+v", got)
+		}
+	})
+}
+
+// inAnswers is how OpenAlgo writes a mode.
+func inAnswers(mode trade.Mode) string {
+	if mode == trade.ModeSandbox {
+		return "analyze"
+	}
+	return "live"
+}
