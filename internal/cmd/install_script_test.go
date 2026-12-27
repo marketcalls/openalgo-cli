@@ -198,6 +198,19 @@ func TestInstallScript_Folder(t *testing.T) {
 			t.Errorf("%v\n%s\nasked for: %s", err, out, f.asked())
 		}
 	})
+	// The folder of the server is often called openalgo, like the program.
+	t.Run("a folder has the name of the program", func(t *testing.T) {
+		f := newFakeInstall(t, "Linux", "x86_64")
+		server := filepath.Join(f.home, "openalgo")
+		mustMkdir(t, server)
+		out, err := f.run("OPENALGO_INSTALL_DIR=" + f.home)
+		if err == nil || f.asked() != "" || !strings.Contains(out, server+" is a folder") || !strings.Contains(out, "OPENALGO_INSTALL_DIR") {
+			t.Errorf("%v\n%s\nasked for: %s", err, out, f.asked())
+		}
+		if inside, err := os.ReadDir(server); err != nil || len(inside) > 0 {
+			t.Errorf("the folder was changed: %v, %v", inside, err)
+		}
+	})
 	t.Run("the old program is replaced as a whole", func(t *testing.T) {
 		f := newFakeInstall(t, "Linux", "x86_64")
 		mustWrite(t, filepath.Join(f.dir, "openalgo"), "the old one")
