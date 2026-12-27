@@ -55,6 +55,11 @@ func wireOp(cmd *cobra.Command, op api.Op, fetch func(cmd *cobra.Command, args [
 		if err := requireFlags(cmd, op); err != nil {
 			return err
 		}
+		if note := opNotes[op.Name]; note != nil && !quietFlag {
+			if text := note(cmd); text != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Note:", text)
+			}
+		}
 		data, err := fetch(cmd, args)
 		if err != nil {
 			return err
@@ -144,6 +149,23 @@ var opChecks = map[string]func(cmd *cobra.Command) error{
 	"SplitOrder":      checkTriggerPrice,
 	"ModifyOrder":     checkTriggerPrice,
 	"OptionsOrder":    checkTriggerPrice,
+}
+
+// opNotes says on stderr, before the request and also with --dry-run, what a user may
+// not expect of an operation, keyed by its name. "" means that there is nothing to say.
+var opNotes = map[string]func(cmd *cobra.Command) string{
+	"PlaceGTTOrder":  noteMarketGTT,
+	"ModifyGTTOrder": noteMarketGTT,
+}
+
+// noteMarketGTT: a standing order at MARKET is the natural way to write a stop, but
+// behind some brokers the server works out a limit from the price of today instead of
+// the trigger. When the trigger is reached, the market is already beyond that limit.
+func noteMarketGTT(cmd *cobra.Command) string {
+	if !strings.EqualFold(cmdutil.Str(cmd, "pricetype"), "MARKET") || !strings.EqualFold(cmdutil.Str(cmd, "trigger-type"), "SINGLE") {
+		return ""
+	}
+	return "some brokers turn a standing order of type MARKET into a limit order around today's price, so a stop may not trade when its trigger is reached. --pricetype LIMIT with a --price beyond the trigger is safer: below it for a SELL, above it for a BUY."
 }
 
 // checkTriggerPrice requires an explicit --trigger-price above 0 for SL and

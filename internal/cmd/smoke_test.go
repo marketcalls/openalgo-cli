@@ -629,6 +629,47 @@ func TestQueuedOrderNote_RawAPI(t *testing.T) {
 	}
 }
 
+// A stop written as a standing order at MARKET may never trade behind some brokers.
+func TestMarketGTTNote(t *testing.T) {
+	order := []string{"--symbol", "SBIN", "--exchange", "NSE", "--action", "SELL", "--product", "CNC", "--quantity", "1", "--triggerprice-sl", "740"}
+	with := func(base []string, more ...string) []string { return append(append(base, order...), more...) }
+	place := func(more ...string) []string { return with([]string{"gtt", "place"}, more...) }
+	tests := []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{"place at market", place("--trigger-type", "single", "--price", "0", "--pricetype", "market"), true},
+		{"dry run", place("--trigger-type", "SINGLE", "--price", "0", "--pricetype", "MARKET", "--dry-run"), true},
+		{"modify to market", with([]string{"gtt", "modify", "--trigger-id", "1"}, "--trigger-type", "SINGLE", "--price", "0", "--pricetype", "MARKET"), true},
+		{"quiet", place("--trigger-type", "SINGLE", "--price", "0", "--pricetype", "MARKET", "--quiet"), false},
+		{"limit", place("--trigger-type", "SINGLE", "--price", "739", "--pricetype", "LIMIT"), false},
+		{"no price type means limit", place("--trigger-type", "SINGLE", "--price", "739"), false},
+		{"pair", place("--trigger-type", "OCO", "--price", "0", "--pricetype", "MARKET", "--stoploss", "739", "--triggerprice-tg", "860", "--target", "861"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupMockClients(t, 200, `{"status":"success","trigger_id":"1"}`)
+			stdout, stderr, err := runRootStderr(t, tt.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tt.want {
+				if stderr != "" {
+					t.Errorf("stderr = %q, want nothing", stderr)
+				}
+				return
+			}
+			if strings.Count(stderr, "\n") != 1 || !strings.Contains(stderr, "may not trade") || !strings.Contains(stderr, "LIMIT") {
+				t.Errorf("stderr = %q, want one line that names the safer way", stderr)
+			}
+			if strings.Contains(stdout, "may not trade") {
+				t.Errorf("stdout must stay the server's reply:\n%s", stdout)
+			}
+		})
+	}
+}
+
 func TestLimitPriceRule(t *testing.T) {
 	place := []string{"order", "place", "--symbol", "SBIN", "--exchange", "NSE", "--action", "BUY", "--quantity", "1", "--product", "CNC"}
 	modify := []string{"order", "modify", "--orderid", "1", "--symbol", "SBIN", "--exchange", "NSE", "--action", "BUY", "--product", "CNC", "--quantity", "1"}
