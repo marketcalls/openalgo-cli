@@ -676,7 +676,9 @@ func (p *player) noteGivenUp() {
 }
 
 // checkSize checks the limit. Orders the trader gave up on, and those that came
-// in the wrong mode, can be on top of it.
+// in the wrong mode, can be on top of it. So can a limit entry whose fill both books hid
+// for a while: once they have shown nothing it does not count any more, or every entry that
+// does not fill would use up the limit for a minute.
 func (p *player) checkSize(ref market.Ref, held decimal.Decimal) {
 	limit := p.b.core.instrument(ref).PositionLimit(p.b.cfg.MaxLots)
 	p.noteGivenUp()
@@ -686,7 +688,7 @@ func (p *player) checkSize(ref market.Ref, held decimal.Decimal) {
 		}
 	}
 	for _, o := range p.b.server.account().orders {
-		if o.Ref == ref && o.mode != o.meant {
+		if o.Ref == ref && (o.mode != o.meant || o.fate.limit.IsPositive() && o.fate.hides > 0) {
 			limit = limit.Add(o.Quantity)
 		}
 	}
