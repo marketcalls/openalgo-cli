@@ -87,7 +87,7 @@ func (c *Client) Once(ctx context.Context, method, path string, params url.Value
 
 	once := *c.HTTP
 	once.Timeout = 0
-	once.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	once.CheckRedirect = NoRedirect
 	resp, err := once.Do(req)
 	if err != nil {
 		return fail(err)

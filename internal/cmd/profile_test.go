@@ -155,6 +155,31 @@ func TestLogin_RejectsNonOpenAlgoHost(t *testing.T) {
 	}
 }
 
+// The key must not go to an address that only a redirect named.
+func TestLogin_DoesNotFollowRedirects(t *testing.T) {
+	for _, status := range []int{301, 302, 307, 308} {
+		isolateConfig(t)
+		silenceStderr(t)
+		captureColorOutput(t)
+		asked := false
+		other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			asked = true
+			_, _ = w.Write([]byte(`{"status":"success","data":{"broker":"broker1"}}`))
+		}))
+		t.Cleanup(other.Close)
+		srv := httptest.NewServer(http.RedirectHandler(other.URL+"/api/v1/ping", status))
+		t.Cleanup(srv.Close)
+
+		err := runLogin(t, "good-key\n", map[string]string{"host": srv.URL})
+		if err == nil || !strings.Contains(err.Error(), other.URL+"/api/v1/ping") {
+			t.Errorf("%d: err = %v, want one that names the new address", status, err)
+		}
+		if asked || config.ProfileExists("default") {
+			t.Errorf("%d: other host asked = %v, profile saved = %v", status, asked, config.ProfileExists("default"))
+		}
+	}
+}
+
 func TestLogin_PipedKeyNoValidate(t *testing.T) {
 	isolateConfig(t)
 	silenceStderr(t)

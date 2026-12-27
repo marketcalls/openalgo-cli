@@ -339,7 +339,8 @@ const outcomeUnknownHint = "The request may have reached the server. Check `open
 
 // markOutcomeUnknown rewrites the error for a write whose outcome cannot be
 // known: the connection failed after the request may have been sent (timeout,
-// reset, EOF), or a gateway answered 502/503/504 in place of OpenAlgo. Dial
+// reset, EOF), a gateway answered 502/503/504 in place of OpenAlgo, or the reply
+// was a redirect, which OpenAlgo also sends after an error of its own. Dial
 // and DNS failures keep their "could not reach" wording since nothing was
 // sent.
 func markOutcomeUnknown(e *APIError) {
@@ -348,6 +349,10 @@ func markOutcomeUnknown(e *APIError) {
 		e.Message = "outcome unknown: " + strings.TrimPrefix(e.Message, "could not reach ")
 	case !e.transport && (e.StatusCode == 502 || e.StatusCode == 503 || e.StatusCode == 504):
 		e.Message = "outcome unknown: " + e.Message
+	case isRedirect(e.StatusCode):
+		e.Message = "outcome unknown: " + e.Message + ". Nothing was confirmed"
+		e.hint = outcomeUnknownHint + " " + e.hint
+		return
 	default:
 		return
 	}
@@ -361,7 +366,7 @@ func markNotifyFailure(e *APIError) {
 	switch {
 	case e.transport && !e.unsent:
 		e.Message = "outcome unknown: " + strings.TrimPrefix(e.Message, "could not reach ")
-	case e.StatusCode >= 500 && !e.envelope:
+	case isRedirect(e.StatusCode), e.StatusCode >= 500 && !e.envelope:
 		e.Message = "outcome unknown: " + e.Message
 	case e.StatusCode >= 500:
 		e.hint = "OpenAlgo reported that the message was not delivered. If the service did not answer in time, the message can still have arrived: check the channel before sending it again. Otherwise check the channel's settings in the OpenAlgo dashboard."
@@ -433,7 +438,9 @@ func (c *Client) do(method, reqURL string, payload []byte) (json.RawMessage, err
 	}))
 
 	path := c.scrub(urlPath(reqURL))
-	resp, err := c.HTTP.Do(req)
+	httpClient := *c.HTTP
+	httpClient.CheckRedirect = NoRedirect
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, &APIError{
 			Message:   fmt.Sprintf("could not reach %s: %v", c.scrub(reqURL), c.scrubErr(err)),
@@ -471,6 +478,13 @@ func (c *Client) do(method, reqURL string, payload []byte) (json.RawMessage, err
 		if len(respBody) > 0 {
 			fmt.Fprintf(os.Stderr, "< %s\n", c.scrub(string(respBody)))
 		}
+	}
+
+	if isRedirect(resp.StatusCode) {
+		apiErr := Redirected(resp)
+		apiErr.Message, apiErr.hint = c.scrub(apiErr.Message), c.scrub(apiErr.hint)
+		apiErr.Method, apiErr.Path = method, path
+		return nil, apiErr
 	}
 
 	if resp.StatusCode >= 400 {

@@ -154,7 +154,7 @@ func validateCredentials(host, key string) (string, error) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", useragent.Build(version))
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 10 * time.Second, CheckRedirect: client.NoRedirect}).Do(req)
 	if err != nil {
 		msg := strings.ReplaceAll(err.Error(), key, "[REDACTED]")
 		return "", fmt.Errorf("failed to connect to %s: %s\nHint: check that OpenAlgo is running, or use --no-validate to skip the check", host, msg)
@@ -171,6 +171,9 @@ func validateCredentials(host, key string) (string, error) {
 	}
 	_ = json.Unmarshal(body, &pong)
 
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return "", client.Redirected(resp)
+	}
 	if resp.StatusCode == 401 || resp.StatusCode == 403 {
 		// An APIError carrying the status exits with the auth code (2),
 		// like any other command rejected for its key.
