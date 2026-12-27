@@ -1134,7 +1134,7 @@ func (s *simServer) take(name string, ref market.Ref, product market.Product, si
 			o.PriceType = trade.PriceStopMarket
 		case f.limit.IsPositive():
 			o.PriceType = trade.PriceLimit
-			if placedIn == mode && !s.gaveUp(o) && slices.ContainsFunc(account.orders, func(other *simOrder) bool {
+			if placedIn == mode && !s.gaveUp(o) && !s.mixedUp(o) && slices.ContainsFunc(account.orders, func(other *simOrder) bool {
 				return other.Ref == ref && other.mode == other.meant && !other.lost && other.fate.limit.IsPositive() && !other.Status.Ended() && !s.gaveUp(other)
 			}) {
 				s.b.breaks("the limit entry %s went out beside another one that is open", id)
@@ -1188,6 +1188,20 @@ func (s *simServer) gaveUp(o *simOrder) bool {
 		}
 	}
 	return false
+}
+
+// mixedUp reports whether the program believes to have found this order already, because
+// one like it that it had given up has filled. The row of a complete order does not name
+// its limit, so nothing tells the two apart.
+func (s *simServer) mixedUp(o *simOrder) bool {
+	return slices.ContainsFunc(s.b.core.history, func(own *order) bool {
+		if own.mode != o.mode || own.key.Ref() != o.Ref || own.side != o.Side || !own.quantity.Equal(o.Quantity) || !own.limit.Equal(o.fate.limit) {
+			return false
+		}
+		return slices.ContainsFunc(s.accounts[o.mode].orders, func(other *simOrder) bool {
+			return own.found && other.ID == own.orderID && other.Status == trade.OrderComplete && !other.fate.limit.Equal(own.limit) && s.gaveUp(other)
+		})
+	})
 }
 
 // live lets an order fill, rest or be rejected.

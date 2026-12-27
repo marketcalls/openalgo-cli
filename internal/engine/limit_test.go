@@ -340,6 +340,40 @@ func TestRestartWithALimitEntryThatNobodyCanLookFor(t *testing.T) {
 	}
 }
 
+// Two entries with a lost answer, and the trader says of the first that it was never placed.
+// It fills after all. The server names no limit of a complete order, so its row is taken for
+// the second one, and the next press is sent although that one is still on its way. All three
+// were wanted, and the stop covers them. Seeds 208020 and 214248 of the random sessions
+// found this.
+func TestLostLimitEntryThatLooksLikeTheOneBefore(t *testing.T) {
+	b := newBench(t)
+	b.limits("2%")
+	b.turnOn()
+	b.next(fate{unknown: true, placeAfter: 6 * time.Second, noPush: true})
+	b.buy()
+	b.giveUp()
+	b.price(call, "99")
+	b.wait(0.5)
+	b.next(fate{unknown: true, placeAfter: 7 * time.Second, noPush: true})
+	b.buy()
+	first := func() *simOrder { return b.server.account().orders[0] }
+	b.until("the first one is found", func() bool {
+		return len(b.server.account().orders) == 1 && b.core.byID[orderKey{first().mode, first().ID}] != nil
+	})
+	if o := b.core.byID[orderKey{first().mode, first().ID}]; o.limit.Equal(first().fate.limit) {
+		b.fail("the two can be told apart, so the check of the bench can be strict")
+	}
+	b.next(fate{parts: []float64{}, noPush: true})
+	b.buy()
+	b.until("all three are placed", func() bool { return len(b.server.account().orders) == 3 })
+	b.wait(20) // the fill of the last one counts twice until the position book has settled it
+	b.wantMine(call, 130)
+	if s := b.stop(call); s.State != StopWorking {
+		b.fail("the stop is %+v", s)
+	}
+	b.wantNoAlarm()
+}
+
 func TestLimitEntryWithOddAnswers(t *testing.T) {
 	for name, f := range map[string]fate{
 		"an id that means nothing": {parts: []float64{0.5}, junkID: "x"},
