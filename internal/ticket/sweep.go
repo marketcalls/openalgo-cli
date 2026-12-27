@@ -414,14 +414,29 @@ func (e *engine) runSweep(s *sweep) {
 	e.hold(func() { s.sentAll = time.Now() })
 	for !e.settled(s) {
 		e.readOrders(s)
-		if slices.ContainsFunc(s.closes, (*closeLine).asksPosition) {
+		wait := sweepEvery
+		if from, asks := e.asksPosition(s); asks && time.Until(from) > 0 {
+			wait = min(wait, time.Until(from))
+		} else if asks {
 			e.readNow(s, positionBook, endFor)
 		}
 		if e.settled(s) {
 			return
 		}
-		s.pause(sweepEvery)
+		s.pause(wait)
 	}
+}
+
+// asksPosition is asksPosition of the first position that needs a position book.
+func (e *engine) asksPosition(s *sweep) (from time.Time, asks bool) {
+	e.hold(func() {
+		for _, c := range s.closes {
+			if at, does := c.asksPosition(); does && (!asks || at.Before(from)) {
+				from, asks = at, true
+			}
+		}
+	})
+	return from, asks
 }
 
 func (e *engine) runCancels(s *sweep) {
@@ -612,7 +627,7 @@ func (s *sweep) leaves(request Request, now time.Time) {
 
 func (s *sweep) sawPositions(b trade.PositionBook) {
 	for _, c := range s.closes {
-		c.sawPosition(b, s.parent.Mode)
+		c.sawPosition(b, s.parent.Mode, s.over)
 	}
 }
 

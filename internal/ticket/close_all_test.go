@@ -297,7 +297,7 @@ func TestCloseAllLeavesWhatItShouldNotTouch(t *testing.T) {
 		"no usable quantity": {[]trade.NewOrder{longCall}, nil, nil, func(b *bench) {
 			row := `{"symbol":"` + contract.Symbol + `","exchange":"NFO","product":"NRML","quantity":"?"},{"symbol":"ABC","exchange":"BSE","product":"MIS","quantity":10}`
 			fault := fakeoa.Fault{Status: 200, Body: `{"status":"success","mode":"live","data":[` + row + `]}`}
-			b.server.Inject("/positionbook", slices.Repeat([]fakeoa.Fault{fault}, 30)...)
+			b.server.Inject("/positionbook", slices.Repeat([]fakeoa.Fault{fault}, 12)...) // for the review and a little longer
 			b.wait(time.Second)
 		}, contract, "OpenAlgo sent no usable quantity"},
 		"a product that cannot be sent": {[]trade.NewOrder{buying(on(contract, "BO", "65"))}, nil, nil, nil, contract, "its product cannot be sent"},

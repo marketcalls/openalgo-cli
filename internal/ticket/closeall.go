@@ -422,6 +422,13 @@ type closeLine struct {
 	showsAt time.Time // when a book first showed the fill, or zero
 	seen    decimal.NullDecimal
 	seenAt  time.Time
+
+	// What it says after the close. rest is what it still shows as open, and other is true when
+	// that is certain and no size from before the close. zeroAt is when it first showed nothing.
+	rest   decimal.NullDecimal
+	restAt time.Time
+	other  bool
+	zeroAt time.Time
 }
 
 func (c *closeLine) key() market.Key { return keyOf(c.position) }
@@ -798,16 +805,16 @@ func (l *sweepLine) sinceMade() filling {
 // sawPosition takes a good read of the position book. It has to show what the orders of the
 // line have traded, before the server may work out a close from its own: that one can be a
 // second older, and a broker can be later than that.
-func (c *closeLine) sawPosition(b trade.PositionBook, mode trade.Mode) {
+func (c *closeLine) sawPosition(b trade.PositionBook, mode trade.Mode, over bool) {
 	read := b.Find(mode, c.position.Ref, c.position.Product)
 	if read.Reading == trade.ReadFailed {
 		return
 	}
 	size := read.Position.Quantity.Decimal // zero when it is not listed any more
 	listed := read.Reading == trade.Reported || len(b.Rows) > 0
-	if r := c.request; r != nil {
-		if c.asksPosition() && !b.SentAt.Before(r.since) {
-			c.flat = listed && size.IsZero()
+	if c.request != nil {
+		if from, asks := c.asksPosition(); asks && !b.SentAt.Before(from) {
+			c.sawRest(size, listed, b.SentAt, over)
 		}
 		return
 	}
@@ -841,6 +848,38 @@ func (c *closeLine) sawPosition(b trade.PositionBook, mode trade.Mode) {
 		c.seen, c.seenAt = decimal.NewNullDecimal(size), b.SentAt
 	case b.SentAt.Sub(c.seenAt) >= settleTime:
 		c.settled, c.flat = true, done && size.IsZero()
+	}
+}
+
+// sawRest takes what the position book shows after the close. OpenAlgo works out the size of a
+// close from a book that can be old, so what was left is only known from here. listed is false
+// for a book without any row. When the run is over, only a position that is closed after all is
+// news: anything else can be a new one.
+func (c *closeLine) sawRest(size decimal.Decimal, listed bool, at time.Time, over bool) {
+	late, even := c.late()
+	switch {
+	case !size.IsZero():
+		c.zeroAt = time.Time{}
+	case late && !even: // it is from before one of the fills
+		return
+	case listed && (c.request.State == NothingToClose || c.evens()):
+		c.flat = true
+		return
+	case !listed && !c.closed(): // nobody knows whether an empty book could be read
+		return
+	case c.zeroAt.IsZero():
+		c.zeroAt = at
+		return
+	default: // the same twice, although something else traded too
+		c.flat = at.Sub(c.zeroAt) >= settleTime
+		return
+	}
+	switch {
+	case over:
+	case !c.rest.Valid || !c.rest.Decimal.Equal(size):
+		c.rest, c.restAt, c.other = decimal.NewNullDecimal(size), at, false
+	case at.Sub(c.restAt) >= settleTime: // any size on the way to zero can be an old one
+		c.other = !between(decimal.Zero, size, c.position.Quantity.Decimal)
 	}
 }
 
@@ -907,11 +946,19 @@ func (s *sweep) closePace(now time.Time, all bool) time.Duration {
 	return max(s.pace(now, 0, most), s.closedAt.Add(closeGap).Sub(now))
 }
 
-// asksPosition reports whether only a position book can still say what became of the close:
-// OpenAlgo found nothing to close, or no order book lists the order.
-func (c *closeLine) asksPosition() bool {
-	r := c.request
-	return r != nil && !c.flat && (r.State == NothingToClose || r.State == Accepted && r.orders[0].row.ID == "")
+// asksPosition reports whether only a position book can still say what became of the position,
+// and from when on: the close has filled, OpenAlgo found nothing to close, or no order book
+// lists the order.
+func (c *closeLine) asksPosition() (from time.Time, asks bool) {
+	switch r := c.request; {
+	case r == nil || c.flat || c.other:
+		return time.Time{}, false
+	case c.closed():
+		return r.orders[0].endedAt.Add(settleTime), true
+	case r.State == NothingToClose || r.State == Accepted && r.orders[0].row.ID == "":
+		return r.since, true
+	}
+	return time.Time{}, false
 }
 
 // after is what its own orders have left of the position.
@@ -931,10 +978,16 @@ func (c *closeLine) late() (late, even bool) {
 	if !c.blind || c.request == nil || c.sinceMade() != someFilled {
 		return false, false
 	}
+	return true, c.evens()
+}
+
+// evens reports whether the fills of the close and of the other orders of the position add up
+// to what was held.
+func (c *closeLine) evens() bool {
 	o := c.request.orders[0]
 	quantity, known := filled(o.row)
 	known = known || c.request.State != Accepted // then it has traded nothing
-	return true, known && c.after().Add(o.Side.Signed(quantity)).IsZero()
+	return known && c.size.Valid && c.sinceMade() != perhapsFilled && c.after().Add(o.Side.Signed(quantity)).IsZero()
 }
 
 // ---------------------------------------------------------------------------
@@ -974,7 +1027,8 @@ func (c *closeLine) stopWorks(now time.Time) bool {
 	return slices.ContainsFunc(c.orders, func(l *sweepLine) bool { return isStop(l.row) && l.works(now) })
 }
 
-// closed reports whether nothing more has to be found out about a line that was closed.
+// closed reports whether the close of the line has filled. Whether nothing is left is another
+// question, see sawRest.
 func (c *closeLine) closed() bool {
 	r := c.request
 	return r != nil && r.State == Accepted && r.orders[0].row.Status == trade.OrderComplete
@@ -1037,16 +1091,16 @@ func (c *closeLine) end(now time.Time, last bool, whole Report) SweepLine {
 		return is(SweepWaiting, "", false)
 	}
 	o := r.orders[0]
-	if late, even := c.late(); late && !unsure(r.State) && r.State != WrongMode && r.State != Queued {
+	const together = "one of its orders was filled at about the same time as its close. Look at the position"
+	late, even := c.late()
+	if late && !unsure(r.State) && r.State != WrongMode && r.State != Queued && r.State != Accepted {
 		switch {
-		case even && r.State != Accepted:
+		case even:
 			return look(SweepBefore, "its own order closed it")
-		case even && c.closed():
-			return look(SweepClosed, "")
 		case !last:
 			return is(SweepChecking, "", false)
 		}
-		return unknown("one of its orders was filled at about the same time as its close. Look at the position", false)
+		return unknown(together, false)
 	}
 	switch r.State {
 	case Sending:
@@ -1081,13 +1135,24 @@ func (c *closeLine) end(now time.Time, last bool, whole Report) SweepLine {
 		}
 		return open(SweepStillOpen, reason, true)
 	case Accepted:
-		switch done := c.closed() || c.flat; {
-		case !last && !(done && c.closed()): // the order book also says what is left on the contract
+		switch complete := c.closed(); {
+		case c.flat && (complete || last): // the order book also says what is left on the contract
+		case complete && c.other:
+			return open(SweepStillOpen, "its close was filled, and the position book shows "+c.rest.Decimal.String(), true)
+		case !last:
 			return is(SweepChecking, "", false)
-		case !done && o.row.ID == "":
+		case late && !even:
+			return unknown(together, false)
+		case complete && c.rest.Valid:
+			return unknown("its close was filled, and the position book still shows "+c.rest.Decimal.String()+". Look at the position", true)
+		case complete:
+			return unknown("its close was filled, and no position book has shown it since. Look at the position", false)
+		case o.row.ID == "":
 			return unknown("its close was accepted, and the books do not show what became of it. Look at the position", false)
-		case !done:
+		default:
 			return open(SweepStillOpen, "its close was accepted, and has not filled yet. Look at the order", false)
+		}
+		switch {
 		case !c.closed() && o.row.ID != "":
 			return is(SweepLook, "the order that was to close it is still open and can open a new position", false)
 		case r.Left > 0:

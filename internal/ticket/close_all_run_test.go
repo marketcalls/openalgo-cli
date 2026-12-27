@@ -290,8 +290,8 @@ func TestCloseAllKeepsWhatCannotBeCancelled(t *testing.T) {
 				stop := b.leave(callStop)[0]
 				id := b.readyToClose()
 				b.server.Inject("/placesmartorder", fakeoa.Fault{})
-				b.confirm(id)
 				tt.setUp(b)
+				b.confirm(id)
 				r := b.over(id, time.Minute)
 				if l := b.line(r, contract); l.End != tt.end || !strings.Contains(l.Reason, tt.reason) || !l.Stop {
 					t.Error(told(l))
@@ -458,8 +458,8 @@ func TestCloseAllGoesOnBlind(t *testing.T) {
 				b.leave(callStop)
 				id := b.readyToClose()
 				b.server.Inject("/cancelorder", fakeoa.Fault{Delay: 100 * time.Millisecond})
-				b.confirm(id)
 				tt.setUp(b)
+				b.confirm(id)
 				r := b.over(id, time.Minute)
 				b.holds(contract, market.ProductNRML, "0")
 				if got := b.closes(); len(got) != 1 {
@@ -469,7 +469,7 @@ func TestCloseAllGoesOnBlind(t *testing.T) {
 					t.Errorf("it was without its stop for %s", took)
 				}
 				if l := b.line(r, contract); l.End != tt.end || !strings.Contains(l.Reason, tt.text) {
-					t.Errorf("got %+v", l)
+					t.Error(told(l))
 				}
 			})
 		})
@@ -629,14 +629,15 @@ func TestCloseAllLooksOnceMoreAtAStopThatStayed(t *testing.T) {
 // Its stop was filled after all, and only the position book says what is held then.
 func TestCloseAllWhenAStopFillsAfterABlindClose(t *testing.T) {
 	for name, tt := range map[string]struct {
-		after time.Duration
-		held  string
-		end   SweepEnd
+		after  time.Duration
+		held   string
+		end    SweepEnd
+		reason string
 	}{
-		"before the close": {5 * time.Second, "0", SweepBefore},
-		"after the close":  {10800 * time.Millisecond, "-130", SweepUnknown},
+		"before the close": {5 * time.Second, "0", SweepBefore, "its own order closed it"},
+		"after the close":  {10800 * time.Millisecond, "-130", SweepStillOpen, "its close was filled, and the position book shows -130"},
 		// Its close is refused then.
-		"before a close that is refused": {5 * time.Second, "0", SweepBefore},
+		"before a close that is refused": {5 * time.Second, "0", SweepBefore, "its own order closed it"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			onBench(t, options{}, func(b *bench) {
@@ -652,8 +653,8 @@ func TestCloseAllWhenAStopFillsAfterABlindClose(t *testing.T) {
 				time.AfterFunc(11*time.Second, func() { b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = false }) })
 				r := b.over(id, time.Minute)
 				b.holds(contract, market.ProductNRML, tt.held)
-				if l := b.line(r, contract); l.End != tt.end || tt.end == SweepUnknown && l.Reason != "one of its orders was filled at about the same time as its close. Look at the position" {
-					t.Errorf("got %+v", l)
+				if l := b.line(r, contract); l.End != tt.end || l.Reason != tt.reason {
+					t.Error(told(l))
 				}
 			})
 		})
@@ -674,8 +675,127 @@ func TestCloseAllCountsWhatItsOrdersTraded(t *testing.T) {
 		time.AfterFunc(11500*time.Millisecond, func() { b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = false }) })
 		r := b.over(id, time.Minute)
 		b.holds(contract, market.ProductNRML, "-130")
-		if l := b.line(r, contract); l.End != SweepUnknown {
-			t.Errorf("got %+v", l)
+		if l := b.line(r, contract); l.End != SweepStillOpen || l.Reason != "its close was filled, and the position book shows -130" {
+			t.Error(told(l))
+		}
+	})
+	// The book does not get there in time.
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall)
+		stop := b.leave(callStop)[0]
+		b.server.Behave(func(h *fakeoa.Behavior) { h.BookDelay = 20 * time.Second })
+		b.wait(21 * time.Second)
+		id := b.readyToClose()
+		b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders, h.IgnoreCancels = true, true })
+		b.confirm(id)
+		time.AfterFunc(11*time.Second, func() {
+			b.fills(stop)
+			b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = false })
+		})
+		r := b.over(id, time.Minute)
+		if l := b.line(r, contract); l.End != SweepUnknown || l.Reason != "one of its orders was filled at about the same time as its close. Look at the position" {
+			t.Error(told(l))
+		}
+	})
+}
+
+// OpenAlgo works out a close from a position book that can be old, so a close that has filled
+// does not say what is left. Only a position book from after it does.
+func TestCloseAllChecksThePositionBook(t *testing.T) {
+	const unread = "its close was filled, and no position book has shown it since. Look at the position"
+	elsewhere := func(side trade.Side, quantity string) func(b *bench) {
+		return func(b *bench) {
+			b.server.TradeElsewhere(trade.ModeLive, contract, market.ProductNRML, side, quantity)
+		}
+	}
+	for name, tt := range map[string]struct {
+		late   time.Duration  // the position book, also for OpenAlgo itself
+		stop   bool           // it has one
+		before func(b *bench) // directly before Enter
+		after  func(b *bench) // when the close has filled
+		end    SweepEnd
+		reason string
+		text   string // of the report, how it begins
+		left   string
+	}{
+		"it is closed":                        {end: SweepClosed, text: "It is closed.", left: "0"},
+		"the book is late":                    {late: 6 * time.Second, end: SweepClosed, text: "It is closed.", left: "0"},
+		"the book does not list it any more":  {before: func(b *bench) { b.server.Behave(func(h *fakeoa.Behavior) { h.HideFlatRows = true }) }, end: SweepClosed, text: "It is closed.", left: "0"},
+		"the book is far too late":            {late: 20 * time.Second, end: SweepUnknown, reason: "its close was filled, and the position book still shows 130. Look at the position", text: "1 UNKNOWN: ", left: "0"},
+		"the book is far too late for a stop": {late: 20 * time.Second, stop: true, end: SweepUnknown, reason: "its close was filled, and the position book still shows 130. Look at the position", text: "1 MAY BE OPEN WITHOUT ITS STOP: ", left: "0"},
+		"another program bought more": {late: 2 * time.Second, before: elsewhere(trade.Buy, "65"), end: SweepUnknown,
+			reason: "its close was filled, and the position book still shows 65. Look at the position", text: "1 UNKNOWN: ", left: "65"},
+		"another program bought much more": {late: 2 * time.Second, stop: true, before: elsewhere(trade.Buy, "195"), end: SweepBare,
+			reason: "its close was filled, and the position book shows 195", text: "1 IS OPEN WITHOUT ITS STOP: ", left: "195"},
+		"another program closed a part": {late: 2 * time.Second, before: elsewhere(trade.Sell, "65"), end: SweepStillOpen,
+			reason: "its close was filled, and the position book shows -65", text: "1 STILL OPEN: ", left: "-65"},
+		"the book cannot be read": {after: func(b *bench) { b.server.Refuse("/positionbook", 500, "no") }, end: SweepUnknown, reason: unread, text: "1 UNKNOWN: ", left: "0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBench(t, options{}, func(b *bench) {
+				b.hold(longCall)
+				if tt.stop {
+					b.leave(callStop)
+				}
+				b.server.Behave(func(h *fakeoa.Behavior) { h.BookDelay = tt.late })
+				b.wait(tt.late + time.Second)
+				id := b.readyToClose()
+				if tt.before != nil {
+					tt.before(b)
+				}
+				b.confirm(id)
+				for range 100 {
+					if len(b.closes()) > 0 {
+						break
+					}
+					b.wait(10 * time.Millisecond)
+				}
+				if tt.after != nil {
+					tt.after(b)
+				}
+				b.wait(500 * time.Millisecond)
+				if l := b.line(b.report(id), contract); l.End != SweepChecking {
+					t.Errorf("nobody can know it yet: %s", told(l))
+				}
+				r := b.over(id, time.Minute)
+				l := b.line(r, contract)
+				if l.End != tt.end || l.Reason != tt.reason || !strings.HasPrefix(r.Text, tt.text) || (r.State == Accepted) != (tt.end == SweepClosed) {
+					t.Errorf("%s in %q, state %d", told(l), r.Text, r.State)
+				}
+				if l.Private != strings.Contains(l.Reason, "shows") {
+					t.Errorf("a size is private: %s", told(l))
+				}
+				b.holds(contract, market.ProductNRML, tt.left)
+				b.requests("/placesmartorder", 1)
+				// The book can still show it later. Nothing that happens then makes it worse.
+				b.wait(20 * time.Second)
+				later := b.line(b.report(id), contract)
+				if tt.left == "0" && tt.after == nil && later.End != SweepClosed || tt.left != "0" && later != l {
+					t.Errorf("after some time: %s", told(later))
+				}
+			})
+		})
+	}
+}
+
+// The check costs no time between two positions.
+func TestCloseAllDoesNotWaitForTheCheck(t *testing.T) {
+	onTwoExchanges(t, options{}, func(b *bench) {
+		b.hold(longCall, longShare, longTwin)
+		b.leave(callStop, shareStop)
+		b.server.Behave(func(h *fakeoa.Behavior) { h.BookDelay = 7 * time.Second })
+		b.wait(8 * time.Second)
+		id := b.readyToClose()
+		b.confirm(id)
+		b.wait(4 * time.Second)
+		if got := b.closes(); len(got) != 3 {
+			t.Errorf("closed were %v after 4 seconds", got)
+		}
+		if r := b.report(id); r.State != Looking || r.Lines[0].End != SweepChecking {
+			t.Errorf("got %+v", r)
+		}
+		if r := b.over(id, time.Minute); r.Text != "All 3 are closed." {
+			t.Errorf("got %q", r.Text)
 		}
 	})
 }
@@ -1255,9 +1375,10 @@ func TestReportsOfACloseAll(t *testing.T) {
 func TestADismissedCloseAllStillKeepsACloseBack(t *testing.T) {
 	onBench(t, options{}, func(b *bench) {
 		b.hold(longShare)
-		b.server.Behave(func(h *fakeoa.Behavior) { h.BookDelay = 6 * time.Second })
+		b.server.Behave(func(h *fakeoa.Behavior) { h.BookDelay = 20 * time.Second })
+		b.wait(21 * time.Second)
 		id := b.closeAll()
-		if r := b.over(id, time.Minute); r.State != Accepted {
+		if r := b.over(id, time.Minute); r.State != Unknown {
 			t.Fatalf("got %+v", r)
 		}
 		b.tickets.Dismiss(id)
@@ -1407,7 +1528,7 @@ func randomCloses(t *testing.T, seed uint64) {
 		}
 		b.confirm(id)
 		quit, quitAt := chance(20), r.IntN(24)
-		touched := map[market.Key]bool{} // traded by another program
+		touched := map[market.Key]time.Time{} // traded by another program
 		// The orders of a line that is over are not followed any more, so what happens to one
 		// of them then is not in the report.
 		moved := map[market.Key]bool{}
@@ -1456,7 +1577,7 @@ func randomCloses(t *testing.T, seed uint64) {
 				if h := all[r.IntN(len(all))]; chance(15) && b.server.Mode() == mode {
 					side := []trade.Side{trade.Buy, trade.Sell}[r.IntN(2)]
 					b.server.TradeElsewhere(mode, h.ref, h.product, side, decimal.NewFromInt(h.size).String())
-					touched[market.NewKey(h.ref, h.product)] = true
+					touched[market.NewKey(h.ref, h.product)] = time.Now()
 				}
 			case 11:
 				b.server.CacheBook()
@@ -1477,11 +1598,13 @@ func randomCloses(t *testing.T, seed uint64) {
 				t.Errorf("order %s got %d requests", order, seen[order])
 			}
 		}
+		closedAt := map[market.Key]time.Time{}
 		for _, request := range b.server.Requests("/placesmartorder") {
 			key := market.NewKey(market.Ref{Exchange: fmt.Sprint(request.Body["exchange"]), Symbol: fmt.Sprint(request.Body["symbol"])}, market.Product(fmt.Sprint(request.Body["product"])))
 			if seen[name(key)]++; seen[name(key)] > 1 || !listed[key] {
 				t.Errorf("%v got %d closes", key, seen[name(key)])
 			}
+			closedAt[key] = request.Handled
 		}
 		truth := map[string]fakeoa.Order{}
 		for _, o := range b.server.Orders(mode) {
@@ -1512,7 +1635,12 @@ func randomCloses(t *testing.T, seed uint64) {
 			if l.Reason == "" && !l.End.Good() && l.End != SweepQueued {
 				t.Errorf("there is no reason: %+v", l)
 			}
-			if touched[key] {
+			// Whatever others did before the close, it is only called closed when nothing is held. A
+			// book that is later than that cannot show it.
+			if at := touched[key]; !at.IsZero() {
+				if l.End == SweepClosed && !now.IsZero() && at.Before(closedAt[key]) && behind <= time.Second {
+					t.Errorf("%v is not closed, %s is held: %s", key, now, told(l))
+				}
 				continue
 			}
 			var size decimal.Decimal
@@ -1527,7 +1655,7 @@ func randomCloses(t *testing.T, seed uint64) {
 			if now.GreaterThan(size) {
 				t.Errorf("%v has grown from %s to %s: %+v", key, size, now, l)
 			}
-			if now.IsNegative() && l.End != SweepLook && l.End != SweepUnknown {
+			if now.IsNegative() && l.End != SweepLook && l.End != SweepUnknown && !strings.Contains(l.Reason, "the position book shows") {
 				t.Errorf("%v has turned around from %s to %s: %+v", key, size, now, l)
 			}
 			if now.IsNegative() && !slices.ContainsFunc(ids, func(id string) bool { // an order that was still open after the close
@@ -1565,8 +1693,8 @@ func randomCloses(t *testing.T, seed uint64) {
 				}
 			}
 			if now.IsPositive() && stopGone && !stopLeft && !moved[key] {
-				// The cancel can arrive after the last order book of the run.
-				after := l.End == SweepKept && ended.After(lastBook)
+				// The cancel can arrive when the run has read its last order book.
+				after := l.End == SweepKept && !ended.Before(lastBook)
 				named := l.End == SweepBare || l.End == SweepUnknown || l.End == SweepWrongMode || after
 				if !named || !strings.Contains(got.Text, l.Position.Symbol) {
 					t.Errorf("%v is open without its stop, and the report says %s in %q", key, told(l), got.Text)
