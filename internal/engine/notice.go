@@ -253,9 +253,9 @@ func (c *core) contractAlarms(a *contract, raise raiser) {
 		raise(AlarmNoStop, a.mode, a.key, "A POSITION HAS NO STOP",
 			"%s of %s is open, and one of your last orders here may have opened it. Nothing protects it. Choose it with Tab, then press s to set a stop or x to close it.", a.held(), name)
 	}
-	if !a.puzzled.IsZero() && c.now.Sub(a.puzzled) >= bookLate {
+	if a.puzzle != nil && c.now.Sub(a.puzzled) >= bookLate {
 		raise(AlarmNoStop, a.mode, a.key, "COINS MAY HAVE NO STOP",
-			"The wallet has more of %s than your orders here explain. A limit order that was cancelled may have bought it, or an order that was not found. Nothing protects it. Look at your broker, and sell it there if you do not want it.", name)
+			"The wallet has more of %s than your orders here explain. An order that was not found, or one that was cancelled, may have bought it. Nothing protects it. Look at your broker, and sell it there if you do not want it.", name)
 	}
 	if a.late(c.now) && (a.stop != nil || x != nil || !a.here.IsZero() || !a.seen.Decimal.IsZero()) {
 		raise(AlarmPositionLate, a.mode, a.key, "THE POSITION IS NOT UP TO DATE",

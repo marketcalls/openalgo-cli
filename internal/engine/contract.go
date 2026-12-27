@@ -88,7 +88,8 @@ type contract struct {
 	keep      bool            // the trader decided to keep the stop of a missing position
 	atBroker  *brokerStop
 	unclaimed bool        // it appeared unexplained, although an order of ours may have opened it
-	puzzled   time.Time   // since when there have been coins that one of two orders bought, or zero
+	puzzle    *order      // the wallet has had more since this order than the orders explain, or nil
+	puzzled   time.Time   // since when that has been so
 	doubted   *brokerStop // a stop order that may be at the broker although nobody can find it
 
 	unseen []decimal.Decimal // sales of a coin that the wallet has not shown yet
@@ -469,7 +470,7 @@ func (a *contract) idle(now time.Time) bool { return a.unused(now) && now.After(
 // unused reports whether nothing is left of the contract but that an order of the last
 // session was for it.
 func (a *contract) unused(now time.Time) bool {
-	return !a.exposed() && a.stop == nil && a.exit == nil && a.atBroker == nil && a.doubted == nil && a.here.IsZero() && !a.unclaimed &&
+	return !a.exposed() && a.stop == nil && a.exit == nil && a.atBroker == nil && a.doubted == nil && a.here.IsZero() && !a.unclaimed && a.puzzle == nil &&
 		len(a.orders) == 0 && len(a.waiting) == 0 && a.settling.IsZero() && now.After(a.closeAfter) && now.After(a.pastUntil) &&
 		!a.mayAppear(now)
 }
@@ -849,25 +850,27 @@ func (a *contract) seeSales(balance decimal.Decimal, now time.Time) {
 // yet, the coins that were sold look just like that.
 func (c *core) lateCoins(a *contract) {
 	doubts := a.doubts(c.now)
-	if len(a.orders) > 0 {
-		return
-	}
-	// When an order that was given up can have bought them as well, nobody can say which one
-	// it was. That order is looked for on, and names them itself when it is found.
-	switch unknown := (len(doubts) > 0 || !a.puzzled.IsZero()) && len(a.unseen) == 0 && c.ghostTraded(a, trade.Buy); {
-	case !unknown:
-		a.puzzled = time.Time{}
-	case a.puzzled.IsZero():
-		a.puzzled = c.now
-	}
-	if len(doubts) == 0 || !a.puzzled.IsZero() {
+	if len(a.orders) > 0 || c.book.Find(a.mode, a.ref(), a.product).Reading != trade.Reported {
 		return
 	}
 	if len(a.unseen) > 0 {
+		if len(doubts) == 0 {
+			return
+		}
 		if last := doubts[len(doubts)-1]; c.now.Sub(last.at) > restoreFor-bookLate && !last.told {
 			last.told = true
 			c.warn("%s: the wallet does not show your last sale, so it is not known whether the limit order before it bought more. Look at your broker", c.name(a.ref()))
 		}
+		return
+	}
+	puzzle := c.puzzleIn(a, doubts)
+	if puzzle != nil && a.puzzle == nil {
+		a.puzzled = c.now
+	}
+	a.puzzle = puzzle
+	// An order that was given up can have bought them as well. It names them itself when it is
+	// found, so they are not given to another one.
+	if len(doubts) == 0 || c.ghostTraded(a, trade.Buy) {
 		return
 	}
 	more, room := c.moreCoins(a, doubts[0].entry), decimal.Zero
@@ -894,14 +897,54 @@ func (c *core) lateCoins(a *contract) {
 	c.save(a.mode)
 }
 
+// puzzleIn returns the order since which the wallet has had coins that no order explains
+// although one that was given up can have bought them, or nil. The trader is told for as long
+// as the coins are there, also when that order is not looked for any more.
+func (c *core) puzzleIn(a *contract, doubts []*dropped) *order {
+	extra := func(o *order) decimal.Decimal {
+		if !o.wallet.Valid {
+			return decimal.Zero
+		}
+		return c.extraCoins(a, o)
+	}
+	if a.puzzle != nil && !extra(a.puzzle).LessThan(a.in.LotSize) {
+		return a.puzzle
+	}
+	var candidates []*order
+	room := decimal.Zero // more than this is not from here
+	for _, o := range c.ghosts {
+		if o.mode == a.mode && o.key == a.key && o.side == trade.Buy {
+			candidates, room = append(candidates, o), room.Add(o.quantity)
+		}
+	}
+	if len(candidates) > 0 && len(doubts) > 0 {
+		candidates = append(candidates, doubts[0].entry)
+	}
+	for _, d := range doubts {
+		room = room.Add(d.here)
+	}
+	index := slices.IndexFunc(candidates, func(o *order) bool {
+		more := extra(o)
+		return !more.LessThan(a.in.LotSize) && !more.GreaterThan(room)
+	})
+	if index < 0 {
+		return nil
+	}
+	return candidates[index]
+}
+
 // moreCoins returns how much more of a coin the wallet holds than the orders since then
 // explain, that one included. It is zero when that cannot be told now.
 func (c *core) moreCoins(a *contract, first *order) decimal.Decimal {
-	change, ended := c.walletGain(a, first, c.othersOf(first))
-	read := c.book.Find(a.mode, a.ref(), a.product)
-	if !first.wallet.Valid || read.Reading != trade.Reported || !c.book.SentAt.After(later(first.endedAt.Add(twoReads), ended.Add(bookLate))) {
+	if _, ended := c.walletGain(a, first, c.othersOf(first)); !first.wallet.Valid || !c.book.SentAt.After(later(first.endedAt.Add(twoReads), ended.Add(bookLate))) {
 		return decimal.Zero
 	}
+	return c.extraCoins(a, first)
+}
+
+// extraCoins is the same from the newest wallet, which can be late.
+func (c *core) extraCoins(a *contract, first *order) decimal.Decimal {
+	change, _ := c.walletGain(a, first, c.othersOf(first))
 	return change.Sub(first.signedFill())
 }
 

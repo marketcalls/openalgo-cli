@@ -345,7 +345,7 @@ func TestCoinsThatTwoOrdersCanHaveBought(t *testing.T) {
 			b.wantNoAlarm()
 			b.wait(5)
 			b.wantAlarm(AlarmNoStop)
-			b.wait(100) // the limit entry can be excluded by then, and still nobody has said what bought them
+			b.wait(400) // nothing is looked for any more, and still nobody has said what bought them
 			b.wantAlarm(AlarmNoStop)
 			if p, _ := b.snapshot().Position(b.key(coin)); !p.Quantity.IsZero() {
 				b.fail("%s are shown", p.Quantity)
@@ -383,6 +383,33 @@ func TestLateCoinsWhileEntriesAreNotSent(t *testing.T) {
 	b.wantMine(coin, 0.0002)
 	if s := b.stop(coin); s.State != StopWorking && s.State != StopProvisional {
 		b.fail("the stop is %+v", s)
+	}
+	b.wantNothingBroken()
+}
+
+// An order of the last session was given up, and what the wallet held before it is not known.
+// As long as the wallet has nothing that the orders do not explain, there is no alarm.
+func TestNoAlarmWithoutCoinsThatNobodyExplains(t *testing.T) {
+	b := limitCoins(t)
+	b.lots(5)
+	b.next(fate{unknown: true, notPlaced: true})
+	b.press(coin, trade.Buy)
+	b.giveUp()
+	b.wait(1)
+	b.kill()
+	b.boot()
+	b.wait(3)
+	if len(b.core.ghosts) != 1 || b.core.ghosts[0].wallet.Valid {
+		b.fail("the order is not known any more, or the wallet before it is")
+	}
+	b.turnOn()
+	b.next(fate{parts: []float64{}, noPush: true, zeroFilled: true, noFilled: true})
+	b.press(coin, trade.Buy)
+	for range 30 {
+		b.wait(1)
+		if b.hasAlarm(AlarmNoStop) {
+			b.fail("an alarm about coins that are not there")
+		}
 	}
 	b.wantNothingBroken()
 }
