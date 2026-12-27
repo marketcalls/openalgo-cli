@@ -1982,3 +1982,37 @@ func TestRestartAfterACloseWithALostEntry(t *testing.T) {
 		})
 	}
 }
+
+// A market entry and a limit entry are given up, and the limit entry is placed after all. An
+// equal one, still on its way, is taken for it until the answer names another order. That
+// answer is of a limit order, so the market entry does not take its place: nobody would
+// cancel it. Found by the random test, seed 1102587 with limit entries and a loss limit.
+func TestLateReplyIsOfALimitEntry(t *testing.T) {
+	b := newBench(t)
+	giveUp := func() {
+		b.until("the question to end the wait", func() bool { _, asked := b.question(AskEndWait); return asked })
+		b.answer(AskEndWait, AnswerYes)
+		b.wait(0.1)
+	}
+	b.turnOn()
+	b.next(fate{unknown: true, notPlaced: true})
+	b.buy()
+	giveUp()
+	b.send(TurnOff{Reason: OffByTrader})
+	b.limits("2%")
+	b.turnOn()
+	b.next(fate{unknown: true, placeAfter: 6 * time.Second, parts: []float64{}})
+	b.buy()
+	giveUp()
+	b.next(fate{uplink: 8 * time.Second, parts: []float64{}, noPush: true})
+	b.buy()
+	b.until("both are at the broker", func() bool { return len(b.server.account().orders) == 2 })
+	b.wait(6)
+	for _, o := range b.server.account().orders {
+		if !o.Status.Ended() {
+			b.fail("the limit order %s is still %v", o.ID, o.Status)
+		}
+	}
+	b.wantFlat()
+	b.wantNothingBroken()
+}

@@ -357,15 +357,29 @@ func (c *core) replied(a *contract, o *order, result trade.OrderResult) {
 var zeroFill = decimal.NewNullDecimal(decimal.Zero)
 
 // twin returns an order that was given up and that looks like this one, when a
-// late reply shows that the id found for this one was not its own.
+// late reply shows that the id found for this one was not its own. The two change places:
+// what was sent with a limit is followed as a limit entry, so that it is cancelled.
 func (c *core) twin(o *order, id string) *order {
-	index := slices.IndexFunc(c.ghosts, func(ghost *order) bool {
-		return ghost.mode == o.mode && ghost.key == o.key && ghost.side == o.side && ghost.quantity.Equal(o.quantity)
-	})
-	if index < 0 || id == "" || id == o.orderID {
+	if id == "" || id == o.orderID {
 		return nil
 	}
-	return c.ghosts[index]
+	var twin *order
+	for _, ghost := range c.ghosts {
+		if ghost.mode != o.mode || ghost.key != o.key || ghost.side != o.side || !ghost.quantity.Equal(o.quantity) {
+			continue
+		}
+		if twin == nil || ghost.limit.Equal(o.limit) && !twin.limit.Equal(o.limit) {
+			twin = ghost
+		}
+	}
+	switch {
+	case twin == nil:
+	case o.limited():
+		twin.limit = o.limit
+	default:
+		o.limit, twin.limit = twin.limit, o.limit
+	}
+	return twin
 }
 
 // other returns a new order to follow under the id of a late reply, when the row that
