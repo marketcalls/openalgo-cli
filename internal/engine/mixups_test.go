@@ -1805,3 +1805,50 @@ func TestHalfIsNotSentOnASlowAnswerWhenAnOrderCanStillCome(t *testing.T) {
 	b.wantHeld(call, 0)
 	b.wantNothingBroken()
 }
+
+// The program ends while it still doubts what the server shows. The next start cannot know
+// that its own order may have opened this, unless that was saved. Found by the random
+// test, seed 22090 with switches.
+func TestPositionInDoubtAtTheEndRaisesAnAlarmAfterARestart(t *testing.T) {
+	for name, wait := range map[string]struct{ before, down float64 }{
+		"at once": {0.2, 5}, "after a second": {1, 5}, "after three seconds": {3, 5},
+		"while the alarm shows": {6.5, 5}, "believed": {8, 5}, "a long time down": {7.5, 600},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.open()
+			b.server.noFlatRows = true
+			b.close(call)
+			b.wait(3)
+			b.server.elsewhere(call, 65)
+			b.wait(wait.before)
+			b.kill()
+			b.wait(wait.down)
+			b.boot()
+			b.wait(4)
+			b.wantHeld(call, 65)
+			b.wantAlarm(AlarmNoStop)
+		})
+	}
+}
+
+// A position from elsewhere is no concern of an order that ended long before.
+func TestPositionFromElsewhereAfterARestartRaisesNoAlarm(t *testing.T) {
+	b := flatAgain(t)
+	b.kill()
+	b.server.elsewhere(call, 65)
+	b.wait(600)
+	b.boot()
+	b.wait(10)
+	b.wantHeld(call, 65)
+	b.wantNoAlarm()
+	b = flatAgain(t)
+	b.kill()
+	b.wait(5)
+	b.boot()
+	b.wait(100)
+	b.wantNoAlarm()
+	b.server.elsewhere(call, 65)
+	b.wait(10)
+	b.wantNoAlarm()
+}

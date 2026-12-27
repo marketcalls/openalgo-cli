@@ -92,11 +92,13 @@ func (c *core) state(mode trade.Mode) store.State {
 			})
 		}
 		late := len(a.past) > 0 && c.now.Before(a.pastUntil)
-		if a.ours.IsZero() && a.stop == nil && !a.unclaimed && !late {
+		// What the server shows against our orders may be of one of them.
+		unclaimed := a.unclaimed || a.ours.IsZero() && a.stop == nil && !a.same.size.IsZero() && a.disputed(c.now) && c.mayBeOurs(mode, a.key)
+		if a.ours.IsZero() && a.stop == nil && !unclaimed && !late {
 			continue
 		}
 		position := store.Position{
-			Ref: a.ref(), Product: a.product, Here: a.ours, Entry: a.entry, EntryApproximate: a.approx, Unclaimed: a.unclaimed,
+			Ref: a.ref(), Product: a.product, Here: a.ours, Entry: a.entry, EntryApproximate: a.approx, Unclaimed: unclaimed,
 			BookAverage: a.before, // not compared yet, or the trader has not answered
 		}
 		if position.BookAverage.IsZero() {
@@ -142,6 +144,9 @@ func (c *core) restore(mode trade.Mode) {
 		a := c.contract(mode, c.instrument(saved.Ref), saved.Product)
 		a.here, a.ours, a.base, a.unclaimed = saved.Here, saved.Here, saved.Here, saved.Unclaimed
 		a.past, a.pastUntil = saved.Past, saved.PastUntil
+		if len(a.past) > 0 && a.here.IsZero() && saved.Stop == nil && c.now.Before(a.pastUntil.Add(restoreFor)) {
+			a.unclaimed = true // our orders were at work here a moment ago
+		}
 		a.hold = c.now
 		a.entry, a.approx, a.anchor = saved.Entry, saved.EntryApproximate, saved.Entry
 		a.before = saved.BookAverage

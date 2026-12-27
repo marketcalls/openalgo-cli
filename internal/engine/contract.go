@@ -695,6 +695,9 @@ func (c *core) changedElsewhere(a *contract, size decimal.Decimal, reported, twi
 	switch {
 	case reported && a.repeats(size, at):
 		// an old book, not a change
+		if a.disputed(c.now) {
+			c.saveSoon(a.mode) // a restart must know that this may be ours
+		}
 	case !reported:
 		if twice && at.Sub(a.missing) >= notReportedFor && a.here.IsZero() && a.stop == nil {
 			c.settle(a, decimal.Zero, at) // opened elsewhere, without a stop: nothing depends on it
