@@ -18,8 +18,9 @@ var laneRules = [...]struct {
 	gap  time.Duration // the least time between two starts
 }{
 	LaneAccount: {}, LaneScreen: {},
-	LaneSlow: {open: 2, gap: time.Second / 2},
-	LaneIdle: {open: 1, gap: time.Second},
+	LaneChart: {gap: time.Second / 2},
+	LaneSlow:  {open: 2, gap: time.Second / 2},
+	LaneIdle:  {open: 1, gap: time.Second},
 }
 
 type pacer struct {

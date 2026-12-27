@@ -36,9 +36,13 @@ const (
 	// LaneAccount: positions, the mode, the reads that find out what became of an
 	// order, and what an open review waits for.
 	LaneAccount Lane = iota
+	// LaneChart: the first history of a chart on screen, which is empty until then. At
+	// most two a second, for a trader who goes through many charts.
+	LaneChart
 	// LaneScreen: books, quotes, depth, and the details of what is held.
 	LaneScreen
-	// LaneSlow: history and option chains. At most two at a time and two a second.
+	// LaneSlow: option chains, and all other history. At most two at a time and two a
+	// second.
 	LaneSlow
 	// LaneIdle: what is only nice to have, such as the details of a watchlist. One at
 	// a time, and at most one a second.

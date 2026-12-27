@@ -99,6 +99,10 @@ func (c *core) readHistory() {
 	request := trade.HistoryRequest{Ref: g.key.Ref, Interval: g.interval, From: today.AddDays(-g.days()), To: lastDay(g.key.Exchange, c.now)}
 	g.next = c.now.Add(HistoryEvery)
 	j.read = &g.Read
+	j.lane = LaneSlow
+	if g.At.IsZero() && g.failures == 0 && g.wantedAt.Equal(c.now) {
+		j.lane = LaneChart // the trader looks at an empty chart
+	}
 	var candles []market.Candle
 	c.ask(j, func(ctx context.Context) (err error) {
 		candles, err = c.cfg.Gateway.History(ctx, request)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -298,6 +299,42 @@ func TestChartsInOrder(t *testing.T) {
 	if fresh := (&graph{key: ChartKey{fakeoa.Put, "1m"}, next: time.Unix(5, 0)}); !earlier(fresh, loaded) || earlier(loaded, fresh) {
 		t.Error("a chart without candles must go first")
 	}
+}
+
+// counted counts the reads of each lane.
+type counted struct {
+	Pacer
+	lanes [LaneIdle + 1]atomic.Int32
+}
+
+func (c *counted) Wait(ctx context.Context, lane Lane) error {
+	c.lanes[lane].Add(1)
+	return c.Pacer.Wait(ctx, lane)
+}
+
+// The first candles of a chart go before the details of all that is held, which the
+// trader does not look at.
+func TestFirstChartGoesBeforeTheRest(t *testing.T) {
+	key, pace := ChartKey{fakeoa.Stock, "5m"}, &counted{Pacer: NewPacer()}
+	onDesk(t, func(s *fakeoa.Server, cfg *Config) {
+		cfg.Pace = pace
+		for i := range 20 {
+			ref := market.Ref{Exchange: "NFO", Symbol: fmt.Sprintf("NIFTY29DEC26%dPE", 24000+50*i)}
+			s.TradeElsewhere(trade.ModeLive, ref, market.ProductNRML, trade.Buy, "65")
+		}
+	}, func(b *bench) {
+		b.after(100 * time.Millisecond) // the reads of a start have used up what may go at once
+		b.Watch(Needs{Charts: []ChartKey{key}, Prices: []market.Ref{fakeoa.Stock}, Depth: []market.Ref{fakeoa.Stock}, Topics: TopicOrders | TopicTrades | TopicFunds})
+		s := b.after(700 * time.Millisecond)
+		if s.Charts[key].At.IsZero() {
+			t.Errorf("the chart still waits, behind %d other requests", len(b.server.Requests("")))
+		}
+		// One that was read before is only corrected, which can wait for the rest.
+		b.after(time.Minute)
+		if first, others := pace.lanes[LaneChart].Load(), pace.lanes[LaneSlow].Load(); first != 1 || others < 1 {
+			t.Errorf("%d reads of the chart went first, and %d after the rest", first, others)
+		}
+	})
 }
 
 func TestDaysOfHistory(t *testing.T) {
