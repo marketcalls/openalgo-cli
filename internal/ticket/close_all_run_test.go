@@ -931,6 +931,39 @@ func TestCloseAllDoesNotSayMoreThanItKnows(t *testing.T) {
 	})
 }
 
+// The closing order is seen as open once, and fills when no order book can be read any more.
+func TestCloseAllDoesNotSayFromAnOldBookThatACloseIsOpen(t *testing.T) {
+	for name, silent := range map[string]func(b *bench){
+		"it cannot be read": func(b *bench) { b.server.Refuse("/orderbook", 500, "no") },
+		"it is empty":       func(b *bench) { b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = true }) },
+		"it is read":        nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBench(t, options{}, func(b *bench) {
+				b.hold(longCall)
+				b.leave(callStop)
+				id := b.readyToClose()
+				plan := fakeoa.Plan{Delay: 3 * time.Second}
+				if silent == nil {
+					plan = fakeoa.NeverFilled()
+				}
+				b.server.Plan(plan)
+				b.confirm(id)
+				b.wait(2500 * time.Millisecond)
+				end, reason := SweepBare, "its close was accepted, and has not filled yet. Look at the order"
+				if silent != nil {
+					silent(b)
+					end, reason = SweepUnknown, "its close was accepted, and no order book has shown it for the last seconds. Look at the order"
+				}
+				r := b.over(id, time.Minute)
+				if l := b.line(r, contract); l.End != end || !l.Stop || l.Reason != reason {
+					t.Error(told(l))
+				}
+			})
+		})
+	}
+}
+
 // OpenAlgo finds nothing when the broker answers it with an empty book too. That is not a
 // closed position.
 func TestCloseAllWhenOpenAlgoFindsNothing(t *testing.T) {
@@ -1837,8 +1870,10 @@ func randomCloses(t *testing.T, seed uint64) {
 			if l.End.Good() && !now.IsZero() {
 				t.Errorf("%v is not closed, %s is held: %+v", key, now, l)
 			}
-			// A close can still fill when nobody looks at the order book any more.
-			stillFills := strings.Contains(l.Reason, "has not filled yet") && (quit || len(b.server.Modes()) > 1)
+			// A close can still fill when the run has read its last order book.
+			stillFills := strings.Contains(l.Reason, "has not filled yet") && slices.ContainsFunc(b.server.Orders(mode), func(o fakeoa.Order) bool {
+				return market.NewKey(o.Ref, o.Product) == key && !o.PlacedAt.Before(closedAt[key]) && !o.EndedAt.Before(lastBook)
+			})
 			if (l.End == SweepStillOpen || l.End == SweepBare) && now.IsZero() && !moved[key] && !stillFills {
 				t.Errorf("%v is not open, and the report says %+v", key, l)
 			}

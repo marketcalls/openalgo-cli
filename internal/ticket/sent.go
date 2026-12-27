@@ -40,9 +40,11 @@ type sentOrder struct {
 	sentAt   time.Time
 
 	// What the order book says. row.ID is "" until the order was seen there, readAt
-	// is when the newest read started, and endedAt when a read showed its end.
+	// is when the newest read started, shownAt the same for the newest one that lists
+	// the order, and endedAt when a read showed its end.
 	row     trade.OrderRow
 	readAt  time.Time
+	shownAt time.Time
 	endedAt time.Time
 
 	// What the position book says, for the next full close. before is the position when
@@ -104,7 +106,7 @@ func (o *sentOrder) saw(rows []trade.OrderRow, sentAt, at time.Time) {
 	if i < 0 {
 		return
 	}
-	o.row = rows[i]
+	o.row, o.shownAt = rows[i], sentAt
 	if !o.row.Status.Ended() {
 		return
 	}

@@ -1241,6 +1241,8 @@ func (c *closeLine) end(now time.Time, last bool, whole Report) SweepLine {
 			return unknown("its close was filled, and no position book has shown it since. Look at the position", false)
 		case o.row.ID == "":
 			return unknown("its close was accepted, and the books do not show what became of it. Look at the position", false)
+		case passed(now, o.shownAt) > bookTime: // it may have filled since
+			return unknown("its close was accepted, and no order book has shown it for the last seconds. Look at the order", false)
 		default:
 			return open(SweepStillOpen, "its close was accepted, and has not filled yet. Look at the order", false)
 		}
