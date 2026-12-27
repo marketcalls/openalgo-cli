@@ -134,6 +134,10 @@ func (w *warner) order(o trade.NewOrder, id string) {
 		w.far(o.Ref, o.Side, o.Price, last, "the last price")
 	case trade.PriceStopLimit:
 		w.far(o.Ref, o.Side, o.Price, o.Trigger, "its trigger")
+		if o.Side == trade.Buy && o.Price.LessThan(o.Trigger) || o.Side == trade.Sell && o.Price.GreaterThan(o.Trigger) {
+			w.warn(WarnLimitSide, LevelMustAccept, "When the price of %s reaches the trigger of %s, a %s limit of %s does not trade at once: the order waits, and a stop would not protect you. For a stop choose a limit at the trigger or %s it.",
+				o.Symbol, inWords(w.desk, o.Ref, o.Trigger), o.Side, inWords(w.desk, o.Ref, o.Price), beyond(o.Side))
+		}
 	}
 	passed := o.Side == trade.Buy && last.GreaterThanOrEqual(o.Trigger) || o.Side == trade.Sell && last.LessThanOrEqual(o.Trigger)
 	if o.Trigger.IsPositive() && last.IsPositive() && passed {

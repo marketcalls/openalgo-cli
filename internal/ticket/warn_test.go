@@ -271,6 +271,20 @@ func TestWarnings(t *testing.T) {
 		"a sandbox pair": {request: PlaceGTT{standing(func(o *trade.NewGTT) {
 			o.Kind, o.Above = trade.GTTPair, trade.GTTTrigger{Trigger: d("120"), Limit: d("119")}
 		})}, desk: sandbox, change: costKnown, want: "pair"},
+		"a buy stop with a low limit": {
+			request: Place{buying(priced(trade.PriceStopLimit, "109", "110"))}, change: costKnown, want: "limit_side!",
+			text: map[WarningKind]string{WarnLimitSide: "reaches the trigger of 110.00, a BUY limit of 109.00 does not trade at once: the order waits, and a stop would not protect you. For a stop choose a limit at the trigger or above it."},
+		},
+		"a buy stop at its limit": {request: Place{buying(priced(trade.PriceStopLimit, "110", "110"))}, change: costKnown},
+		"a sell stop with a high limit": {
+			request: Place{buying(selling, priced(trade.PriceStopLimit, "91", "90"))}, change: costKnown, want: "limit_side!",
+			text: map[WarningKind]string{WarnLimitSide: "a SELL limit of 91.00 does not trade at once: the order waits, and a stop would not protect you. For a stop choose a limit at the trigger or below it."},
+		},
+		"a change to a high limit": {request: change(partly(), limit("71.05")), change: costKnown, want: "limit_side!,part_filled,disclosed"},
+		"a bad stop in a basket": {
+			request: PlaceBasket{[]trade.NewOrder{buying(), buying(on(put, market.ProductNRML, "65"), priced(trade.PriceStopLimit, "79", "90"))}}, change: costKnown, want: "limit_side!,not_together",
+		},
+		"a bad stop in pieces": {request: PlaceSplit{buying(lots("3510"), priced(trade.PriceStopLimit, "109", "110")), d("1755")}, change: costKnown, want: "limit_side!,pieces"},
 		"a standing sell at the market": {
 			request: PlaceGTT{standing(atTrigger)}, change: costKnown, want: "standing_market!",
 			text: map[WarningKind]string{WarnStandingMarket: "a stop would not protect you. To set the limit yourself, choose LIMIT with a price a little below the trigger."},

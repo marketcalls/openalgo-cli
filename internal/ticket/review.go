@@ -153,6 +153,9 @@ const (
 	// depending on the broker, it may first open the position at the market, and one
 	// side may stay when the other has traded. The server does not say which applies.
 	WarnPair WarningKind = "pair"
+	// WarnLimitSide (must accept, for a stop with a limit): the limit is on the side of the
+	// trigger where it does not trade at once. That can be meant, but it is no stop.
+	WarnLimitSide WarningKind = "limit_side"
 	// WarnStandingMarket (must accept, for a standing order at the market): some brokers
 	// make it a limit order whose limit comes from the price of now, so a stop may not
 	// trade when its trigger is reached. The server does not say which applies.
