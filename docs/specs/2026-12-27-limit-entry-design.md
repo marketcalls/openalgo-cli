@@ -107,7 +107,7 @@ Below or beside it stands `limit 114.60`, with the reason after it when there is
 - BUY: ask plus the cap, rounded **down** to the tick. SELL: bid less the cap, rounded **up**. So the cap is never exceeded. A cap below one tick means "at the ask" or "at the bid".
 - It is one cap for every symbol.
 - The limit is worked out in the engine when the press arrives, from the newest price it has, and **then fixed**. A press that waits for its turn keeps its limit.
-- The press is refused, with the reason, and nothing is sent when there is no ask (for a sell: no bid) or it is more than 5 seconds old, when that price has just jumped by more than 50% and waits to be confirmed, when the tick size is not known, or when the limit is not above 0.
+- The press is refused, with the reason, and nothing is sent when there is no ask (for a sell: no bid) or it is more than 5 seconds old (one that was asked for is as old as the question), when that price has just jumped by more than 50% and waits to be confirmed, when the tick size is not known, or when the limit is not above 0.
 - There is no fallback to the last price and none to MARKET.
 - **An arrow against an open position closes or reduces it, at the market. It is never refused for want of a limit.**
 
@@ -142,7 +142,7 @@ It is there from the moment the order is accepted, and closes whatever is open. 
 
 | Press | Rule |
 |---|---|
-| the same arrow | waits up to 750 ms while the order has not ended, then is refused: "the limit order before it is still open" |
+| the same arrow | waits up to 750 ms while the order has not ended, then is refused: "the limit order before it is still open". The same while the request of the one before it has not been answered, when another row of the order book was taken for it: "the answer to the limit order before it has not come yet" |
 | `x`, F6, a stop, a target | **the cancel goes first. The close follows as soon as the cancel has any answer, or after 0.5 seconds at most.** The status of the order is not waited for. When it has no id yet, the close goes at once. What fills later is closed too |
 | `h`, `r`, the opposite arrow | the order is called off, and the press waits until it is known what filled, at most 5 seconds, then acts on that. With nothing held: "there is no position". It never opens the other side |
 | F7 | called off; the stop stays for what filled |
