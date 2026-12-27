@@ -1,6 +1,7 @@
 package fakeoa
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -325,15 +326,35 @@ func roundTo(price, tick decimal.Decimal) decimal.Decimal {
 	return market.Instrument{TickSize: tick}.RoundPrice(price, market.RoundNearest)
 }
 
-// search returns the contracts whose symbol contains the text.
+// searchMost is how many instruments a real server sends for one search.
+const searchMost = 500
+
+// search returns the contracts whose symbol contains every word of the text: first the one
+// with exactly this name, then those that begin with it, and then the others, each time the
+// short names before the long ones, and by the alphabet.
 func (s *Server) search(text, exchange string) []Contract {
+	text = strings.ToUpper(strings.TrimSpace(text))
+	words := strings.Fields(text)
 	var found []Contract
 	for _, c := range s.contracts {
-		if strings.Contains(c.Symbol, strings.ToUpper(text)) && (exchange == "" || exchange == c.Exchange) {
+		misses := func(word string) bool { return !strings.Contains(c.Symbol, word) }
+		if (exchange == "" || exchange == c.Exchange) && !slices.ContainsFunc(words, misses) {
 			found = append(found, c)
 		}
 	}
-	return found
+	rank := func(symbol string) int {
+		switch {
+		case symbol == text:
+			return 0
+		case strings.HasPrefix(symbol, text):
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(found, func(a, b Contract) int {
+		return cmp.Or(cmp.Compare(rank(a.Symbol), rank(b.Symbol)), cmp.Compare(len(a.Symbol), len(b.Symbol)), cmp.Compare(a.Symbol, b.Symbol))
+	})
+	return found[:min(len(found), cmp.Or(s.behavior.SearchMost, searchMost))]
 }
 
 // reference returns the instrument that decides which strike is at the money: the

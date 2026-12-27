@@ -794,3 +794,48 @@ func TestSameNamesOnTwoExchanges(t *testing.T) {
 		}
 	})
 }
+
+// The list of all strikes of an expiry is found with a search, so the order and the limit
+// must be those of a real server.
+func TestSearchOrder(t *testing.T) {
+	expiry := market.Date{Year: 2026, Month: time.December, Day: 29}
+	contracts := slices.Concat(Ladder("BANKNIFTY", "NFO", expiry, "9000", "100", 2), Ladder("NIFTY", "NFO", expiry, "24000", "50", 3), ContractsFrom())
+	synctest.Test(t, func(t *testing.T) {
+		s := New(Config{Contracts: contracts})
+		defer s.Close()
+		g := trade.New(trade.Config{BaseURL: s.BaseURL(), APIKey: Key, Strategy: "test", Dial: s.Dial})
+		names := func(text, exchange string) (names []string) {
+			found, err := g.Search(t.Context(), text, exchange)
+			if err != nil {
+				t.Errorf("%q: %v", text, err)
+			}
+			for _, in := range found {
+				names = append(names, in.Symbol)
+			}
+			return names
+		}
+		all := []string{
+			"NIFTY29DEC2624000CE", "NIFTY29DEC2624000PE", "NIFTY29DEC2624050CE", "NIFTY29DEC2624050PE", "NIFTY29DEC2624100CE", "NIFTY29DEC2624100PE",
+			"BANKNIFTY29DEC269000CE", "BANKNIFTY29DEC269000PE", "BANKNIFTY29DEC269100CE", "BANKNIFTY29DEC269100PE",
+		}
+		if got := names("nifty29dec26", "NFO"); !slices.Equal(got, all) {
+			t.Errorf("those that begin with the text come first, the short ones before the long ones: %v", got)
+		}
+		if got := names("NIFTY29DEC2624050PE", ""); !slices.Equal(got, all[3:4]) {
+			t.Errorf("an exact name: %v", got)
+		}
+		if got := names("24050 bank nifty", "NFO"); got != nil {
+			t.Errorf("a word that is missing: %v", got)
+		}
+		if got := names("9000 nifty pe", "NFO"); !slices.Equal(got, all[7:8]) {
+			t.Errorf("words in any order: %v", got)
+		}
+		if got := names("NIFTY", ""); got[0] != "NIFTY" {
+			t.Errorf("the exact name comes first: %v", got)
+		}
+		s.Behave(func(b *Behavior) { b.SearchMost = 7 })
+		if got := names("NIFTY29DEC26", "NFO"); !slices.Equal(got, all[:7]) {
+			t.Errorf("the most that is sent: %v", got)
+		}
+	})
+}

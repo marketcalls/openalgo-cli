@@ -104,6 +104,9 @@ type Behavior struct {
 	// Unreachable refuses every new connection, and drops requests that come in on
 	// an open one. A WebSocket that is open stays so until DropFeed.
 	Unreachable bool
+	// SearchMost is how many instruments one search finds at most, or 0 for the 500 of a
+	// real server.
+	SearchMost int
 	// Shapes are how the books of the broker look.
 	Shapes Shapes
 	// Sessions gives the trading hours of a date. Nil means open all day.

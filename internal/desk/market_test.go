@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -719,7 +720,7 @@ func TestSearch(t *testing.T) {
 		}
 		// Who types a part of a contract wants the contract, not the chain.
 		b.Search("24500CE")
-		if first := b.after(time.Second).Search.Results[0]; first.Options || first.Ref != fakeoa.Call {
+		if first := b.after(time.Second).Search.Results[0]; first.Options || !strings.HasSuffix(first.Symbol, "24500CE") {
 			t.Errorf("the first for a part of a contract is %+v", first)
 		}
 		b.Search("NIF")
