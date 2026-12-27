@@ -1215,7 +1215,11 @@ func (s *simServer) fill(o *simOrder, quantity decimal.Decimal) {
 		quantity = quantity.Sub(met)
 	}
 	if quantity.IsPositive() {
-		s.trade(o, quantity, s.fillPrice(o))
+		price := s.fillPrice(o)
+		if o.mode == trade.ModeSandbox && o.fate.limit.IsPositive() {
+			price = o.fate.limit // it looks at the last price, and fills at the limit itself
+		}
+		s.trade(o, quantity, price)
 	}
 }
 

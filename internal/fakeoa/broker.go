@@ -227,11 +227,15 @@ func (s *Server) matchOrder(a *account, o *order) {
 func (o *order) waiting() bool { return !o.plan.Rest && o.plan.Reject == "" && !o.cancelled }
 
 // fillPrice returns the price an order fills at now, or false when there is none.
-func (s *Server) fillPrice(o *order) (decimal.Decimal, bool) {
+func (s *Server) fillPrice(a *account, o *order) (decimal.Decimal, bool) {
 	if o.plan.Price.IsPositive() {
 		return o.plan.Price, true
 	}
 	market := s.prices[o.ref]
+	if a.mode == trade.ModeSandbox && o.kind == trade.PriceLimit {
+		// The sandbox looks at the last price, and fills at the limit itself.
+		return o.price, market.Last.IsPositive() && !o.side.Signed(market.Last.Sub(o.price)).IsPositive()
+	}
 	price := market.Ask
 	if o.side == trade.Sell {
 		price = market.Bid
@@ -260,6 +264,9 @@ func (s *Server) work(a *account, o *order) {
 		switch {
 		case len(o.plan.Parts) > 0:
 			part := decimal.Min(o.plan.Parts[0], left)
+			if a.mode == trade.ModeSandbox && o.kind == trade.PriceLimit {
+				part = left // all or nothing there
+			}
 			if !s.fill(a, o, part) {
 				return
 			}
@@ -283,12 +290,51 @@ func (s *Server) work(a *account, o *order) {
 }
 
 // fill executes a part of an order at the market price. It reports false when
-// there is no price to do it at.
+// there is no price to do it at. An open limit order of the same account that is the best
+// price of the other side is met first.
 func (s *Server) fill(a *account, o *order, quantity decimal.Decimal) bool {
-	price, ok := s.fillPrice(o)
+	for quantity.IsPositive() {
+		own := s.meets(a, o)
+		if own == nil {
+			break
+		}
+		part := decimal.Min(quantity, own.quantity.Sub(own.filled))
+		s.execute(a, own, part, own.price)
+		s.execute(a, o, part, own.price)
+		if quantity = quantity.Sub(part); quantity.IsZero() {
+			return true
+		}
+	}
+	price, ok := s.fillPrice(a, o)
 	if !ok || !quantity.IsPositive() {
 		return false
 	}
+	s.execute(a, o, quantity, price)
+	return true
+}
+
+// meets returns the open limit order of this account that an order trades with, or nil.
+// Orders of the sandbox do not meet.
+func (s *Server) meets(a *account, o *order) *order {
+	if a.mode == trade.ModeSandbox || o.plan.Price.IsPositive() {
+		return nil
+	}
+	best := s.prices[o.ref].Bid
+	if o.side == trade.Buy {
+		best = s.prices[o.ref].Ask
+	}
+	i := slices.IndexFunc(a.orders, func(own *order) bool {
+		return own.ref == o.ref && own.side != o.side && own.status == statusOpen && own.price.IsPositive() &&
+			(!best.IsPositive() || !own.side.Signed(own.price.Sub(best)).IsNegative()) &&
+			(!o.price.IsPositive() || !o.side.Signed(own.price.Sub(o.price)).IsPositive())
+	})
+	if i < 0 {
+		return nil
+	}
+	return a.orders[i]
+}
+
+func (s *Server) execute(a *account, o *order, quantity, price decimal.Decimal) {
 	o.filled = o.filled.Add(quantity)
 	o.value = o.value.Add(quantity.Mul(price))
 	a.trades = append(a.trades, trade.Trade{OrderID: o.id, Ref: o.ref, Product: o.product, Side: o.side, Quantity: quantity, Price: price})
@@ -298,7 +344,6 @@ func (s *Server) fill(a *account, o *order, quantity decimal.Decimal) bool {
 	} else {
 		s.push(a, o)
 	}
-	return true
 }
 
 func (s *Server) end(a *account, o *order, status, reason string) {
@@ -399,6 +444,7 @@ func (s *Server) Positions(mode trade.Mode) []Holding {
 // Order is an order as it really is.
 type Order struct {
 	trade.Order
+	Limit    decimal.Decimal
 	Strategy string
 	PlacedAt time.Time
 }
@@ -415,7 +461,7 @@ func (s *Server) Orders(mode trade.Mode) []Order {
 				Status: trade.ParseOrderStatus(o.status), StatusText: o.status, Quantity: o.quantity,
 				Filled: decimal.NewNullDecimal(o.filled), AveragePrice: o.average(), Trigger: o.trigger, Reason: o.reason,
 			},
-			Strategy: o.strategy, PlacedAt: o.at,
+			Limit: o.price, Strategy: o.strategy, PlacedAt: o.at,
 		})
 	}
 	return out

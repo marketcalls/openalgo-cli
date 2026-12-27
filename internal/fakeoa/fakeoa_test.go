@@ -794,3 +794,74 @@ func TestSameNamesOnTwoExchanges(t *testing.T) {
 		}
 	})
 }
+
+func limited(quantity, limit string) trade.LimitOrder {
+	o := buy(quantity)
+	return trade.LimitOrder{Ref: o.Ref, Product: o.Product, Side: o.Side, Quantity: o.Quantity, Limit: dec(limit), Mode: o.Mode}
+}
+
+// What is left of a limit order can be the best price there is. An order on the other
+// side then trades with it, and the position stays what it was.
+func TestOrdersOfOneAccountMeet(t *testing.T) {
+	bubble(t, func(t *testing.T, s *Server, g *trade.Client) {
+		s.SetPrice(Call, Price{Last: dec("100"), Bid: dec("99.95"), Ask: dec("100.05")})
+		s.Plan(PartlyFilled("65"))
+		g.PlaceLimit(t.Context(), limited("195", "102.05"))
+		holds(t, s, trade.ModeLive, "65")
+
+		sell := buy("65")
+		sell.Side = trade.Sell
+		g.PlaceMarket(t.Context(), sell)
+		holds(t, s, trade.ModeLive, "65")
+		if o := s.Orders(trade.ModeLive); !o[0].Filled.Decimal.Equal(dec("130")) || o[1].Status != trade.OrderComplete || !o[1].AveragePrice.Equal(dec("102.05")) {
+			t.Errorf("got %+v", o)
+		}
+		sell.Quantity = dec("130") // half of it meets our own order, and the rest the market
+		g.PlaceMarket(t.Context(), sell)
+		holds(t, s, trade.ModeLive, "0")
+		if o := s.Orders(trade.ModeLive); o[0].Status != trade.OrderComplete || !o[2].AveragePrice.Equal(dec("101")) {
+			t.Errorf("got %+v", o)
+		}
+		// Below the bid of the market nobody meets it.
+		s.Plan(NeverFilled())
+		g.PlaceLimit(t.Context(), limited("65", "99"))
+		g.PlaceMarket(t.Context(), sell)
+		holds(t, s, trade.ModeLive, "-130")
+	})
+}
+
+// The sandbox goes by the last price, fills all or nothing, and at the limit itself.
+func TestLimitOrdersInTheSandbox(t *testing.T) {
+	bubble(t, func(t *testing.T, s *Server, g *trade.Client) {
+		s.SetMode(trade.ModeSandbox)
+		order := limited("130", "101")
+		order.Mode = trade.ModeSandbox
+		s.SetPrice(Call, Price{Last: dec("102"), Bid: dec("99.95"), Ask: dec("100.05")})
+		g.PlaceLimit(t.Context(), order)
+		holds(t, s, trade.ModeSandbox, "0")
+		s.SetPrice(Call, Price{Last: dec("100.50"), Bid: dec("105"), Ask: dec("106")})
+		holds(t, s, trade.ModeSandbox, "130")
+		if o := s.Orders(trade.ModeSandbox)[0]; !o.AveragePrice.Equal(dec("101")) {
+			t.Errorf("filled at %s", o.AveragePrice)
+		}
+	})
+}
+
+// Many brokers say of a cancelled order that nothing has filled, whatever did.
+func TestCancelledOrderThatReportsZero(t *testing.T) {
+	bubble(t, func(t *testing.T, s *Server, g *trade.Client) {
+		s.Move(Call, "100")
+		s.Behave(func(b *Behavior) { b.ZeroFilled = true })
+		s.Plan(PartlyFilled("65"))
+		id := g.PlaceLimit(t.Context(), limited("130", "102.05")).OrderID
+		if read := g.OrderStatus(t.Context(), id); !read.Order.Filled.Decimal.Equal(dec("65")) {
+			t.Errorf("while it is open: %+v", read.Order)
+		}
+		g.Cancel(t.Context(), trade.CancelOrder{OrderID: id, Mode: trade.ModeLive})
+		read := g.OrderStatus(t.Context(), id)
+		if read.Order.Status != trade.OrderCancelled || !read.Order.Filled.Valid || !read.Order.Filled.Decimal.IsZero() {
+			t.Errorf("after the cancel: %+v", read.Order)
+		}
+		holds(t, s, trade.ModeLive, "65")
+	})
+}

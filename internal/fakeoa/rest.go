@@ -396,9 +396,17 @@ func (s *Server) orderRow(a *account, o *order) object {
 		row["strategy"] = o.strategy
 	}
 	if a.mode == trade.ModeSandbox || !s.behavior.HideFilled {
-		row["filled_quantity"] = num(o.filled)
+		row["filled_quantity"] = num(s.toldFilled(a, o))
 	}
 	return row
+}
+
+// toldFilled is how much of an order has filled as the server says it.
+func (s *Server) toldFilled(a *account, o *order) decimal.Decimal {
+	if s.behavior.ZeroFilled && a.mode == trade.ModeLive && o.status == statusCancelled {
+		return decimal.Zero
+	}
+	return o.filled
 }
 
 func (s *Server) orderStatus(a *account, id string) reply {
