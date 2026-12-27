@@ -347,7 +347,8 @@ func reviewRequest(f Frame, request ticket.Request) []reviewLine {
 	case ticket.PlaceGTT:
 		return append(reviewStanding(f, r.Order), reviewNow(f, r.Order.Ref))
 	case ticket.ModifyGTT:
-		return append(reviewStanding(f, r.Order), reviewLine{text: reviewIndent + reviewNumber(f, r.Was.ID)}, reviewNow(f, r.Was.Ref))
+		lines := append(reviewStanding(f, r.Order), reviewStood(f, r.Was)...)
+		return append(lines, reviewLine{text: reviewIndent + reviewNumber(f, r.Was.ID)}, reviewNow(f, r.Was.Ref))
 	case ticket.CancelGTT:
 		return reviewWaiting(f, r.Was)
 	case ticket.StartStrategy:
@@ -533,6 +534,26 @@ func reviewWaiting(f Frame, g trade.GTT) []reviewLine {
 	}
 	lines = append(lines, reviewLine{text: reviewIndent + reviewNumber(f, g.ID), mark: "order"})
 	return append(lines, reviewNow(f, g.Ref))
+}
+
+// reviewStood says what a standing order was before the change, one line for each trigger.
+func reviewStood(f Frame, g trade.GTT) []reviewLine {
+	in, start := sheetInstrument(f, g.Ref), "it was "
+	var lines []reviewLine
+	for i, trigger := range g.Triggers {
+		text := "at the trigger " + sheetPrice(in, trigger)
+		if i < len(g.Legs) {
+			leg := g.Legs[i]
+			quantity := sheetHeld(f, leg.Quantity, func(d decimal.Decimal) string { return sheetQuantity(g.Ref, d) })
+			text = quantity + " " + text + ": " + reviewTriggered(in, leg.PriceType, leg.Price)
+		}
+		lines = append(lines, reviewLine{text: reviewIndent + start + text})
+		start = "and "
+	}
+	if len(lines) > 0 {
+		lines[len(lines)-1].mark = "was"
+	}
+	return lines
 }
 
 func reviewStrategy(f Frame, s trade.Strategy, run string) []reviewLine {

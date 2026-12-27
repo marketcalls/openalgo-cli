@@ -55,6 +55,9 @@ func TestReviewShowsTheRequest(t *testing.T) {
 		Below: trade.GTTTrigger{Trigger: dec("1400"), Limit: dec("1399")}, Above: trade.GTTTrigger{Trigger: dec("1600"), Limit: dec("1601")},
 	}
 	waiting := trade.GTT{ID: "7001", Ref: sampleStock, Triggers: []decimal.Decimal{dec("1400")}, Legs: []trade.GTTLeg{{Side: trade.Buy, Quantity: dec("40"), Price: dec("1401"), PriceType: trade.PriceLimit}}}
+	pair := trade.GTT{ID: "7002", Ref: sampleStock, Kind: trade.GTTPair, Triggers: []decimal.Decimal{dec("1390"), dec("1610")}, Legs: []trade.GTTLeg{
+		{Side: trade.Sell, Quantity: dec("65"), Price: dec("1389"), PriceType: trade.PriceLimit}, {Side: trade.Sell, Quantity: dec("65"), Price: dec("1609"), PriceType: trade.PriceLimit},
+	}}
 	strategy := trade.Strategy{ID: 7, Name: "Morning straddle", Underlying: "NIFTY", EntryTime: "09:20", ExitTime: "15:10"}
 
 	for _, test := range []struct {
@@ -78,7 +81,12 @@ func TestReviewShowsTheRequest(t *testing.T) {
 		{"standing", ticket.PlaceGTT{Order: standing}, []string{
 			"SELL  40  ABC", "when the price falls to 1,400.00: LIMIT at 1,399.00", "when the price rises to 1,600.00: LIMIT at 1,601.00", "NSE   CNC",
 		}},
-		{"change standing", ticket.ModifyGTT{Was: waiting, Order: standing}, []string{"Change this standing order?", "order number 7001"}},
+		{"change standing", ticket.ModifyGTT{Was: waiting, Order: standing}, []string{
+			"Change this standing order?", "it was 40 at the trigger 1,400.00: LIMIT at 1,401.00", "order number 7001",
+		}},
+		{"change a standing pair", ticket.ModifyGTT{Was: pair, Order: standing}, []string{
+			"it was 65 at the trigger 1,390.00: LIMIT at 1,389.00", "and 65 at the trigger 1,610.00: LIMIT at 1,609.00",
+		}},
 		{"cancel standing", ticket.CancelGTT{Was: waiting}, []string{"Cancel this standing order?", "at the trigger 1,400.00: BUY 40, LIMIT at 1,401.00", "order number 7001"}},
 		{"start", ticket.StartStrategy{Strategy: strategy, Mode: trade.RunSandbox}, []string{
 			"SANDBOX   sandbox mode, no real order is sent", "The mode of OpenAlgo does not change it", "Morning straddle", "from 09:20 to 15:10", "as a SANDBOX run", "enter start, SANDBOX",
@@ -270,14 +278,16 @@ func TestReviewCost(t *testing.T) {
 // does not.
 func TestReviewInPrivate(t *testing.T) {
 	row := trade.OrderRow{Order: trade.Order{ID: "secret-order", Ref: sampleCall, Side: trade.Sell, PriceType: trade.PriceLimit, Quantity: secretAmount, Filled: secretNull}, Price: dec("99.50")}
+	standing := trade.GTT{ID: "secret-order", Ref: sampleCall, Triggers: []decimal.Decimal{dec("90")}, Legs: []trade.GTTLeg{{Side: trade.Sell, PriceType: trade.PriceLimit, Quantity: secretAmount, Price: dec("89")}}}
 	for name, test := range map[string]struct {
 		request ticket.Request
 		want    []string
 	}{
-		"place":  {ticket.Place{Order: reviewLeg(trade.Buy, sampleCall, "130")}, []string{"BUY   130  NIFTY29DEC2624500CE", "available ***"}},
-		"modify": {ticket.Modify{Was: row, Order: reviewLeg(trade.Sell, sampleCall, "130")}, []string{"SELL  130", "it was ***", "order number ***"}},
-		"cancel": {ticket.Cancel{Order: row}, []string{"SELL  ***  NIFTY29DEC2624500CE", "order number ***"}},
-		"close":  {ticket.Close{Position: trade.Position{Ref: sampleCall, Quantity: secretNull}}, []string{"CLOSE  NIFTY29DEC2624500CE", "whatever its size"}},
+		"place":           {ticket.Place{Order: reviewLeg(trade.Buy, sampleCall, "130")}, []string{"BUY   130  NIFTY29DEC2624500CE", "available ***"}},
+		"modify":          {ticket.Modify{Was: row, Order: reviewLeg(trade.Sell, sampleCall, "130")}, []string{"SELL  130", "it was ***", "order number ***"}},
+		"cancel":          {ticket.Cancel{Order: row}, []string{"SELL  ***  NIFTY29DEC2624500CE", "order number ***"}},
+		"change standing": {ticket.ModifyGTT{Was: standing, Order: trade.NewGTT{Ref: sampleCall, Quantity: dec("130")}}, []string{"it was *** at the trigger 90.00: LIMIT at 89.00", "order number ***"}},
+		"close":           {ticket.Close{Position: trade.Position{Ref: sampleCall, Quantity: secretNull}}, []string{"CLOSE  NIFTY29DEC2624500CE", "whatever its size"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := reviewing(74, 24, test.request, func(r *ticket.Review) { r.Cost.Available = secretNull })

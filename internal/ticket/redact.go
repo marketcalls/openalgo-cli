@@ -96,7 +96,11 @@ func redactedRow(o trade.OrderRow) trade.OrderRow {
 // redactedRequest removes what a request says about the account as it is.
 func redactedRequest(request Request) Request {
 	standing := func(g trade.GTT) trade.GTT {
-		return trade.GTT{Status: g.Status, Active: g.Active, Ref: g.Ref, Kind: g.Kind, Triggers: g.Triggers}
+		legs := make([]trade.GTTLeg, len(g.Legs))
+		for i, leg := range g.Legs {
+			legs[i] = trade.GTTLeg{Side: leg.Side, Product: leg.Product, PriceType: leg.PriceType, Price: leg.Price}
+		}
+		return trade.GTT{Status: g.Status, Active: g.Active, Ref: g.Ref, Kind: g.Kind, Triggers: g.Triggers, Legs: legs}
 	}
 	switch r := request.(type) {
 	case Modify:
