@@ -10,12 +10,14 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/marketcalls/openalgo-cli/internal/desk"
+	"github.com/marketcalls/openalgo-cli/internal/market"
 	"github.com/marketcalls/openalgo-cli/internal/ticket"
 	"github.com/marketcalls/openalgo-cli/internal/trade"
 	"github.com/shopspring/decimal"
 )
 
-// This file draws a cancel all: its review, and what became of each order of it.
+// This file draws a cancel all and a close all: the review, and what became of each order
+// or position.
 
 // openIn counts the orders of a list that a cancel can still leave for.
 func openIn(all ticket.CancelAll) (n int) {
@@ -70,10 +72,127 @@ func reviewCancelAll(f Frame, all ticket.CancelAll) (lines []reviewLine) {
 	return lines
 }
 
-// reviewWhy is a reason not to send, in words that fit many orders too.
-func reviewWhy(request ticket.Request, err error) string {
-	if _, all := request.(ticket.CancelAll); all {
+// closable counts the positions of a list that something is sent for, and all that are open.
+func closable(all ticket.CloseAll) (sent, of int) {
+	for _, p := range all.Positions {
+		if p.Sent() {
+			sent++
+		}
+	}
+	return sent, len(all.Positions) + all.More
+}
+
+// closeAllQuestion has the number in it, like cancelAllQuestion.
+func closeAllQuestion(all ticket.CloseAll) string {
+	switch n, of := closable(all); {
+	case of == 0:
+		return "Close ALL open positions at the market?"
+	case n < of:
+		return fmt.Sprintf("Close %d of %d positions at the market?", n, of)
+	case n == 1:
+		return "Close the ONE open position at the market?"
+	default:
+		return fmt.Sprintf("Close ALL %d positions at the market?", n)
+	}
+}
+
+// closeAllDoes says what Enter does.
+func closeAllDoes(all ticket.CloseAll) string {
+	if n, _ := closable(all); n != 1 {
+		return fmt.Sprintf("close %d positions", n)
+	}
+	return "close the position"
+}
+
+// reviewCloseAll lists the positions that are closed, each with the orders that are cancelled
+// before, and then those that stay. A position that has turned around, or has moved from one
+// list to the other, has to be on screen again before Enter works.
+func reviewCloseAll(f Frame, all ticket.CloseAll) (lines []reviewLine) {
+	var stay []reviewLine
+	number, staying, closes := 0, 0, false
+	for i, p := range all.Positions {
+		drawn := &lines
 		switch {
+		case p.Stays != "":
+			drawn = &stay
+			staying++
+			about := []string{f.Theme.Bold.Render(Flat(p.Symbol)), Flat(p.Exchange), reviewProduct(p.Product), f.Held(p.Quantity, func(q decimal.Decimal) string { return reviewSigned(p.Ref, q) })}
+			stay = append(stay, reviewLine{text: "   " + strings.Join(about, "   ")})
+			stay = append(stay, reviewText(f, "   "+reviewIndent, p.Stays, &f.Theme.Warn)...)
+		case !p.Sent():
+			lines = append(lines, reviewLine{text: "   " + f.Theme.Bold.Render(Flat(p.Symbol))})
+			lines = append(lines, reviewText(f, "   "+reviewIndent, "it is closed already. Nothing is sent for it.", &f.Theme.Dim)...)
+		default:
+			number++
+			closes = closes || !p.Closed
+			lines = append(lines, reviewOneClose(f, p, fmt.Sprintf("%2d ", number))...)
+		}
+		(*drawn)[len(*drawn)-1].mark = fmt.Sprintf("position %d, changed %d times", i, p.Changes)
+	}
+	if closes {
+		lines = append(lines, reviewText(f, "", "OpenAlgo reads each position itself and sends its opposite.", &f.Theme.Dim)...)
+	}
+	if staying > 0 {
+		head := "This one stays as it is:"
+		if staying > 1 {
+			head = fmt.Sprintf("These %d stay as they are:", staying)
+		}
+		lines = append(append(lines, reviewLine{}, reviewLine{text: f.Theme.Warn.Render(head)}), stay...)
+	}
+	return lines
+}
+
+// reviewOneClose is one position of a close all.
+func reviewOneClose(f Frame, p ticket.SweepPosition, number string) []reviewLine {
+	indent := strings.Repeat(" ", len(number)) + reviewIndent
+	head, action, before := "", "it is closed already. Only its orders are cancelled.", "cancel "
+	if !p.Closed {
+		side := trade.Side("")
+		if head, action, before = f.Theme.Bold.Render("CLOSE")+"  ", "at the market, whatever its size is then.", "first cancel "; p.Quantity.Valid && !f.Private {
+			side = trade.ClosingSide(p.Quantity.Decimal)
+			head = reviewSide(f, side) + " " + f.Theme.Bold.Render("ALL") + "  "
+			action = "at the market. The position is " + reviewSigned(p.Ref, p.Quantity.Decimal) + " now."
+		}
+		price := f.Desk.Prices[p.Ref]
+		action += " Last " + Price(sheetInstrument(f, p.Ref), price.Last)
+		if price.Stale {
+			action += ", from " + Age(f.Now.Sub(price.At)) + " ago"
+		}
+	}
+	lines := append([]reviewLine{{text: number + head + f.Theme.Bold.Render(Flat(p.Symbol))}}, reviewText(f, indent, action, &f.Theme.Bold)...)
+	lines = append(lines, reviewLine{text: indent + Flat(p.Exchange) + "   " + reviewProduct(p.Product)})
+	for _, o := range p.Orders {
+		if !o.Status.Ended() {
+			lines = append(lines, reviewText(f, indent, before+shortOrder(f, o), &f.Theme.Plain)...)
+		}
+	}
+	return lines
+}
+
+// shortOrder is an open order in one line.
+func shortOrder(f Frame, o trade.OrderRow) string {
+	in := sheetInstrument(f, o.Ref)
+	write := func(d decimal.Decimal) string { return sheetQuantity(o.Ref, d) }
+	text := string(o.Side) + " " + sheetHeld(f, o.Quantity, write) + ", " + string(o.PriceType)
+	if o.PriceType == trade.PriceLimit || o.PriceType == trade.PriceStopLimit {
+		text += " " + sheetPrice(in, o.Price)
+	}
+	if o.PriceType == trade.PriceStopMarket || o.PriceType == trade.PriceStopLimit {
+		text += ", trigger " + sheetPrice(in, o.Trigger)
+	}
+	if o.Filled.Valid && o.Filled.Decimal.IsPositive() {
+		text += ", filled so far " + f.Held(o.Filled, write)
+	}
+	return text
+}
+
+// reviewWhy is a reason not to send, in words that fit many orders or positions too.
+func reviewWhy(request ticket.Request, err error) string {
+	_, closes := request.(ticket.CloseAll)
+	if _, cancels := request.(ticket.CancelAll); cancels || closes {
+		switch {
+		case errors.Is(err, ticket.ErrNotReady) && closes:
+			return "the positions are still being checked"
 		case errors.Is(err, ticket.ErrNotReady):
 			return "the orders are still being checked"
 		case errors.Is(err, ticket.ErrBlocked):
@@ -83,6 +202,19 @@ func reviewWhy(request ticket.Request, err error) string {
 		}
 	}
 	return err.Error()
+}
+
+// runName is what a cancel all or a close all is called.
+func runName(r ticket.Report) string {
+	if r.Closes() {
+		return "close all"
+	}
+	return "cancel all"
+}
+
+// withoutStop reports whether a position is open without its stop, or may be.
+func withoutStop(l ticket.SweepLine) bool {
+	return l.Stop && (l.End == ticket.SweepBare || l.End == ticket.SweepUnknown)
 }
 
 // runStates are the words for the states of a report about many orders.
@@ -96,11 +228,19 @@ var runStates = map[ticket.ReportState]reportState{
 	ticket.WrongMode: {"WRONG MODE", ticket.LevelMustAccept, "It reached the other mode."},
 }
 
-// runEnd is how one order of a cancel all is told.
+// closeMeans is what these states mean for a close all.
+var closeMeans = map[ticket.ReportState]string{
+	ticket.Sending: "One position is closed after the other.",
+	ticket.Looking: "The books are being read.",
+	ticket.NotSent: "Look at your positions.",
+	ticket.Unknown: "Look at your positions and orders at your broker.",
+}
+
+// runEnd is how one order of a cancel all or one position of a close all is told.
 type runEnd struct {
 	word  string
 	level ticket.Level
-	alone bool // the trader has to look the order up, so it has a line of its own
+	alone bool // the trader has to look it up, so it has a line of its own
 	few   bool // its number says enough
 }
 
@@ -117,40 +257,83 @@ var runEnds = map[ticket.SweepEnd]runEnd{
 	ticket.SweepWrongMode: {word: "WRONG MODE", level: ticket.LevelMustAccept, alone: true},
 }
 
+// closeEnds has the ends that only a position has, and those with other words for one.
+var closeEnds = map[ticket.SweepEnd]runEnd{
+	ticket.SweepSending:   {word: "closing, no answer yet"},
+	ticket.SweepChecking:  {word: "looked up in the books"},
+	ticket.SweepBefore:    {word: "was closed before", few: true},
+	ticket.SweepStillOpen: {word: "STILL OPEN", level: ticket.LevelWarning, alone: true},
+	ticket.SweepClosed:    {word: "closed", few: true},
+	ticket.SweepLook:      {word: "closed", level: ticket.LevelWarning, alone: true},
+	ticket.SweepKept:      {word: "not closed", level: ticket.LevelWarning, alone: true},
+	ticket.SweepBare:      {word: "STILL OPEN, and its orders were cancelled", level: ticket.LevelMustAccept, alone: true},
+	ticket.SweepQueued:    {word: "not closed, it waits for approval in OpenAlgo", level: ticket.LevelWarning, alone: true},
+}
+
 // runFirst is the order in which the ends are told: first what needs the trader, and last
 // what went well.
 var runFirst = []ticket.SweepEnd{
-	ticket.SweepWrongMode, ticket.SweepUnknown, ticket.SweepStillOpen, ticket.SweepFilled, ticket.SweepNotSent,
-	ticket.SweepSending, ticket.SweepChecking, ticket.SweepWaiting, ticket.SweepCancelled, ticket.SweepBefore,
+	ticket.SweepBare, ticket.SweepWrongMode, ticket.SweepUnknown, ticket.SweepStillOpen, ticket.SweepQueued, ticket.SweepKept, ticket.SweepLook,
+	ticket.SweepFilled, ticket.SweepNotSent,
+	ticket.SweepSending, ticket.SweepChecking, ticket.SweepWaiting, ticket.SweepCancelled, ticket.SweepClosed, ticket.SweepBefore,
 }
 
 // runNamed is how many orders are named at most in one place.
 const runNamed = 8
 
-func toldAs(l ticket.SweepLine) runEnd {
+func toldAs(l ticket.SweepLine, closes bool) runEnd {
 	end := runEnds[l.End]
-	if l.End == ticket.SweepCancelled && l.Reason != "" { // a part of it was filled
+	if other, there := closeEnds[l.End]; there && closes {
+		end = other
+	}
+	switch {
+	case l.End == ticket.SweepCancelled && l.Reason != "": // a part of it was filled
 		end.level, end.few = ticket.LevelWarning, false
+	case l.End == ticket.SweepBefore && l.Reason != "":
+		end.few = false
+	case l.End == ticket.SweepBare && l.Stop:
+		end.word = "OPEN WITHOUT ITS STOP"
+	case withoutStop(l):
+		end.word += ", it may be open without its stop"
+	case l.End == ticket.SweepKept && l.Stop:
+		end.word += ", and it kept its stop"
 	}
 	return end
 }
 
-// reportsRun says what became of the orders of a cancel all. Those with the same end share
-// a line. The numbers are those of the review.
-func reportsRun(f Frame, all []ticket.SweepLine, width int) (drawn []string) {
+// reportsRun says what became of the orders of a cancel all or the positions of a close all.
+// Those with the same end share a line. The numbers are those of the review.
+func reportsRun(f Frame, r ticket.Report, width int) (drawn []string) {
+	all, closes, named := r.Lines, r.Closes(), runNamed
+	if closes {
+		named = len(all) // a position that is still open is always named
+	}
+	about := func(i int) (ref market.Ref, product market.Product) {
+		if closes {
+			return all[i].Position.Ref, all[i].Position.Product
+		}
+		return all[i].Order.Ref, all[i].Order.Product
+	}
+	toldAs := func(l ticket.SweepLine) runEnd { return toldAs(l, closes) }
 	order := make([]int, len(all))
 	for i := range order {
 		order[i] = i
 	}
 	slices.SortStableFunc(order, func(a, b int) int {
 		loud := func(i int) int { return int(min(toldAs(all[i]).level, ticket.LevelWarning)) }
-		return cmp.Or(loud(b)-loud(a), slices.Index(runFirst, all[a].End)-slices.Index(runFirst, all[b].End))
+		bare := func(i int) int {
+			if withoutStop(all[i]) {
+				return 1
+			}
+			return 0
+		}
+		return cmp.Or(loud(b)-loud(a), bare(b)-bare(a), slices.Index(runFirst, all[a].End)-slices.Index(runFirst, all[b].End))
 	})
 	var groups [][]int
-	alone := 0 // how many groups at the beginning are one order that has to be looked up
+	alone := 0 // how many groups at the beginning are one that has to be looked up
 	for _, i := range order {
 		l := all[i]
-		if toldAs(l).alone && alone < runNamed {
+		if toldAs(l).alone && alone < named {
 			alone++
 			groups = append(groups, []int{i})
 			continue
@@ -162,7 +345,7 @@ func reportsRun(f Frame, all []ticket.SweepLine, width int) (drawn []string) {
 		}
 		groups = append(groups, []int{i})
 	}
-	if len(groups) == 1 && all[0].End == ticket.SweepCancelled && toldAs(all[0]).few {
+	if len(groups) == 1 && (all[0].End == ticket.SweepCancelled || all[0].End == ticket.SweepClosed) && toldAs(all[0]).few {
 		return nil // the report has said so
 	}
 	for _, group := range groups {
@@ -174,11 +357,13 @@ func reportsRun(f Frame, all []ticket.SweepLine, width int) (drawn []string) {
 		case end.few:
 			text = runNumbers(group) + "  " + end.word
 		case len(group) == 1:
-			text = strings.Join([]string{strconv.Itoa(group[0] + 1), Flat(l.Order.Symbol), Flat(l.Order.Exchange), Flat(string(l.Order.Product)), end.word}, "  ")
+			ref, product := about(group[0])
+			text = strings.Join([]string{strconv.Itoa(group[0] + 1), Flat(ref.Symbol), Flat(ref.Exchange), Flat(string(product)), end.word}, "  ")
 		default:
 			var names []string
 			for _, i := range group[:min(len(group), runNamed)] {
-				names = append(names, strconv.Itoa(i+1)+" "+Flat(all[i].Order.Symbol))
+				ref, _ := about(i)
+				names = append(names, strconv.Itoa(i+1)+" "+Flat(ref.Symbol))
 			}
 			text = strings.Join(names, ", ")
 			if more := len(group) - runNamed; more > 0 {
@@ -194,6 +379,9 @@ func reportsRun(f Frame, all []ticket.SweepLine, width int) (drawn []string) {
 		}
 		if end.level > ticket.LevelNote || l.Reason != "" {
 			text += "."
+		}
+		if l.End == ticket.SweepBare || withoutStop(l) {
+			text += " Press " + workspaceKey(PanelPositions) + " to see the position."
 		}
 		for _, line := range sheetWrap(text, width) {
 			drawn = append(drawn, style.Render(line))
@@ -221,11 +409,15 @@ func runNumbers(lines []int) string {
 	return strings.Join(parts, ", ")
 }
 
-// runQuestion says what quitting does to a cancel all that is not over, or "".
+// runQuestion says what quitting does to a cancel all or a close all that is not over, or "".
 func runQuestion(s *ticket.Snapshot) string {
 	at := slices.IndexFunc(s.Reports, ticket.Report.Running)
 	if at < 0 {
 		return ""
+	}
+	name, what, is, sent := "Cancel all", "orders", "are", "sent"
+	if s.Reports[at].Closes() {
+		name, what, sent = "Close all", "positions", "closed"
 	}
 	lines := s.Reports[at].Lines
 	done, waiting := 0, 0
@@ -239,9 +431,12 @@ func runQuestion(s *ticket.Snapshot) string {
 	}
 	rest := "the last answers are on their way"
 	if waiting > 0 {
-		rest = fmt.Sprintf("%d will not be sent", waiting)
+		rest = fmt.Sprintf("%d will not be %s", waiting, sent)
 	}
-	return fmt.Sprintf("Cancel all is still running: %d of %d orders are done, and %s.", done, len(lines), rest)
+	if done == 1 {
+		is = "is"
+	}
+	return fmt.Sprintf("%s is still running: %d of %d %s %s done, and %s.", name, done, len(lines), what, is, rest)
 }
 
 // workspaceKey is the key of the workspace that has a pane, or "".

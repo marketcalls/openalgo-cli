@@ -32,6 +32,8 @@ import (
 //   - The mode is changed only by one press of Enter of its own in the window that asks.
 //   - For a cancel all, the first of these holds for each of its orders, and the order book
 //     has what its report says of them at the end.
+//   - For a close all, the first two hold for the close of each position and for the cancel of
+//     each of its orders.
 //
 // OPENALGO_SESSIONS is how many sessions to run, and OPENALGO_SEED the number of the
 // first one. The same number makes the same choices, but goroutines take turns as they
@@ -98,11 +100,12 @@ type sentOnce struct {
 	text    string     // see written
 	line    string     // ticket.Report.Line
 	state   ticket.ReportState
-	warned  bool // ticket.Report.Astray says that the other account may have it
-	astray  bool // the screen has named the other mode while its outcome was not known
-	alarmed bool // the alarm about it was on screen
-	stopped bool // the program has ended before its outcome was on screen
-	number  int  // of a cancel all: which of its orders this is, from 1
+	warned  bool   // ticket.Report.Astray says that the other account may have it
+	astray  bool   // the screen has named the other mode while its outcome was not known
+	alarmed bool   // the alarm about it was on screen
+	stopped bool   // the program has ended before its outcome was on screen
+	number  int    // of a cancel all or a close all: which of its lines this is, from 1
+	part    string // of a close all: whether it is the close or a cancel before it
 }
 
 // watchedTickets sees what the program hands over to be sent.
@@ -132,7 +135,7 @@ func (w watchedTickets) Switch(to trade.Mode, changes uint64) (uint64, error) {
 // start, and the line about Enter only while Enter would send.
 var (
 	reviewIsAbout  = regexp.MustCompile(`(LIVE|SANDBOX)   (?:real orders with real money|sandbox mode, no real order is sent)`)
-	offersToSend   = regexp.MustCompile(`enter (?:send|cancel the order|cancel \d+ orders), (LIVE|SANDBOX)`)
+	offersToSend   = regexp.MustCompile(`enter (?:send|cancel the order|cancel \d+ orders|close the position|close \d+ positions), (LIVE|SANDBOX)`)
 	offersToSwitch = regexp.MustCompile(`enter switch to (LIVE|SANDBOX)`)
 )
 
@@ -220,6 +223,30 @@ func (tr *trader) confirmed(review *ticket.Review) {
 			tr.seen["orders of a cancel all"]++
 		}
 		tr.note("confirmed in %s: cancel all %d orders", mode, len(all.Orders))
+		return
+	}
+	if all, ok := review.Request.(ticket.CloseAll); ok {
+		number := 0
+		add := func(request ticket.Request, part string) {
+			one := *s
+			one.text, one.number, one.part = written(request), number, part
+			tr.sent = append(tr.sent, &one)
+		}
+		for _, p := range all.Positions {
+			if !p.Sent() {
+				continue
+			}
+			number++
+			for _, o := range p.Orders {
+				if !o.Status.Ended() {
+					add(ticket.Cancel{Order: o}, "cancel")
+					tr.seen["cancels of a close all"]++
+				}
+			}
+			add(ticket.Close{Position: p.Position}, "close")
+			tr.seen["positions of a close all"]++
+		}
+		tr.note("confirmed in %s: close all, %d positions", mode, number)
 		return
 	}
 	tr.sent = append(tr.sent, s)
@@ -327,7 +354,15 @@ func (tr *trader) follow(page string) {
 		}
 		r := reports[i]
 		if s.number > 0 {
-			r.State = lineState[r.Lines[s.number-1].End]
+			end := r.Lines[s.number-1].End
+			switch r.State = lineState[end]; s.part {
+			case "close":
+				r.State = closeState[end]
+			case "cancel": // the line tells of the position
+				if r.State = ticket.Unknown; end == ticket.SweepNotSent {
+					r.State = ticket.NotSent
+				}
+			}
 		}
 		if s.state != r.State {
 			tr.note("%s: %s", s.text, r.Text)
@@ -351,10 +386,22 @@ var lineState = map[ticket.SweepEnd]ticket.ReportState{
 	ticket.SweepUnknown: ticket.Unknown, ticket.SweepWrongMode: ticket.WrongMode,
 }
 
+// closeState is the same for the close of a position. One that was kept was never closed.
+var closeState = map[ticket.SweepEnd]ticket.ReportState{
+	ticket.SweepWaiting: ticket.Sending, ticket.SweepSending: ticket.Sending, ticket.SweepChecking: ticket.Looking, ticket.SweepClosed: ticket.Accepted,
+	ticket.SweepBefore: ticket.Unknown, ticket.SweepLook: ticket.Unknown, ticket.SweepStillOpen: ticket.Unknown, ticket.SweepBare: ticket.Unknown,
+	ticket.SweepUnknown: ticket.Unknown, ticket.SweepQueued: ticket.Queued, ticket.SweepNotSent: ticket.NotSent, ticket.SweepKept: ticket.NotSent,
+	ticket.SweepWrongMode: ticket.WrongMode,
+}
+
 // auditAll compares the reports about a cancel all with the orders of the server.
 func (tr *trader) auditAll() {
 	for _, r := range tr.m.cfg.Tickets.Snapshot().Reports {
 		for i, l := range r.Lines {
+			if r.Closes() { // the random test of internal/ticket compares these with the account
+				tr.seen["ends in a close all: "+toldAs(l, true).word]++
+				continue
+			}
 			at := slices.IndexFunc(tr.server.Orders(r.Mode), func(o fakeoa.Order) bool { return o.ID == l.Order.ID })
 			if at < 0 {
 				tr.fail("order %d of %q is not in the account of %s", i+1, r.Line, r.Mode)
@@ -407,6 +454,10 @@ func (tr *trader) audit() {
 	for _, s := range open { // these have not arrived
 		switch s.state {
 		case ticket.NotSent, ticket.Looking, ticket.Unknown, ticket.Sending, ticket.Found, ticket.NotFound:
+		case ticket.WrongMode:
+			if s.part == "" { // else it can be about a cancel before the close
+				tr.fail("the server never got %q, and the program calls it %s", s.text, reportWords[s.state])
+			}
 		default:
 			tr.fail("the server never got %q, and the program calls it %s", s.text, reportWords[s.state])
 		}
@@ -492,6 +543,7 @@ func (tr *trader) something() {
 		{8, (*trader).cancel},
 		{8, (*trader).cancelAll},
 		{8, (*trader).closePosition},
+		{8, (*trader).closeAll},
 		{26, (*trader).flip},
 		{14, (*trader).trouble},
 		{12, (*trader).somebodyElse},
@@ -644,6 +696,19 @@ func (tr *trader) closePosition() {
 	}
 }
 
+func (tr *trader) closeAll() {
+	tr.others(tr.random.IntN(3))
+	tr.page("3", PanelPositions)
+	if tr.tap("C"); tr.open() != PanelReview {
+		return
+	}
+	tr.decide()
+	if tr.maybe(20) {
+		tr.page("4", PanelReports)
+		tr.tap("home", "x")
+	}
+}
+
 // flip asks for the other mode, over whatever is open.
 func (tr *trader) flip() {
 	if tr.tap("M"); tr.open() == PanelSwitch {
@@ -653,7 +718,7 @@ func (tr *trader) flip() {
 
 // fumble presses anything, sometimes much too fast.
 func (tr *trader) fumble() {
-	keys := []string{"enter", "enter", "enter", "y", "y", "esc", "M", "M", "b", "s", "c", "x", "X", "m", "tab", "down", "1", "3", "4", "5"}
+	keys := []string{"enter", "enter", "enter", "y", "y", "esc", "M", "M", "b", "s", "c", "C", "x", "X", "m", "tab", "down", "1", "3", "4", "5"}
 	for range 5 + tr.random.IntN(15) {
 		tr.key(keys[tr.random.IntN(len(keys))])
 		tr.wait(tr.upTo([]time.Duration{15, 300, 3000}[tr.random.IntN(3)] * time.Millisecond))
@@ -686,7 +751,8 @@ func (tr *trader) somebodyElse() { tr.changesTheMode(12 * time.Second) }
 // another is the name that the other program of the trader gives to the server.
 const another = "another"
 
-// others leaves orders from another program, most of which rest.
+// others leaves orders from another program, most of which rest. They have a size that no
+// order of the trader has: one that looks the same would be taken for a lost one.
 func (tr *trader) others(n int) {
 	client := trade.New(trade.Config{BaseURL: tr.server.BaseURL(), APIKey: fakeoa.Key, Strategy: another, Dial: tr.wire.Dial})
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -694,7 +760,7 @@ func (tr *trader) others(n int) {
 	for range n {
 		tr.tick++
 		client.Place(ctx, trade.NewOrder{
-			Ref: fakeoa.Stock, Product: market.ProductMIS, Side: trade.Buy, PriceType: trade.PriceLimit, Quantity: dec("1"),
+			Ref: fakeoa.Stock, Product: market.ProductMIS, Side: trade.Buy, PriceType: trade.PriceLimit, Quantity: dec("2"),
 			Price: dec("1400").Add(dec("0.05").Mul(dec(strconv.Itoa(tr.tick)))), Mode: tr.server.Mode(),
 		})
 	}

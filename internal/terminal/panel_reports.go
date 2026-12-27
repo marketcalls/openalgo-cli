@@ -59,7 +59,7 @@ func (p *reportsPanel) Actions() []Action {
 		},
 	}
 	halt := Action{
-		ID: "reports.halt", Name: "Send nothing more of a cancel all", Keys: []string{"x"},
+		ID: "reports.halt", Name: "Send nothing more of a cancel all or close all", Keys: []string{"x"},
 		Ready: func(f Frame) (bool, string) {
 			r, ok := p.picked(f)
 			switch {
@@ -172,10 +172,17 @@ var reportsStates = map[ticket.ReportState]reportState{
 }
 
 func stateOf(r ticket.Report) reportState {
-	if r.Lines != nil {
-		return runStates[r.State]
+	if r.Lines == nil {
+		return reportsStates[r.State]
 	}
-	return reportsStates[r.State]
+	state := runStates[r.State]
+	if means := closeMeans[r.State]; r.Closes() && means != "" {
+		state.means = means
+	}
+	if slices.ContainsFunc(r.Lines, withoutStop) {
+		state.level = ticket.LevelMustAccept
+	}
+	return state
 }
 
 // reportsOutcome says what became of one request.
@@ -206,7 +213,7 @@ func reportsOutcome(f Frame, r ticket.Report) []string {
 	for _, line := range sheetWrap(state.word+"  "+text, f.Width-len(indent)) {
 		lines = append(lines, indent+style.Render(line))
 	}
-	for _, line := range reportsRun(f, r.Lines, f.Width-len(indent)) {
+	for _, line := range reportsRun(f, r, f.Width-len(indent)) {
 		lines = append(lines, indent+line)
 	}
 	for i, leg := range r.Legs {

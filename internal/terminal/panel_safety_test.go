@@ -133,7 +133,7 @@ func TestNothingButTheReviewSends(t *testing.T) {
 	}
 
 	reached := map[string]bool{}
-	for seed := range uint64(6) {
+	for seed := range uint64(8) {
 		change := func(f *Frame) {
 			busy(f)
 			f.Desk.Server.Mode = []trade.Mode{trade.ModeLive, trade.ModeSandbox}[seed%2]
@@ -141,15 +141,23 @@ func TestNothingButTheReviewSends(t *testing.T) {
 				f.Tickets.Reports = append(f.Tickets.Reports, halfway())
 				f.Tickets.Review.Request, f.Tickets.Review.Mode = ticket.CancelAll{Orders: restingOrders()}, f.Desk.Server.Mode
 			}
+			if seed > 5 { // the same with a close all
+				f.Tickets.Reports[len(f.Tickets.Reports)-1] = closingNow()
+				f.Tickets.Review.Request = ticket.CloseAll{Positions: openPositions()}
+			}
 		}
 		inRig(t, 120, 40, change, func(r *rig) {
 			r.legs()
 			random := rand.New(rand.NewPCG(seed, 1)) //nolint:gosec // it only picks keys
 			for step := range 500 {
 				if seed > 3 && step%50 == 0 {
-					r.do(func() { r.m.Show(PanelOrders) })
+					pane, key := PanelOrders, "X"
+					if seed > 5 {
+						pane, key = PanelPositions, "C"
+					}
+					r.do(func() { r.m.Show(pane) })
 					r.wait(time.Second)
-					r.tap("X")
+					r.tap(key)
 				}
 				before, inReview := r.called(confirmCall)+r.called(switchCall), r.open() == PanelReview || r.open() == PanelSwitch
 				reached["the switch"] = reached["the switch"] || r.open() == PanelSwitch

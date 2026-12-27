@@ -119,7 +119,7 @@ func TestTheKeyThatCancelsAll(t *testing.T) {
 
 // The keys below a pane are for what is done every day.
 func TestCancelAllIsNotOfferedBelowThePane(t *testing.T) {
-	for id, key := range map[PanelID]string{PanelOrders: "X", PanelReports: "x"} {
+	for id, key := range map[PanelID]string{PanelOrders: "X", PanelPositions: "C", PanelReports: "x"} {
 		for _, a := range panelOf(t, id).Actions() {
 			if slices.Contains(a.Keys, key) && a.Short != "" {
 				t.Errorf("%s: %s is offered as %q", id, key, a.Short)

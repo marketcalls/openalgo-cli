@@ -806,6 +806,10 @@ func (s *sweep) sum(last bool) {
 	r.Text = r.sumUp()
 }
 
+// Closes reports whether Lines are the positions of a CloseAll. It also knows that when the
+// request itself was taken out by Redacted.
+func (r Report) Closes() bool { return len(r.Lines) > 0 && r.Lines[0].Position.Symbol != "" }
+
 // Running reports whether this is a CancelAll or a CloseAll that is not over yet.
 func (r Report) Running() bool { return r.Lines != nil && !r.State.Ended() }
 

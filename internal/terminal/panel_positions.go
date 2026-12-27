@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/marketcalls/openalgo-cli/internal/desk"
@@ -218,6 +219,19 @@ func (p *positionsPanel) Actions() []Action {
 				}
 				h.Review(ticket.Close{Position: row.Position})
 			},
+		},
+		Action{
+			ID: "positions.close-all", Name: "Close all positions", Keys: []string{"C"},
+			Ready: func(f Frame) (bool, string) {
+				switch {
+				case slices.ContainsFunc(f.Desk.Positions.Rows, positionsOpen):
+					return true, ""
+				case f.Desk.Positions.Read.At.IsZero():
+					return false, "the position book was not read yet"
+				}
+				return false, "there is no open position"
+			},
+			Run: func(h Host, _ Frame) { h.Review(ticket.CloseAll{}) },
 		},
 		Action{
 			ID: "positions.select", Name: "Show this contract in every pane", Short: "chart", Keys: []string{enterKey},

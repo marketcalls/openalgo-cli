@@ -200,6 +200,41 @@ func TestTUISaysHowACancelAllEnded(t *testing.T) {
 	}
 }
 
+// Leaving in the middle of a close all finishes the position that has begun. When that one is
+// left without its stop, this is the last chance to say so.
+func TestTUISaysHowACloseAllEnded(t *testing.T) {
+	left := time.Date(2026, 12, 24, 6, 0, 0, 0, time.UTC)
+	held := func(symbol string) trade.Position {
+		return trade.Position{Ref: market.Ref{Exchange: "NSE", Symbol: symbol}, Product: market.ProductMIS, Quantity: decimal.NewNullDecimal(decimal.NewFromInt(130))}
+	}
+	bare := ticket.SweepLine{Position: held("ABC"), End: ticket.SweepBare, Stop: true, Reason: "the broker rejected its close: no margin for 130", Private: true}
+	waiting := ticket.SweepLine{Position: held("XYZ"), End: ticket.SweepNotSent, Reason: "the program ended"}
+	report := func(id uint64, state ticket.ReportState, text string, lines ...ticket.SweepLine) ticket.Report {
+		var all ticket.CloseAll
+		for _, l := range lines {
+			all.Positions = append(all.Positions, ticket.SweepPosition{Position: l.Position})
+		}
+		return ticket.Report{
+			ID: id, Request: all, Mode: trade.ModeLive, State: state, Line: fmt.Sprintf("close all %d positions", len(lines)), Text: text, Lines: lines,
+			Result: trade.OrderResult{EndedAt: left.Add(time.Second)},
+		}
+	}
+	closed := ticket.SweepLine{Position: held("ABC"), End: ticket.SweepClosed}
+	s := &ticket.Snapshot{Reports: []ticket.Report{
+		report(1, ticket.NotSent, "1 IS OPEN WITHOUT ITS STOP: ABC. 1 not sent: the program ended.", bare, waiting),
+		report(2, ticket.Accepted, "All 2 are closed.", closed, closed),
+	}}
+	for _, private := range []bool{false, true} {
+		var out bytes.Buffer
+		sayOpenOrders(&out, s, private, left)
+		want := "Close all 2 positions in LIVE: 1 IS OPEN WITHOUT ITS STOP: ABC. 1 not sent: the program ended. Look at your positions and orders.\n" +
+			"Close all 2 positions in LIVE: All 2 are closed.\n"
+		if got := out.String(); got != want {
+			t.Errorf("private %t: it says %q", private, got)
+		}
+	}
+}
+
 func TestTUILog(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "terminal")
 	write := func(text string) {

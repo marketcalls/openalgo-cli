@@ -72,6 +72,14 @@ func (m *shell) notices(f Frame) (list []notice) {
 			}
 		}
 	}
+	bare := func(r ticket.Report) bool {
+		return r.State != ticket.WrongMode && slices.ContainsFunc(r.Lines, withoutStop)
+	}
+	for _, r := range f.Tickets.Reports {
+		if bare(r) {
+			add(runNotice(f, r)) // nothing is more urgent
+		}
+	}
 	starting(func(level ticket.Level) bool { return level > ticket.LevelNote })
 	if m.cfg.Kept != nil {
 		for i, n := range m.cfg.Kept.notices {
@@ -80,16 +88,14 @@ func (m *shell) notices(f Frame) (list []notice) {
 	}
 	add(switchNotice(f))
 	for _, r := range f.Tickets.Reports {
-		if r.State != ticket.WrongMode {
-			if r.Left > 0 {
-				add(leftNotice(f, r)) // says more than that the close went well
-				continue
-			}
-			n := reportNotice(f, r)
-			if r.Lines != nil && !n.brief {
-				n.text += " Press " + workspaceKey(PanelReports) + " to see it."
-			}
-			add(n)
+		switch {
+		case r.State == ticket.WrongMode, bare(r):
+		case r.Left > 0:
+			add(leftNotice(f, r)) // says more than that the close went well
+		case r.Lines != nil:
+			add(runNotice(f, r))
+		default:
+			add(reportNotice(f, r))
 		}
 	}
 	for _, a := range f.Alerts.Ringing() {
@@ -154,6 +160,15 @@ var reportWords = map[ticket.ReportState]string{
 	ticket.Partly:         "only a part of it was placed",
 }
 
+// runNotice is the one notice about a cancel all or a close all.
+func runNotice(f Frame, r ticket.Report) notice {
+	n := reportNotice(f, r)
+	if !n.brief {
+		n.text += " Press " + workspaceKey(PanelReports) + " to see it."
+	}
+	return n
+}
+
 func reportNotice(f Frame, r ticket.Report) notice {
 	n := notice{id: fmt.Sprint("report ", r.ID, " ", r.State), level: ticket.LevelWarning}
 	switch r.State {
@@ -170,7 +185,18 @@ func reportNotice(f Frame, r ticket.Report) notice {
 		what = Flat(r.Text)
 	}
 	// The word comes first: the end of a long line is cut.
-	n.text = stateOf(r).word + "  " + strings.ToUpper(modeWord(ticket.ModeOf(r.Request, r.Mode))) + Flat(r.Line) + ": " + what
+	mode := strings.ToUpper(modeWord(ticket.ModeOf(r.Request, r.Mode)))
+	n.text = stateOf(r).word + "  " + mode + Flat(r.Line) + ": " + what
+	bare := 0
+	for _, l := range r.Lines {
+		if withoutStop(l) {
+			bare++
+		}
+	}
+	if bare > 0 && r.State != ticket.WrongMode { // each one is news, whatever was put away before
+		n.id += fmt.Sprintf(" %d without a stop", bare)
+		n.level, n.text = ticket.LevelMustAccept, mode+what+" "+stateOf(r).word+"  "+Flat(r.Line)+"."
+	}
 	return n
 }
 

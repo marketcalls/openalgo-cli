@@ -482,6 +482,10 @@ func (m *shell) leave() {
 	quit := func(Host) { m.cmds = append(m.cmds, tea.Quit) }
 	l, now := m.top(), m.drawn().Tickets
 	orders, changing, running := len(waitingOrders(now)) > 0, switchQuestion(now) != "", runQuestion(now) != ""
+	over := "Cancel all is over now."
+	if slices.ContainsFunc(now.Reports, func(r ticket.Report) bool { return r.Running() && r.Closes() }) {
+		over = "Close all is over now."
+	}
 	if !orders && !changing && !running || l != nil && l.id == dialogAsk && l.title == titleQuit {
 		quit(m)
 		return
@@ -496,7 +500,7 @@ func (m *shell) leave() {
 			text = append(text, question)
 		}
 		if running {
-			text = append(text, cmp.Or(runQuestion(f.Tickets), "Cancel all is over now."))
+			text = append(text, cmp.Or(runQuestion(f.Tickets), over))
 		}
 		if waiting := waitingOrders(f.Tickets); len(waiting) > 0 {
 			text = append(text, "It is not known yet what became of: "+strings.Join(waiting, "; ")+
@@ -523,8 +527,8 @@ func WaitingFor(r ticket.Report) string {
 	return line
 }
 
-// waitingOrders names the requests without an outcome, but a cancel all that is running:
-// runQuestion is about that.
+// waitingOrders names the requests without an outcome, but a cancel all or a close all that
+// is running: runQuestion is about that.
 func waitingOrders(s *ticket.Snapshot) (lines []string) {
 	for _, r := range s.Reports {
 		if !r.State.Ended() && !r.Running() {

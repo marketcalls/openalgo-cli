@@ -303,7 +303,7 @@ openalgo api POST /quotes --body '{"symbol":"RELIANCE","exchange":"NSE"}'
 - **The stops of the scalper are not orders at the broker** and do not appear in `order list`. On quitting it offers to leave a stop order at the broker.
 - **One window on a computer trades an account,** whichever of the two it is. A second one only watches. This lock does not cover you: `order` and `position` commands act on the same account at the same time.
 - **Do not close or change a position the user is trading there unless they ask**, and never close one again because a reply was slow.
-- The terminal has no key that closes all positions. `X` in its Orders pane cancels all open orders of the account after a review, those that you have placed too. In Semi-Auto mode its orders wait for approval, and so do the exits of the scalper, which then protects nothing.
+- `X` in the Orders pane of the terminal cancels all open orders of the account after a review, and `C` in its Positions pane closes all positions and cancels the orders on them first. Both also take what you have placed. In Semi-Auto mode its orders wait for approval, and so do the exits of the scalper, which then protects nothing.
 - Do not delete the config folder while a position is open: the saved stops are in `scalp/`, and the API key in `profiles/`. The scalper finds saved stops only with the same server address and API key.
 
 ## Environment variables

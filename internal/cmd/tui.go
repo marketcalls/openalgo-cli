@@ -344,7 +344,7 @@ func (p *part) end() error {
 }
 
 // sayOpenOrders names the orders whose outcome is not known when the program ends, and says
-// how a cancel all ended after the trader had left the screen, at leftAt.
+// how a cancel all or a close all ended after the trader had left the screen, at leftAt.
 func sayOpenOrders(w io.Writer, s *ticket.Snapshot, private bool, leftAt time.Time) {
 	if private {
 		s = s.Redacted()
@@ -355,7 +355,11 @@ func sayOpenOrders(w io.Writer, s *ticket.Snapshot, private bool, leftAt time.Ti
 			fmt.Fprintf(w, "It is not known what became of: %s. Look at the order book at your broker. The next start looks for it again.\n", what)
 		case r.Lines != nil && r.Result.EndedAt.After(leftAt):
 			text := strings.ToUpper(what[:1]) + what[1:] + ": " + terminal.Flat(r.Text)
-			if r.State != ticket.Accepted {
+			switch {
+			case r.State == ticket.Accepted:
+			case r.Closes():
+				text += " Look at your positions and orders."
+			default:
 				text += " Look at your orders."
 			}
 			fmt.Fprintln(w, text)
