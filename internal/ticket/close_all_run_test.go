@@ -343,6 +343,86 @@ func TestCloseAllStopsAtTheFirstRefusedCancel(t *testing.T) {
 	})
 }
 
+// The stop is only touched when the order before it is known to have ended.
+func TestCloseAllCancelsTheStopLast(t *testing.T) {
+	const arrive = "and it may still arrive. Look at the order"
+	for name, tt := range map[string]struct {
+		setUp   func(b *bench)
+		reason  string
+		cancels int
+	}{
+		"the cancel of the target is lost": {func(b *bench) { b.server.Inject("/cancelorder", fakeoa.LostRequest()) },
+			"it is not known whether the cancel of its order arrives, and it may still do so. Look at the order", 1},
+		"the cancel of the target is ignored": {func(b *bench) {
+			b.server.Behave(func(h *fakeoa.Behavior) { h.IgnoreCancels = true })
+		}, "OpenAlgo accepted the cancel of its order, " + arrive, 1},
+		"the cancel of the target takes long": {func(b *bench) {
+			b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 15 * time.Second })
+		}, "OpenAlgo accepted the cancel of its order, " + arrive, 1},
+		"the order book cannot be read": {func(b *bench) { b.server.Refuse("/orderbook", 500, "no") },
+			"no order book has shown whether the cancel of its order worked. Look at the order", 1},
+		"nothing is known at all": {func(b *bench) {
+			b.server.Inject("/cancelorder", fakeoa.LostReply())
+			b.server.Refuse("/orderbook", 500, "no")
+		}, "no order book has shown whether the cancel of its order worked. Look at the order", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBench(t, options{}, func(b *bench) {
+				b.hold(longCall)
+				ids := b.leave(callStop, callGoal)
+				id := b.readyToClose()
+				tt.setUp(b)
+				b.confirm(id)
+				r := b.over(id, time.Minute)
+				if l := b.line(r, contract); l.End != SweepKept || !l.Stop || l.Reason != tt.reason {
+					t.Error(told(l))
+				}
+				if got := b.cancels(); !slices.Equal(got, ids[1:]) || !b.working(ids[0]) {
+					t.Errorf("cancelled were %v of %v", got, ids)
+				}
+				b.requests("/placesmartorder", 0)
+			})
+		})
+	}
+	// Each one after the end of the one before.
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall)
+		ids := b.leave(callStop, callGoal)
+		id := b.readyToClose()
+		b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 3 * time.Second })
+		b.confirm(id)
+		r := b.over(id, time.Minute)
+		if l := b.line(r, contract); l.End != SweepClosed {
+			t.Error(told(l))
+		}
+		if got, want := b.cancels(), []string{ids[1], ids[0]}; !slices.Equal(got, want) {
+			t.Errorf("cancelled were %v, want %v", got, want)
+		}
+		if sent := b.server.Requests("/cancelorder"); sent[1].At.Sub(sent[0].At) < 3*time.Second {
+			t.Error("the stop was cancelled before the target was gone")
+		}
+	})
+	// With two stops, one that is most probably gone is no reason to leave the position with
+	// half of its stops.
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall)
+		half := func(o *trade.NewOrder) { o.Quantity = d("65") }
+		first, second := callStop, callStop
+		half(&first)
+		half(&second)
+		b.leave(first, second)
+		id := b.readyToClose()
+		b.server.Refuse("/orderbook", 500, "no")
+		b.confirm(id)
+		r := b.over(id, time.Minute)
+		if l := b.line(r, contract); l.End != SweepLook {
+			t.Error(told(l))
+		}
+		b.requests("/cancelorder", 2)
+		b.holds(contract, market.ProductNRML, "0")
+	})
+}
+
 // The trader has confirmed the close, and its stop is gone, so books that cannot be read do
 // not keep it back.
 func TestCloseAllGoesOnBlind(t *testing.T) {
@@ -1265,15 +1345,19 @@ func randomCloses(t *testing.T, seed uint64) {
 			if h.size%2 == 0 && h.size != 130 && chance(40) || h.size == 130 && chance(40) {
 				parts = []decimal.Decimal{size.Div(d("2")), size.Div(d("2"))}
 			}
-			trigger := h.stop
+			trigger, goal := h.stop, h.against
 			if side == trade.Sell {
-				trigger = h.against
+				trigger, goal = goal, trigger
 			}
+			targets := chance(50)
 			for i, part := range parts {
 				o := buying(on(h.ref, h.product, part.String()), func(o *trade.NewOrder) { o.Side = side.Opposite() })
-				if i == 0 {
+				switch {
+				case i == 0:
 					priced(trade.PriceStopMarket, "0", trigger)(&o)
-				} else {
+				case targets:
+					priced(trade.PriceLimit, goal, "0")(&o)
+				default:
 					priced(trade.PriceStopLimit, trigger, trigger)(&o)
 				}
 				own = append(own, o)
@@ -1406,6 +1490,10 @@ func randomCloses(t *testing.T, seed uint64) {
 		if truth[stranger[0]].Status.Ended() {
 			t.Error("an order on another contract was cancelled")
 		}
+		cancelled := map[string]time.Time{}
+		for _, request := range b.server.Requests("/cancelorder") {
+			cancelled[fmt.Sprint(request.Body["orderid"])] = request.At
+		}
 		var lastBook time.Time // of the run, that said something about its account
 		for _, request := range b.server.Requests("/orderbook") {
 			if request.Mode == mode && !request.Handled.After(got.Result.EndedAt) {
@@ -1455,6 +1543,16 @@ func randomCloses(t *testing.T, seed uint64) {
 			stillFills := strings.Contains(l.Reason, "has not filled yet") && (quit || len(b.server.Modes()) > 1)
 			if (l.End == SweepStillOpen || l.End == SweepBare) && now.IsZero() && !moved[key] && !stillFills {
 				t.Errorf("%v is not open, and the report says %+v", key, l)
+			}
+			// No stop is touched before every other order of its position has ended.
+			for i, target := range ids {
+				if o := truth[target]; own[i].PriceType == trade.PriceLimit && market.NewKey(o.Ref, o.Product) == key {
+					for j, stop := range ids {
+						if at := cancelled[stop]; market.NewKey(own[j].Ref, own[j].Product) == key && j != i && !at.IsZero() && (o.EndedAt.IsZero() || o.EndedAt.After(at)) {
+							t.Errorf("%v: the stop was cancelled at %s, and the target ended at %s", key, at, o.EndedAt)
+						}
+					}
+				}
 			}
 			stopGone, stopLeft, ended := false, false, time.Time{}
 			for i, id := range ids {

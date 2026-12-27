@@ -660,8 +660,8 @@ const (
 	leaveIt
 )
 
-// next looks at the orders of a line. The first one that cannot be cancelled ends it, and the
-// others stay then. at is when a position book has to be asked for that can show what they
+// next looks at the orders of a line. Each one is cancelled when the one before is known to
+// have ended. The first one that cannot be cancelled ends it, and the others stay then. at is when a position book has to be asked for that can show what they
 // did.
 func (c *closeLine) next(now time.Time) (what verdict, l *sweepLine, at time.Time) {
 	leave := func(end SweepEnd, why string, private bool) (verdict, *sweepLine, time.Time) {
@@ -686,11 +686,29 @@ func (c *closeLine) next(now time.Time) (what verdict, l *sweepLine, at time.Tim
 		return leave(SweepKept, tooLong, false)
 	}
 
+	// stays is for the one that was cancelled first and is not known to have ended.
+	stays := func(l *sweepLine) (verdict, *sweepLine, time.Time) {
+		switch {
+		case l.workedNow(now) && l.request.State == Accepted:
+			return leave(SweepKept, "OpenAlgo accepted the cancel of its order, and it may still arrive. Look at the order", false)
+		case l.workedNow(now):
+			return leave(SweepKept, "it is not known whether the cancel of its order arrives, and it may still do so. Look at the order", false)
+		}
+		return leave(SweepKept, "no order book has shown whether the cancel of its order worked. Look at the order", false)
+	}
 	var waiting []*sweepLine // with a cancel, and nothing shows yet that it has worked
 	for _, l := range c.open() {
 		switch r := l.request; {
-		case r == nil:
+		case r == nil && len(waiting) == 0:
 			return cancelIt, l, at
+		case r == nil && !late:
+			return waitForOrders, nil, at
+		case r == nil && slices.ContainsFunc(waiting, func(l *sweepLine) bool {
+			return isStop(l.row) && l.request.State == Accepted && !l.workedNow(now)
+		}):
+			return cancelIt, l, at // a stop is most probably gone, so the position has to be closed
+		case r == nil:
+			return stays(waiting[0]) // and the ones after it, the stops, are not touched
 		case r.State == WrongMode:
 			return leave(SweepWrongMode, "the cancel of its order was taken "+otherMode(r.Mode, r.Result.Mode), false)
 		case r.State == NotSent && l.worked():
@@ -707,12 +725,10 @@ func (c *closeLine) next(now time.Time) (what verdict, l *sweepLine, at time.Tim
 	}
 	for _, l := range waiting {
 		// One that was seen as open some time ago and not since is like one that was never seen.
-		switch accepted := l.request.State == Accepted; {
-		case accepted && l.workedNow(now):
-			return leave(SweepKept, "OpenAlgo accepted the cancel of its order, and it may still arrive. Look at the order", false)
+		switch {
 		case l.workedNow(now):
-			return leave(SweepKept, "it is not known whether the cancel of its order arrives, and it may still do so. Look at the order", false)
-		case !accepted:
+			return stays(l)
+		case l.request.State != Accepted:
 			return leave(SweepUnknown, "it is not known whether its order was cancelled, so it was not closed. Look at both", false)
 		}
 	}
