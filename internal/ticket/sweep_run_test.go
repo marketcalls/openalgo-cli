@@ -524,13 +524,13 @@ func TestACancelAllThatTheLastProgramDidNotFinish(t *testing.T) {
 		if len(reports) != 2 {
 			t.Fatalf("got %+v", reports)
 		}
-		r := reports[1]
+		r := reports[0] // before the cancel that was sent for it: a stop may be gone
 		if r.State != Unknown || r.Line != left[0].Line || r.Lines != nil ||
 			!strings.Contains(r.Text, "The program ended before this was over. What came after that was not sent. Look at your orders and positions: a stop may be gone.") {
 			t.Errorf("got %+v", r)
 		}
 		b.requests("/cancelorder", 0)
-		if got := b.journal.list(); len(got) != 2 || !got[0].Sweep || got[0].Line != left[0].Line {
+		if got := b.journal.list(); len(got) != 2 || !slices.ContainsFunc(got, func(e Entry) bool { return e.Sweep && e.Line == left[0].Line }) {
 			t.Errorf("the journal has %+v", got)
 		}
 		b.sendAll() // it does not keep the next one back

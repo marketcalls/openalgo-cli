@@ -480,7 +480,11 @@ func (e *engine) load() {
 			Text: "The list of requests without a certain outcome could not be read" + because(err.Error()) + ". Look at the order book of your broker.",
 		}})
 	}
-	for _, entry := range slices.Backward(entries) {
+	newest := slices.Clone(entries)
+	slices.Reverse(newest)
+	// A run comes before what was sent for it: only that one says that a stop may be gone.
+	slices.SortStableFunc(newest, func(a, b Entry) int { return lastIf(!a.Sweep) - lastIf(!b.Sweep) })
+	for _, entry := range newest {
 		entry.Seen = slices.Concat(entry.Seen, e.cfg.Others[entry.Mode])
 		add(fromEntry(entry, now))
 	}
