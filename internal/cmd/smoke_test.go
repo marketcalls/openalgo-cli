@@ -120,6 +120,10 @@ func exitCodeOf(err error) int {
 	if err == nil {
 		return 0
 	}
+	var failed *ordersFailedError
+	if errors.As(err, &failed) {
+		return failed.ExitCode()
+	}
 	var apiErr *client.APIError
 	if errors.As(err, &apiErr) {
 		return apiErr.ExitCode()

@@ -89,15 +89,16 @@ With --csv and no --jq, the response's data field is rendered as rows.`,
 			fullURL += sep + queryFlag
 		}
 
+		op, known := opForRequest(method, path)
+		reads := method == http.MethodGet || known && !op.Mutating
 		send := apiClient.RawRequest
-		if op, known := opForRequest(method, path); method == http.MethodGet || known && !op.Mutating {
+		if reads {
 			send = apiClient.RawRead
 		}
 		data, err := send(method, fullURL, body)
 		if err != nil {
 			return err
 		}
-		noteQueued(cmd, data)
 		out := any(voidOrData(data))
 		// --csv has no op schema here: render the envelope's data field
 		// (an object as one row, an array as rows) rather than the envelope.
@@ -106,7 +107,10 @@ With --csv and no --jq, the response's data field is rendered as rows.`,
 				out = rows
 			}
 		}
-		return renderData(cmd, out)
+		if reads {
+			return renderData(cmd, out)
+		}
+		return renderWritten(cmd, data, out)
 	},
 }
 

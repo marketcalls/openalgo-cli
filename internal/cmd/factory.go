@@ -60,7 +60,7 @@ func wireOp(cmd *cobra.Command, op api.Op, fetch func(cmd *cobra.Command, args [
 			return err
 		}
 		if op.Mutating {
-			noteQueued(cmd, data)
+			return renderWritten(cmd, data, data)
 		}
 		return renderData(cmd, data)
 	}
@@ -71,6 +71,21 @@ func wireOp(cmd *cobra.Command, op api.Op, fetch func(cmd *cobra.Command, args [
 	if op.Mutating && cmd.Flags().Lookup("dry-run") == nil {
 		cmd.Flags().Bool("dry-run", false, dryRunUsage)
 	}
+}
+
+// renderWritten prints the reply to a write, or the part of it in out, and says on
+// stderr what a success does not say by itself: that an order was only queued, or
+// that orders of a list failed.
+func renderWritten(cmd *cobra.Command, reply, out any) error {
+	noteQueued(cmd, reply)
+	err := renderData(cmd, out)
+	if failed := failedOrders(reply); failed != nil {
+		if err != nil { // such as a wrong --jq, which matters less than an order
+			fmt.Fprintln(cmd.ErrOrStderr(), "Error:", err)
+		}
+		return failed
+	}
+	return err
 }
 
 // noteQueued says on stderr when OpenAlgo queued an order for approval

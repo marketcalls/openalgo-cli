@@ -52,6 +52,11 @@ func Root() *cobra.Command {
 func Execute() error {
 	err := rootCmd.Execute()
 	if err != nil {
+		var failed *ordersFailedError
+		if errors.As(err, &failed) {
+			printJSONError(failed.APIError)
+			os.Exit(failed.ExitCode())
+		}
 		var apiErr *client.APIError
 		if errors.As(err, &apiErr) {
 			printJSONError(apiErr)
@@ -126,7 +131,13 @@ var rootCmd = &cobra.Command{
 quotes from a self-hosted OpenAlgo server, from the command line.
 
 Get started:  openalgo profile login
-To update:    openalgo update`,
+To update:    openalgo update
+
+Exit codes:   0  success
+              1  API or general error, also when every order of a list failed
+              2  refused by the server (HTTP 401 or 403), or no API key
+              3  some orders of a basket, split or multi-leg order failed, and
+                 the others were placed`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
