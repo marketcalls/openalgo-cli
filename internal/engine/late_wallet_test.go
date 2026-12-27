@@ -489,3 +489,57 @@ func TestCoinsSoldWhileTheWalletIsNotListed(t *testing.T) {
 		}
 	}
 }
+
+// A cancelled limit entry buys more, and the wallet cannot be compared with the orders: it
+// never looked lower after a sale, and an order can be under way for the rest of the minute in
+// which more of the entry is looked for. The trader is told, for as long as the coins are there.
+// Found by the random test, seeds 1501312 and 1504278 with coins and a loss limit.
+func TestAlarmForCoinsThatCouldNotBeLookedFor(t *testing.T) {
+	entry := func(b *bench) func(size string) {
+		b.next(fate{parts: []float64{0.3}, noFilled: true, noPush: true, zeroFilled: true, noPrice: true, ending: 20 * time.Second})
+		b.press(coin, trade.Buy)
+		b.wait(1)
+		orders := b.server.account().orders
+		o := orders[len(orders)-1]
+		o.Status = trade.OrderCancelled // the broker says so, and one more part has yet to arrive
+		b.wait(8)
+		b.wantOwnCoins()
+		return func(size string) {
+			o.Status = trade.OrderOpen
+			b.server.trade(o, dec(size), dec("5000001"))
+			o.Status = trade.OrderCancelled
+		}
+	}
+	for name, run := range map[string]func(b *bench, more func(size string)){
+		"the sale is not seen": func(b *bench, more func(size string)) {
+			more("0.0003")
+			b.close(coin)
+		},
+		"and then an order is under way for the rest of the minute": func(b *bench, more func(size string)) {
+			more("0.0003")
+			b.close(coin)
+			b.wait(7)
+			b.next(fate{unknown: true, notPlaced: true})
+			b.press(coin, trade.Buy)
+			b.wait(65)
+			b.answer(AskEndWait, AnswerYes)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := limitCoins(t)
+			run(b, entry(b))
+			b.wait(8)
+			held := b.server.account().held(coin)
+			if held.IsZero() || !b.hasAlarm(AlarmNoStop) && b.stop(coin).State != StopWorking {
+				b.fail("%s are held, without a stop or an alarm", held)
+			}
+			b.wait(90)
+			if !b.hasAlarm(AlarmNoStop) && b.stop(coin).State != StopWorking {
+				b.fail("the alarm has gone and %s are still there", held)
+			}
+			b.server.wallet[coin] = dec("0.5").Sub(held) // sold at the broker
+			b.wait(10)
+			b.wantNoAlarm()
+		})
+	}
+}

@@ -129,16 +129,25 @@ type dropped struct {
 	// entry is the limit entry, or nil. What it opened comes on top of what is held.
 	entry *order
 	told  bool // the trader was told that nobody can say what the entry bought
+	// looked is set once the wallet of a coin could be compared with the orders. Until then
+	// it is not known whether the entry bought more, however long that takes.
+	looked bool
 }
 
 // drop keeps what may still turn out to be there, and forgets what is too old for that.
 func (a *contract) drop(d *dropped) {
-	a.dropped = append(slices.DeleteFunc(a.dropped, func(old *dropped) bool { return d.at.Sub(old.at) > restoreFor }), d)
+	a.dropped = append(slices.DeleteFunc(a.dropped, func(old *dropped) bool { return d.at.Sub(old.at) > restoreFor && !a.open(old) }), d)
 }
 
 // mayAppear reports whether something may still turn out to be there.
 func (a *contract) mayAppear(now time.Time) bool {
-	return slices.ContainsFunc(a.dropped, func(d *dropped) bool { return now.Sub(d.at) <= restoreFor })
+	return slices.ContainsFunc(a.dropped, func(d *dropped) bool { return now.Sub(d.at) <= restoreFor || a.open(d) })
+}
+
+// open reports whether a cancelled limit entry may have bought more of a coin than was
+// counted, and the wallet has not answered that yet.
+func (a *contract) open(d *dropped) bool {
+	return a.spot() && d.entry != nil && !d.here.IsZero() && !d.looked
 }
 
 // doubts lists the limit entries that may have filled more than was seen so far, the oldest
@@ -861,6 +870,11 @@ func (c *core) lateCoins(a *contract) {
 	if len(a.orders) > 0 || c.book.Find(a.mode, a.ref(), a.product).Reading != trade.Reported {
 		return
 	}
+	puzzle := c.puzzleIn(a)
+	if puzzle != nil && a.puzzle == nil {
+		a.puzzled = c.now
+	}
+	a.puzzle = puzzle
 	if len(a.unseen) > 0 {
 		if len(doubts) == 0 {
 			return
@@ -871,11 +885,11 @@ func (c *core) lateCoins(a *contract) {
 		}
 		return
 	}
-	puzzle := c.puzzleIn(a, doubts)
-	if puzzle != nil && a.puzzle == nil {
-		a.puzzled = c.now
+	for _, d := range a.dropped {
+		if d.entry != nil && (!d.entry.wallet.Valid || c.comparable(a, d.entry)) {
+			d.looked = true
+		}
 	}
-	a.puzzle = puzzle
 	// An order that was given up can have bought them as well. It names them itself when it is
 	// found, so they are not given to another one.
 	if len(doubts) == 0 || c.ghostTraded(a, trade.Buy) {
@@ -906,9 +920,11 @@ func (c *core) lateCoins(a *contract) {
 }
 
 // puzzleIn returns the order since which the wallet has had coins that no order explains
-// although one that was given up can have bought them, or nil. The trader is told for as long
-// as the coins are there, also when that order is not looked for any more.
-func (c *core) puzzleIn(a *contract, doubts []*dropped) *order {
+// although one that was given up can have bought them, or nil. A cancelled limit entry counts
+// too while nothing else looks for what it bought: a sale is not seen in the wallet, or the
+// time for it is over. The trader is told for as long as the coins are there, also when that
+// order is not looked for any more.
+func (c *core) puzzleIn(a *contract) *order {
 	extra := func(o *order) decimal.Decimal {
 		if !o.wallet.Valid {
 			return decimal.Zero
@@ -925,11 +941,17 @@ func (c *core) puzzleIn(a *contract, doubts []*dropped) *order {
 			candidates, room = append(candidates, o), room.Add(o.quantity)
 		}
 	}
-	if len(candidates) > 0 && len(doubts) > 0 {
-		candidates = append(candidates, doubts[0].entry)
+	doubts := a.doubts(c.now)
+	searched := len(candidates) == 0 && len(a.unseen) == 0 // lateCoins finds them itself
+	var entries []*order
+	for _, d := range a.dropped {
+		over := a.open(d) && !slices.Contains(doubts, d)
+		if searched = searched && !over; over || slices.Contains(doubts, d) {
+			entries, room = append(entries, d.entry), room.Add(d.here)
+		}
 	}
-	for _, d := range doubts {
-		room = room.Add(d.here)
+	if len(entries) > 0 && !searched {
+		candidates = append(candidates, entries[0])
 	}
 	index := slices.IndexFunc(candidates, func(o *order) bool {
 		more := extra(o)
@@ -944,10 +966,17 @@ func (c *core) puzzleIn(a *contract, doubts []*dropped) *order {
 // moreCoins returns how much more of a coin the wallet holds than the orders since then
 // explain, that one included. It is zero when that cannot be told now.
 func (c *core) moreCoins(a *contract, first *order) decimal.Decimal {
-	if _, ended := c.walletGain(a, first, c.othersOf(first)); !first.wallet.Valid || !c.book.SentAt.After(later(first.endedAt.Add(twoReads), ended.Add(bookLate))) {
+	if !first.wallet.Valid || !c.comparable(a, first) {
 		return decimal.Zero
 	}
 	return c.extraCoins(a, first)
+}
+
+// comparable reports whether the newest wallet was read long enough after an order and those
+// since then to show all of them.
+func (c *core) comparable(a *contract, first *order) bool {
+	_, ended := c.walletGain(a, first, c.othersOf(first))
+	return c.book.SentAt.After(later(first.endedAt.Add(twoReads), ended.Add(bookLate)))
 }
 
 // extraCoins is the same from the newest wallet, which can be late.
