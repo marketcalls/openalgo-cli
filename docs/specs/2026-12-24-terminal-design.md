@@ -667,7 +667,9 @@ and one notice, nothing after a restart. What is different:
   6 seconds without an answer, and counts that as a change. The close of a position whose orders
   were cancelled does not go by this count: it waits until the server names its mode, for at most
   30 seconds after the last cancel, and leaves when that is still the mode of the run. In the other
-  mode it is never sent. Positions that have not begun are not sent after such an outage.
+  mode it is never sent. The books of that position are waited for just as long, so that what they
+  say after the outage still decides. Positions that have not begun are not sent after such an
+  outage.
 - **Many brokers do not say how much of a cancelled order was filled.** The trade book says it. It
   is read once for the list, before the position book, and once when the order has ended. When it
   cannot be read, or is empty, the position book has to show the same size twice, at least 1.1

@@ -456,8 +456,8 @@ type closeLine struct {
 	// flat is true once a position book proves that nothing is open, and blind when it was
 	// closed although no order book showed whether its orders have ended.
 	flat, blind bool
-	// lost is true while the close waits for the server to name its mode again.
-	lost bool
+	// awayAt is when OpenAlgo was last out of reach: nobody knew its mode then.
+	awayAt time.Time
 
 	// What the position book says after one of its orders was filled. endedAt is when all of
 	// them were seen as ended.
@@ -548,7 +548,11 @@ func (s *sweep) follow(view *desk.Snapshot, now time.Time) {
 		return // what the trader does with the rest is not a part of it
 	}
 	s.know(view)
+	away := errors.Is(sameMode(view.Server, s.parent.Mode), ErrModeUnknown)
 	for _, c := range s.closes {
+		if away {
+			c.awayAt = now
+		}
 		if row, there := position(view, c.key()); there && c.request == nil && view.Positions.Mode == s.parent.Mode && row.Quantity.Valid {
 			c.position = row
 		}
@@ -727,10 +731,6 @@ func (c *closeLine) next(now time.Time) (what verdict, l *sweepLine, at time.Tim
 		c.leave(end, why, private)
 		return leaveIt, nil, time.Time{}
 	}
-	tooLong := "it took too long, and the market may be somewhere else by now"
-	if c.lost {
-		tooLong = ErrModeUnknown.Error()
-	}
 	last := c.beganAt
 	for _, l := range c.orders {
 		if l.request != nil {
@@ -739,8 +739,14 @@ func (c *closeLine) next(now time.Time) (what verdict, l *sweepLine, at time.Tim
 	}
 	c.blind = false
 	since := func(moment time.Time) time.Duration { return passed(now, moment) }
-	late := since(last) >= endFor
-	c.until = last.Add(endFor)
+	// While OpenAlgo is out of reach nothing is decided without a book. One has a moment to
+	// arrive when it is back.
+	patience, tooLong := endFor, "it took too long, and the market may be somewhere else by now"
+	if !c.awayAt.IsZero() && since(c.awayAt) < answerWait {
+		patience, tooLong = lineFor, ErrModeUnknown.Error()
+	}
+	late := since(last) >= patience
+	c.until = last.Add(patience)
 	if c.endedAt.IsZero() && since(last) > lineFor {
 		return leave(SweepKept, tooLong, false)
 	}
@@ -806,7 +812,7 @@ func (c *closeLine) next(now time.Time) (what verdict, l *sweepLine, at time.Tim
 	if c.endedAt.IsZero() {
 		c.endedAt = now
 	}
-	c.until = c.endedAt.Add(endFor)
+	c.until = c.endedAt.Add(patience)
 	switch waited := since(c.endedAt); {
 	case c.flat:
 		return leaveIt, nil, at
@@ -816,9 +822,9 @@ func (c *closeLine) next(now time.Time) (what verdict, l *sweepLine, at time.Tim
 		return waitForPosition, nil, c.showsAt.Add(settleTime) // OpenAlgo can still have the one from before that
 	case c.settled:
 		return closeIt, nil, at
-	case waited < endFor && c.seen.Valid: // the same again is enough
+	case waited < patience && c.seen.Valid: // the same again is enough
 		return waitForPosition, nil, c.seenAt.Add(settleTime)
-	case waited < endFor:
+	case waited < patience:
 		return waitForPosition, nil, c.endedAt.Add(settleTime)
 	case c.sinceMade() == someFilled:
 		return leave(SweepUnknown, "one of its orders was filled, and the position book does not show it. Look at the position", false)
@@ -986,21 +992,16 @@ func between(from, size, to decimal.Decimal) bool {
 // sendClose sends the full close of a line. Its orders are gone by now, so it does not wait
 // for the answers of others for long. It returns false when it is not the time for it any more.
 func (e *engine) sendClose(s *sweep, c *closeLine) (sent bool) {
-	since, away := time.Now(), false
+	since := time.Now()
 	for {
 		var wait time.Duration
-		look := false
 		e.look(s, func(view *desk.Snapshot, now time.Time) {
 			if what, _, _ := c.next(now); what != closeIt {
 				return
 			}
 			bare := slices.ContainsFunc(c.orders, func(l *sweepLine) bool { return l.request != nil })
-			if c.lost = bare && errors.Is(sameMode(view.Server, s.parent.Mode), ErrModeUnknown); c.lost {
-				wait, away = tick, true
-				return
-			}
-			if look = away && c.blind; look { // the order book can be read again too, and may show its orders
-				away = false
+			if bare && errors.Is(sameMode(view.Server, s.parent.Mode), ErrModeUnknown) {
+				wait = tick
 				return
 			}
 			if wait = s.closePace(now, now.Sub(since) >= answerWait); wait > 0 {
@@ -1017,14 +1018,10 @@ func (e *engine) sendClose(s *sweep, c *closeLine) (sent bool) {
 			e.work.Go(func() { e.deliver(child) })
 			sent = true
 		})
-		switch {
-		case look:
-			e.readNow(s, orderBook, answerWait)
-		case wait <= 0:
+		if wait <= 0 {
 			return sent
-		default:
-			s.pause(wait)
 		}
+		s.pause(wait)
 	}
 }
 

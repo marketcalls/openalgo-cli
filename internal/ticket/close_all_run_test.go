@@ -550,7 +550,6 @@ func TestCloseAllGoesOnBlind(t *testing.T) {
 		"no book can be read": {func(b *bench) {
 			b.server.Refuse("/orderbook", 500, "no")
 			b.server.Refuse("/positionbook", 500, "no")
-			b.desk.show(func(s *desk.Snapshot) { s.Server.ModeAt = time.Now() })
 		}, SweepUnknown, "its close was accepted, and the books do not show what became of it. Look at the position"},
 		"the order book answers very late": {func(b *bench) {
 			b.server.Inject("/orderbook", slices.Repeat([]fakeoa.Fault{{Hold: 6 * time.Second, Ignore: true, Drop: true}}, 20)...)
@@ -659,6 +658,80 @@ func TestCloseAllWhenAnOutageHidesTheMode(t *testing.T) {
 			})
 		})
 	}
+}
+
+// OpenAlgo is out of reach before anything is known about the cancel, or with a part of the
+// position closed. What the books say after the outage still counts.
+func TestCloseAllWaitsForTheBooksAfterAnOutage(t *testing.T) {
+	half := func(o trade.NewOrder) trade.NewOrder {
+		o.Quantity = d("65")
+		return o
+	}
+	for name, tt := range map[string]struct {
+		orders []trade.NewOrder
+		setUp  func(b *bench, ids []string)
+	}{
+		"the answer to the cancel is lost": {[]trade.NewOrder{callStop}, func(b *bench, _ []string) {
+			b.server.Inject("/cancelorder", fakeoa.LostReply())
+		}},
+		"the target was filled": {[]trade.NewOrder{half(callStop), half(callGoal)}, func(b *bench, ids []string) {
+			b.server.FillPart(trade.ModeLive, ids[1], "65")
+			b.wait(1500 * time.Millisecond)
+		}},
+		"a part of the stop was filled": {[]trade.NewOrder{callStop}, func(b *bench, ids []string) {
+			b.server.FillPart(trade.ModeLive, ids[0], "65")
+		}},
+	} {
+		for _, outage := range []time.Duration{9 * time.Second, 12 * time.Second, 20 * time.Second} {
+			t.Run(fmt.Sprintf("%s, %s", name, outage), func(t *testing.T) {
+				onBench(t, options{}, func(b *bench) {
+					b.hold(longCall)
+					ids := b.leave(tt.orders...)
+					id := b.readyToClose()
+					tt.setUp(b, ids)
+					b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 500 * time.Millisecond })
+					b.confirm(id)
+					b.cancelsAndFails(outage)
+					r := b.over(id, time.Minute)
+					if l := b.line(r, contract); l.End != SweepClosed {
+						t.Error(told(l))
+					}
+					b.holds(contract, market.ProductNRML, "0")
+					b.requests("/placesmartorder", 1)
+				})
+			})
+		}
+	}
+}
+
+// An order update tells the end of the stop while no request gets through. The close waits until
+// one does, and not only for the five seconds that any request has.
+func TestCloseAllKnowsTheEndOfAStopDuringAnOutage(t *testing.T) {
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall)
+		b.leave(callStop)
+		id := b.readyToClose()
+		b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 500 * time.Millisecond })
+		b.confirm(id)
+		time.AfterFunc(8*time.Second, func() {
+			b.desk.show(func(s *desk.Snapshot) {
+				s.Orders.Rows = slices.Clone(s.Orders.Rows)
+				for i := range s.Orders.Rows {
+					if !s.Orders.Rows[i].Status.Ended() {
+						s.Orders.Rows[i].Status = trade.OrderCancelled
+					}
+				}
+			})
+		})
+		b.cancelsAndFails(18 * time.Second)
+		if r := b.report(id); r.State != Sending {
+			t.Errorf("it did not wait: %+v", r)
+		}
+		if l := b.line(b.over(id, time.Minute), contract); l.End != SweepClosed {
+			t.Error(told(l))
+		}
+		b.holds(contract, market.ProductNRML, "0")
+	})
 }
 
 // The cancel is accepted and has done nothing, which shows only after the outage.
@@ -1825,6 +1898,13 @@ func randomCloses(t *testing.T, seed uint64) {
 				b.server.CacheBook()
 			case 12:
 				b.server.Inject("/tradebook", fakeoa.ErrorBefore())
+			case 13:
+				if chance(12) {
+					b.server.Behave(func(h *fakeoa.Behavior) { h.Unreachable = true })
+					time.AfterFunc(pick(2*time.Second, 5*time.Second, 9*time.Second, 14*time.Second, 40*time.Second), func() {
+						b.server.Behave(func(h *fakeoa.Behavior) { h.Unreachable = false })
+					})
+				}
 			}
 			if quit && step == quitAt {
 				b.stop()
