@@ -1278,6 +1278,7 @@ func TestRestartWithALimitEntry(t *testing.T) {
 			if s := b.stop(call); test.held > 0 && s.State != StopWorking {
 				b.fail("the stop is %+v", s)
 			}
+			b.wantNoMessage("outside this terminal") // nobody closed what was never open
 			b.wantNoAlarm()
 		})
 	}

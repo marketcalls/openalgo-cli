@@ -858,7 +858,9 @@ func (c *core) settle(a *contract, size decimal.Decimal, at time.Time) {
 	if a.reduced {
 		a.closeAfter = later(a.closeAfter, at.Add(twoReads))
 	}
-	if size.IsZero() && a.stop != nil && a.exit == nil && !a.reduced && (a.filled || !a.base.IsZero()) {
+	// After a restart the stop is there from before, also when its limit entry fills nothing.
+	never := a.point().IsZero() && slices.ContainsFunc(a.booked, (*order).limited)
+	if size.IsZero() && a.stop != nil && a.exit == nil && !a.reduced && !never && (a.filled || !a.base.IsZero()) {
 		c.warn("%s was closed outside this terminal: its stop is dropped", c.name(a.ref()))
 	}
 	if size.IsZero() && a.stop != nil && !a.point().IsZero() && a.filled {
