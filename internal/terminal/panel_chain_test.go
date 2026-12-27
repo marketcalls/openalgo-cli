@@ -822,3 +822,115 @@ func TestChainEmptySide(t *testing.T) {
 		t.Errorf("clicks where nothing is open %v and select %v", host.tickets, p.Selected(h.drawing()))
 	}
 }
+
+// allStrikes gives a frame all strikes of the expiry, read up to 50 on each side of the
+// money. With maybe the server may have more of them than it sent.
+func allStrikes(f *Frame, maybe, greeks bool) {
+	farChain(f)
+	f.Desk.Chain.Width, f.Desk.Chain.Incomplete, f.Prefs.Chain.Greeks = 50, maybe, greeks
+	for i := range f.Desk.Chain.Rows {
+		row := &f.Desk.Chain.Rows[i]
+		for _, leg := range []*desk.ChainLeg{row.Call, row.Put} {
+			if leg.Far = i < 60 || i > 160; !leg.Far {
+				leg.Greeks = trade.Greeks{Delta: null("0.52"), IV: null("12.4"), OpenInterest: null("150000")}
+			}
+		}
+	}
+}
+
+// The end of a title is cut in a small window. That strikes may be missing, and how far the
+// Greeks go, must be readable in every window all the same.
+func TestChainSaysInEveryWindowWhatIsMissing(t *testing.T) {
+	const options, basket = 1, 4 // the workspaces that have a chain
+	for _, size := range [][2]int{{80, 24}, {110, 30}, {110, 40}, {120, 40}, {200, 60}} {
+		for workspace, underlying := range map[int]string{options: "NIFTY", basket: "BANKNIFTY"} {
+			for _, test := range []struct {
+				maybe, greeks bool
+				says, lacks   []string
+			}{
+				{false, false, nil, []string{"maybe", "Greeks for"}},
+				{false, true, []string{"Greeks for 50 each side"}, []string{"maybe"}},
+				{true, false, []string{"maybe not all"}, []string{"Greeks for"}},
+				{true, true, []string{"maybe not all", "Greeks for 50 each side"}, nil},
+			} {
+				inRig(t, size[0], size[1], func(f *Frame) {
+					allStrikes(f, test.maybe, test.greeks)
+					f.Prefs.Chain.Underlying.Symbol, f.Desk.Chain.Need.Underlying.Symbol = underlying, underlying
+				}, func(r *rig) {
+					r.do(func() { r.m.goTo(workspace); r.m.Show(PanelChain) })
+					wants(t, r.screen(), append(test.says, " 24,500*", " OI ")...)
+					lacks(t, r.screen(), test.lacks...)
+				})
+			}
+		}
+	}
+	for _, size := range [][2]int{{80, 24}, {110, 40}} {
+		for what, maybe := range map[string]bool{"chain-all": false, "chain-maybe": true} {
+			inRig(t, size[0], size[1], func(f *Frame) { busy(f); allStrikes(f, maybe, true) }, func(r *rig) {
+				for workspace, name := range map[int]string{options: "", basket: "-basket"} {
+					r.m.now = sampleTime
+					r.do(func() { r.m.goTo(workspace); r.m.Show(PanelChain) })
+					golden(t, fmt.Sprintf("trade-%s%s-%dx%d", what, name, size[0], size[1]), r.screen())
+				}
+			})
+		}
+	}
+}
+
+// The line under the strikes is a warning when some may be missing, and takes the room of
+// one strike only when it has something to say.
+func TestChainNote(t *testing.T) {
+	read, reason := desk.Read{At: sampleTime}, "The list is not there"
+	for _, test := range []struct {
+		names         desk.Read
+		listed, width int
+		maybe         bool
+		plain, greeks string // the line with bid and ask, and with Greeks
+		warns         bool
+	}{
+		{desk.Read{}, 0, 10, false, "", "all strikes, reading", false},
+		{read, 214, 50, false, "", "all 214 strikes, Greeks for 50 each side", false},
+		{read, 214, 10, false, "", "all 214 strikes, Greeks for 10 each side", false},
+		{read, 214, 0, false, "", "all 214 strikes, no Greeks", false},
+		{read, 200, 50, true, "214 strikes, maybe not all", "maybe not all, Greeks for 50 each side", true},
+		{desk.Read{Problem: reason}, 0, 50, false, "no list of strikes: " + reason, "no list of strikes: " + reason, true},
+		{desk.Read{At: sampleTime.Add(-time.Hour), Problem: reason}, 214, 50, false, "", "all 214 strikes, Greeks for 50 each side", false},
+		{read, 0, 50, false, "the server lists no strikes", "the server lists no strikes", true},
+	} {
+		for greeks, want := range map[bool]string{false: test.plain, true: test.greeks} {
+			h, p := chainHand(t, 51, 26) // beside the basket on a screen of 110 columns
+			allStrikes(&h.f, test.maybe, greeks)
+			h.f.Desk.Chain.Names, h.f.Desk.Chain.Listed, h.f.Desk.Chain.Width = test.names, test.listed, test.width
+			drawn, strikes := h.panel.View(h.drawing()), 22
+			if line := strings.Split(h.view(), "\n")[23]; want != "" {
+				strikes--
+				if strings.TrimSpace(line) != want {
+					t.Errorf("greeks %t: the line is %q, want %q", greeks, line, want)
+				}
+				if warns := strings.Contains(drawn, h.f.Theme.Warn.Render(Left("  "+want, 51))); warns != test.warns {
+					t.Errorf("%q is a warning: %t", want, warns)
+				}
+			}
+			if len(p.shown) != strikes || !strings.Contains(h.view(), "NIFTY29DEC2624500CE  bid") {
+				t.Errorf("greeks %t, %q: %d strikes are on screen, want %d\n%s", greeks, want, len(p.shown), strikes, h.view())
+			}
+			h.f.Prefs.Chain.All = false
+			lacks(t, h.view(), "maybe", "Greeks for", "no list", "no strikes")
+		}
+	}
+
+	// With Greeks the line is there from the start, so that the list moves nothing.
+	h, _ := chainHand(t, 76, 17)
+	allStrikes(&h.f, false, true)
+	h.f.Desk.Chain.Names, h.f.Desk.Chain.Listed = desk.Read{Busy: true}, 0
+	line := lineOf(h.view(), "24,500")
+	h.f.Desk.Chain.Names, h.f.Desk.Chain.Listed = read, 214
+	if got := lineOf(h.view(), "24,500"); got != line {
+		t.Errorf("the money moves from line %d to %d when the list comes", line, got)
+	}
+	// The reason is a text of the server.
+	h.f.Desk.Chain.Names, h.f.Desk.Chain.Listed, h.f.Private = desk.Read{Problem: reason}, 0, true
+	h.f.Desk = h.f.Desk.Redacted()
+	lacks(t, h.view(), reason)
+	wants(t, h.view(), "no list of strikes: "+desk.Hidden)
+}

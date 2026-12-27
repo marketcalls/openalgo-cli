@@ -473,9 +473,11 @@ Rules that come from how the server and its brokers behave:
   when underlying, expiry and exchange are exactly those asked for. The server sends at most
   500 rows, those that begin with the text first. The title says `maybe not all` when there
   are 500 and no other name follows after them, and when the chain has a contract that the
-  list lacks. The list is shown once the first read of the chain has ended, also when that
-  failed. It is read again after an hour, when the server has a new list of contracts, and
-  after a minute when it is empty or lacks a contract.
+  list lacks. A small window cuts the end of a title, so a line under the strikes says the
+  same: in the color of a warning when some may be missing or there is no list, and always
+  while Greeks are on screen. The list is shown once the first read of the chain has ended,
+  also when that failed. It is read again after an hour, when the server has a new list of
+  contracts, and after a minute when it is empty or lacks a contract.
 - **A big chain never comes before an order.** The queue at the broker can be the one that a
   close waits in. So the whole chain is never asked for, and no read above 10 strikes begins
   while `Needs.Closely` is set: during a ticket, a review, and while an order has no answer.

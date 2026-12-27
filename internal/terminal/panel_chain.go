@@ -265,7 +265,7 @@ func (p *chainPanel) Needs(f Frame) desk.Needs {
 	needs := desk.Needs{Chain: &need}
 	chain := p.chain(f)
 	const beside = 3
-	from, to := max(p.top-beside, 0), min(p.top+p.room(f)+beside, len(chain.Rows))
+	from, to := max(p.top-beside, 0), min(p.top+p.room(f, chain)+beside, len(chain.Rows))
 	for _, row := range chain.Rows[min(from, to):to] {
 		for _, leg := range []*desk.ChainLeg{row.Call, row.Put} {
 			if leg != nil {
@@ -332,6 +332,25 @@ func chainAll(f Frame, chain desk.Chain) string {
 		text += fmt.Sprintf(", Greeks for %d each side", chain.Width)
 	}
 	return text
+}
+
+// chainNote is a line of the pane with what the title says about all strikes. The title is
+// cut in a small window, and nothing else tells the trader that strikes may be missing or
+// where the Greeks end. It is "" when nothing is missing and no Greeks are on screen.
+func chainNote(f Frame, chain desk.Chain) string {
+	unlisted := chain.Listed == 0 && (chain.Names.Problem != "" || !chain.Names.At.IsZero())
+	missing := chain.Incomplete || unlisted
+	if !f.Prefs.Chain.All || !missing && !f.Prefs.Chain.Greeks {
+		return ""
+	}
+	text, tone, room := chainAll(f, chain), f.Theme.Dim, f.Width-sheetMargin
+	if missing {
+		tone = f.Theme.Warn
+	}
+	if _, rest, _ := strings.Cut(text, ", "); chain.Incomplete && lipgloss.Width(text) > room {
+		text = rest // the title begins with their number
+	}
+	return tone.Render(strings.Repeat(" ", sheetMargin) + Left(text, room))
 }
 
 // chainDays counts the days from one date to another in words.
@@ -510,15 +529,19 @@ func (p *chainPanel) Click(h Host, f Frame, x, y int) {
 
 const (
 	chainHead = 2 // the lines above the strikes
-	chainFoot = 2 // and those below, when there is room for them
+	chainFoot = 2 // and those below without a chainNote, when there is room for them
 )
 
 // room is how many strikes fit on the screen.
-func (p *chainPanel) room(f Frame) int {
-	if f.Height < chainHead+chainFoot+3 {
+func (p *chainPanel) room(f Frame, chain desk.Chain) int {
+	foot := chainFoot
+	if chainNote(f, chain) != "" {
+		foot++
+	}
+	if f.Height < chainHead+foot+3 {
 		return max(f.Height-chainHead, 0)
 	}
-	return f.Height - chainHead - chainFoot
+	return f.Height - chainHead - foot
 }
 
 func (p *chainPanel) View(f Frame) string {
@@ -530,7 +553,7 @@ func (p *chainPanel) View(f Frame) string {
 	case len(chain.Rows) == 0:
 		return sheetNote(f, f.Nothing(chain.Read, "There are no options here."))
 	}
-	picked, room := p.row(chain), p.room(f)
+	picked, room := p.row(chain), p.room(f, chain)
 	if picked < 0 && p.strike.IsZero() { // the money is not known yet
 		p.at = len(chain.Rows) / 2
 	}
@@ -559,7 +582,7 @@ func (p *chainPanel) View(f Frame) string {
 	return Block(append(lines, p.foot(f, chain, nets)...), f.Width, f.Height)
 }
 
-// foot says what is selected, and how old the figures are.
+// foot says what is missing in the list, what is selected, and how old the figures are.
 func (p *chainPanel) foot(f Frame, chain desk.Chain, nets map[market.Ref]decimal.NullDecimal) []string {
 	contract := "Nothing is selected. Use up and down, or m for the money."
 	leg := p.picked(f)
@@ -582,10 +605,11 @@ func (p *chainPanel) foot(f Frame, chain desk.Chain, nets map[market.Ref]decimal
 			contract += "  no Greeks: " + Flat(leg.Greeks.Note)
 		}
 	}
-	return []string{
-		f.Theme.Bold.Render(Left("  "+contract, f.Width)),
-		chainMoney(f, chain, leg),
+	lines := []string{f.Theme.Bold.Render(Left("  "+contract, f.Width)), chainMoney(f, chain, leg)}
+	if note := chainNote(f, chain); note != "" {
+		return append([]string{note}, lines...)
 	}
+	return lines
 }
 
 // chainMoney is the line with the price of the underlying and the age of the open
