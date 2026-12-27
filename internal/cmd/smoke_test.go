@@ -657,6 +657,10 @@ func TestLimitPriceRule(t *testing.T) {
 		{"basket item with a text price", []string{"order", "basket", "--orders", `[{"symbol":"INFY","exchange":"NSE","action":"BUY","quantity":"1","pricetype":"LIMIT","price":"1500"}]`}, nil},
 		{"basket item priced NaN", []string{"order", "basket", "--orders", `[{"symbol":"INFY","exchange":"NSE","action":"BUY","quantity":1,"pricetype":"LIMIT","price":"NaN"}]`}, []string{"--orders", "item 1", "INFY", "LIMIT"}},
 		{"basket item priced Inf", []string{"order", "basket", "--orders", `[{"symbol":"INFY","exchange":"NSE","action":"BUY","quantity":1,"pricetype":"LIMIT","price":"Inf"}]`}, []string{"--orders", "item 1", "INFY", "LIMIT"}},
+		{"basket stop without a trigger", []string{"order", "basket", "--orders", `[{"symbol":"SBIN","exchange":"NSE","action":"BUY","quantity":1},{"symbol":"SBIN","exchange":"NSE","action":"SELL","quantity":1,"pricetype":"sl-m"}]`, "--dry-run"}, []string{"--orders", "item 2", "SBIN", "trigger_price", "SL-M"}},
+		{"basket stop-limit with trigger 0", []string{"order", "basket", "--orders", `[{"symbol":"SBIN","exchange":"NSE","action":"SELL","quantity":1,"pricetype":"SL","price":700,"trigger_price":0}]`}, []string{"--orders", "item 1", "trigger_price", "SL"}},
+		{"basket stop with a trigger", []string{"order", "basket", "--orders", `[{"symbol":"SBIN","exchange":"NSE","action":"SELL","quantity":1,"pricetype":"SL-M","trigger_price":"700.5"}]`}, nil},
+		{"option leg without a trigger", with(legs, `[{"offset":"OTM2","option_type":"CE","action":"SELL","quantity":65,"pricetype":"SL-M"}]`), []string{"--legs", "item 1", "OTM2 CE", "trigger_price"}},
 		{"option leg", with(legs, `[{"offset":"OTM2","option_type":"CE","action":"BUY","quantity":65,"pricetype":"SL","price":0,"trigger_price":10}]`), []string{"--legs", "item 1", "OTM2 CE", "SL"}},
 		{"option leg at market", with(legs, `[{"offset":"OTM2","option_type":"CE","action":"BUY","quantity":65}]`), nil},
 		// GTT child orders are LIMIT unless told otherwise, and OCO takes its

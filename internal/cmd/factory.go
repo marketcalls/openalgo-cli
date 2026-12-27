@@ -308,17 +308,18 @@ func bodyFromFlags(cmd *cobra.Command, op api.Op) (map[string]any, error) {
 		}
 	}
 	normalizeExpiries(body)
-	if err := checkLimitPrices(op, body); err != nil {
+	if err := checkPrices(op, body); err != nil {
 		return nil, err
 	}
 	return body, nil
 }
 
-// checkLimitPrices refuses LIMIT and SL orders without a price above 0: the
-// server accepts 0 and would forward it to the broker unchecked. It works on
-// the finished body, so it also covers basket items and option legs, which
-// have no flags of their own.
-func checkLimitPrices(op api.Op, body map[string]any) error {
+// checkPrices refuses LIMIT and SL orders without a price above 0, and basket items
+// and option legs of type SL or SL-M without a trigger above 0: the server accepts 0
+// and would forward it to the broker unchecked. A stop would then fail beside the
+// entry it was meant for. It works on the finished body, because items and legs have
+// no flags of their own; checkTriggerPrice covers the trigger that has one.
+func checkPrices(op api.Op, body map[string]any) error {
 	for _, f := range op.Flags {
 		switch f.OASName {
 		case "pricetype":
@@ -339,6 +340,9 @@ func checkLimitPrices(op api.Op, body map[string]any) error {
 				if missingLimitPrice(pt, m["price"]) {
 					return fmt.Errorf("--%s: item %d (%s) needs a price above 0 because its pricetype is %s", f.Name, i+1, itemName(m), strings.ToUpper(pt))
 				}
+				if (strings.EqualFold(pt, "SL") || strings.EqualFold(pt, "SL-M")) && !aboveZero(m["trigger_price"]) {
+					return fmt.Errorf("--%s: item %d (%s) needs a trigger_price above 0 because its pricetype is %s", f.Name, i+1, itemName(m), strings.ToUpper(pt))
+				}
 			}
 		}
 	}
@@ -349,8 +353,12 @@ func missingLimitPrice(pricetype string, price any) bool {
 	if !strings.EqualFold(pricetype, "LIMIT") && !strings.EqualFold(pricetype, "SL") {
 		return false
 	}
+	return !aboveZero(price)
+}
+
+func aboveZero(price any) bool {
 	v, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprint(price)), 64)
-	return err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0
+	return err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0
 }
 
 // itemName identifies a basket order by its symbol and an option leg by its
