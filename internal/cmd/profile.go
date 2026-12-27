@@ -282,7 +282,11 @@ var profileListCmd = &cobra.Command{
 
 		active := ""
 		if resolved, err := config.Load(profileFlag, ""); err == nil {
-			active = resolved.ProfileName
+			if resolved.Unsure == nil {
+				active = resolved.ProfileName
+			} else {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Warning:", resolved.Unsure)
+			}
 		}
 		// Pad names so the host column lines up; the active marker has
 		// its own leading column and "(active)" goes at the end.

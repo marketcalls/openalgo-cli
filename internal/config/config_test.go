@@ -1,6 +1,7 @@
 package config
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -255,6 +256,119 @@ func TestSaveProfile_Permissions(t *testing.T) {
 	// profile's ACL instead.
 	if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o600 {
 		t.Errorf("profile permissions = %o, want 600", perm)
+	}
+}
+
+// A file is replaced as a whole, never emptied and written again: a full disk or a
+// crash in between would lose the API key, or which profile is the active one.
+func TestSaveReplacesTheWholeFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("an open file cannot be replaced there")
+	}
+	dir := isolate(t)
+	saves := map[string]func(host string) error{
+		filepath.Join(dir, "profiles", "office.yaml"): func(host string) error {
+			return SaveProfile("office", &Profile{Host: host, APIKey: "k"})
+		},
+		filepath.Join(dir, "config.yaml"): func(profile string) error { return SaveGlobalConfig(&Config{DefaultProfile: profile}) },
+	}
+	for path, save := range saves {
+		if err := save("before"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		old, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = old.Close() })
+		if err := save("after"); err != nil {
+			t.Fatal(err)
+		}
+		was, _ := io.ReadAll(old)
+		now, _ := os.ReadFile(path)
+		if !strings.Contains(string(was), "before") || !strings.Contains(string(now), "after") {
+			t.Errorf("%s: the old file holds %q and the new one %q, want before and after", filepath.Base(path), was, now)
+		}
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: permissions = %v (%v), want 600", filepath.Base(path), info.Mode().Perm(), err)
+		}
+	}
+	if names, err := ListProfiles(); err != nil || len(names) != 1 || names[0] != "office" {
+		t.Errorf("ListProfiles = %v, %v, want only office", names, err)
+	}
+}
+
+// Some users keep their settings in another folder and only link to them.
+func TestSaveKeepsALink(t *testing.T) {
+	dir := isolate(t)
+	target := filepath.Join(t.TempDir(), "settings.yaml")
+	if err := os.WriteFile(target, []byte("default_profile: old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "config.yaml")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("no links here:", err)
+	}
+	if err := SaveGlobalConfig(&Config{DefaultProfile: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(link)
+	content, _ := os.ReadFile(target)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 || !strings.Contains(string(content), "new") {
+		t.Errorf("link = %v (%v), target = %q", info.Mode(), err, content)
+	}
+}
+
+// With a damaged config.yaml an order must not go to the server of another profile.
+func TestLoad_DamagedConfig(t *testing.T) {
+	dir := isolate(t)
+	damage := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unsure := func(profile string) error {
+		t.Helper()
+		r, err := Load(profile, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Unsure
+	}
+
+	_ = SaveProfile("default", &Profile{APIKey: "live-key"})
+	damage("")
+	if err := unsure(""); err != nil {
+		t.Errorf("a single profile is no question: %v", err)
+	}
+	_ = SaveProfile("office", &Profile{APIKey: "office-key"})
+	for _, content := range []string{"", " \n", "default_profile: [", "\x00\x00\x00"} {
+		damage(content)
+		if err := unsure(""); err == nil || !strings.Contains(err.Error(), "openalgo profile switch") {
+			t.Errorf("config.yaml %q: Unsure = %v, want the way out", content, err)
+		}
+	}
+	if err := unsure("office"); err != nil {
+		t.Errorf("a named profile is no question: %v", err)
+	}
+	t.Setenv("OPENALGO_API_KEY", "envkey")
+	if err := unsure(""); err != nil {
+		t.Errorf("credentials from the environment are no question: %v", err)
+	}
+	t.Setenv("OPENALGO_API_KEY", "")
+	if err := SaveGlobalConfig(&Config{DefaultProfile: "office"}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := Load("", ""); r.Unsure != nil || r.APIKey != "office-key" {
+		t.Errorf("after the switch: %+v", r)
+	}
+	damage("output: csv\n")
+	if err := unsure(""); err != nil {
+		t.Errorf("a file without a default profile is fine: %v", err)
 	}
 }
 

@@ -1,14 +1,17 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/marketcalls/openalgo-cli/internal/savefile"
 	"gopkg.in/yaml.v3"
 )
 
@@ -61,6 +64,10 @@ type Resolved struct {
 	Color       string
 	ProfileName string
 	Source      Source
+	// Unsure is set when config.yaml cannot be used, so that it is not known which of
+	// several profiles is the active one. ProfileName is then only a guess, and a
+	// command must not send anything to its server.
+	Unsure error
 }
 
 func Dir() string {
@@ -100,7 +107,7 @@ func CheckDir() error {
 // A profile named explicitly (--profile or OPENALGO_PROFILE) must be a valid
 // name and, unless OPENALGO_API_KEY supplies the credentials, must exist.
 func Load(profileFlag, outputFlag string) (*Resolved, error) {
-	cfg := loadGlobalConfig()
+	cfg, damaged := loadGlobalConfig()
 	explicit := resolve(profileFlag, os.Getenv("OPENALGO_PROFILE"))
 	profileName := resolve(explicit, cfg.DefaultProfile, DefaultProfileName)
 	if err := ValidateProfileName(profileName); err != nil {
@@ -134,6 +141,9 @@ func Load(profileFlag, outputFlag string) (*Resolved, error) {
 		r.Source = SourceNone
 	}
 	r.BaseURL = BaseURL(r.Host)
+	if damaged != nil && explicit == "" && r.Source != SourceEnv && hasOtherProfiles() {
+		r.Unsure = fmt.Errorf("it is not known which profile is active: %w\nHint: choose one with `openalgo profile switch <name>`; `openalgo profile list` shows them", damaged)
+	}
 
 	return r, nil
 }
@@ -257,23 +267,37 @@ func (r *Resolved) Validate() error {
 	return nil
 }
 
-func loadGlobalConfig() Config {
-	var cfg Config
+// hasOtherProfiles reports whether there is a profile that is not named default.
+func hasOtherProfiles() bool {
+	names, _ := ListProfiles()
+	return slices.ContainsFunc(names, func(name string) bool { return name != DefaultProfileName })
+}
+
+// loadGlobalConfig returns the settings in config.yaml, or none when there is no such
+// file. damaged says what is wrong with a file that is there and cannot be used. An
+// empty one is damaged too: it is what a full disk or a crash leaves behind.
+func loadGlobalConfig() (cfg Config, damaged error) {
 	path := filepath.Join(Dir(), "config.yaml")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return cfg
+	data, err := savefile.Read(path)
+	switch {
+	case os.IsNotExist(err):
+		return cfg, nil
+	case err != nil:
+		return cfg, err
+	case len(bytes.TrimSpace(data)) == 0:
+		return cfg, fmt.Errorf("%s is empty", path)
 	}
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: failed to parse %s: %v\n", path, err)
+		return cfg, fmt.Errorf("%s cannot be read: %w", path, err)
 	}
-	return cfg
+	return cfg, nil
 }
 
 // LoadGlobalConfig returns the stored config.yaml settings (zero values when
 // the file is absent).
 func LoadGlobalConfig() *Config {
-	cfg := loadGlobalConfig()
+	cfg, _ := loadGlobalConfig()
 	return &cfg
 }
 
@@ -288,7 +312,7 @@ func loadProfile(name string) Profile {
 		return p
 	}
 	path := profilePath(name)
-	data, err := os.ReadFile(path)
+	data, err := savefile.Read(path)
 	if err != nil {
 		return p
 	}
@@ -310,7 +334,7 @@ func SaveGlobalConfig(cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "config.yaml"), data, 0o600)
+	return save(filepath.Join(dir, "config.yaml"), data)
 }
 
 func SaveProfile(name string, p *Profile) error {
@@ -328,7 +352,16 @@ func SaveProfile(name string, p *Profile) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, name+".yaml"), data, 0o600)
+	return save(filepath.Join(dir, name+".yaml"), data)
+}
+
+// save replaces a file as a whole, so that a full disk or a crash leaves the old one,
+// and makes it readable by the user alone. A link keeps pointing to its file.
+func save(path string, data []byte) error {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
+	return savefile.Change(path, func([]byte) ([]byte, error) { return data, nil })
 }
 
 func DeleteProfile(name string) error {

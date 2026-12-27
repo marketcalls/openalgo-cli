@@ -71,6 +71,10 @@ func runDoctor(w io.Writer, profile string, checkUpdate bool) error {
 		allOK = printCheck(w, false, "failed to load config: "+err.Error())
 		return doctorResult(w, allOK)
 	}
+	if resolved.Unsure != nil {
+		allOK = printCheck(w, false, resolved.Unsure.Error())
+		return doctorResult(w, allOK)
+	}
 	if usingEnvCredentials || config.ProfileExists(resolved.ProfileName) {
 		printCheck(w, true, "active profile: "+resolved.ProfileName)
 	} else {

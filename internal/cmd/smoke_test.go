@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/marketcalls/openalgo-cli/internal/api"
 	"github.com/marketcalls/openalgo-cli/internal/client"
+	"github.com/marketcalls/openalgo-cli/internal/config"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -254,6 +256,36 @@ func TestCommandSmoke_NoRequest(t *testing.T) {
 				t.Errorf("sent %d requests despite a validation error", n)
 			}
 		})
+	}
+}
+
+// With a damaged config.yaml the CLI does not guess to which server an order goes, and
+// `profile switch` settles it.
+func TestDamagedConfigSendsNothing(t *testing.T) {
+	requests := setupMockClients(t, 200, `{"status":"success","orderid":"1"}`)
+	t.Setenv("OPENALGO_API_KEY", "")
+	for _, name := range []string{"default", "office"} {
+		if err := config.SaveProfile(name, &config.Profile{APIKey: smokeKey}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite(t, filepath.Join(config.Dir(), "config.yaml"), "")
+
+	place := []string{"order", "place", "--symbol", "SBIN", "--exchange", "NSE", "--action", "BUY", "--quantity", "1", "--product", "CNC"}
+	if _, err := runRoot(t, place...); exitCodeOf(err) != 1 || !strings.Contains(err.Error(), "profile switch") || len(requests()) != 0 {
+		t.Fatalf("err = %v after %d requests, want an error before anything is sent", err, len(requests()))
+	}
+	if out, err := runRoot(t, "version"); err != nil {
+		t.Errorf("version: %v\n%s", err, out)
+	}
+	if out, stderr, err := runRootStderr(t, "profile", "list"); err != nil || strings.Contains(out, "(active)") || !strings.Contains(stderr, "profile switch") {
+		t.Errorf("profile list: %v\n%s%s", err, out, stderr)
+	}
+	if _, err := runRoot(t, "profile", "switch", "office"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runRoot(t, place...); err != nil || len(requests()) != 1 {
+		t.Errorf("after the switch: %v, %d requests", err, len(requests()))
 	}
 }
 

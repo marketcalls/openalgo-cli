@@ -207,6 +207,9 @@ Exit codes:   0  success
 		}
 
 		if needsAuth(cmd) {
+			if cfg.Unsure != nil {
+				return cfg.Unsure
+			}
 			if err := cfg.Validate(); err != nil {
 				return &authRequiredError{err}
 			}
