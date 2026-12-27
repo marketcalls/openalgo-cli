@@ -154,6 +154,10 @@ func (m *model) escape() {
 		// A sequence that was split may start like this. Its rest would come now.
 		m.gate.garbled(m.now)
 	}
+	if at := m.snap.Activation; !at.On && at.Off == engine.OffLossLimit {
+		// Presses that waited when the loss limit was reached may still close something.
+		m.send(engine.TurnOff{Reason: engine.OffByTrader})
+	}
 	switch q := m.question(); {
 	case m.on():
 		m.turnOff(engine.OffByTrader)

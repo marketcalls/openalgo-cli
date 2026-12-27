@@ -516,3 +516,89 @@ func TestLossOfACloseThatIsNamedLater(t *testing.T) {
 		}
 	}
 }
+
+// The average that a broker names is the price of the newest position, or it holds what
+// earlier trades of the day made or lost as well. Taken for the price of an order, the second
+// kind would count them twice: a loss would stay hidden, or a day end too early.
+func TestLossWithAnAverageOfTheWholeDay(t *testing.T) {
+	for _, test := range []struct{ sold, average, limit, loss string }{
+		{"108", "108.05", "400", "461.5"}, // won 516.75 before, and 978.25 are lost now
+		{"108", "100.1", "400", "461.5"},
+		{"93", "93.05", "900", "461.5"}, // lost 458.25 before, and 3.25 now
+		{"93", "100.1", "900", "461.5"},
+	} {
+		b := newLossBench(t)
+		b.limits("2%")
+		b.hold()
+		b.limited(test.limit)
+		b.price(call, test.sold)
+		b.wait(1)
+		b.close(call)
+		b.wait(3)
+		b.send(ChangeLots{By: 1})
+		b.server.badTrades = true
+		b.next(fate{parts: []float64{0.5}, noPush: true})
+		b.buy()
+		b.wait(0.5)
+		b.server.averages = map[market.Ref]decimal.Decimal{call: dec(test.average)}
+		b.wait(0.5)
+		b.price(call, "93")
+		b.wait(20)
+		if loss := b.limit().Loss.Decimal; !loss.Equal(dec(test.loss)) || b.limit().State != map[string]LimitState{"400": LimitLocked, "900": LimitCounting}[test.limit] {
+			b.fail("the loss is %s, want %s: %+v", loss, test.loss, b.limit())
+		}
+	}
+}
+
+// The trade book tells how much of a limit entry has filled, but its price is rounded to two
+// decimals. In a contract with a smaller tick that would be a loss where there is none, and a
+// stop in the wrong place.
+func TestLimitEntryWithASmallTick(t *testing.T) {
+	b := newBench(t, with(func(b *bench) {
+		b.server.setPrice(tiny, dec("0.1149"))
+		b.server.rounds, b.server.pointValue = true, dec("1")
+		b.cfg.Start = Start{Symbol: tiny.Symbol, Exchange: tiny.Exchange, Lots: 10, Protection: ptr(protection("20%", "", ""))}
+	}))
+	b.wait(1)
+	b.limits("2%")
+	b.send(SetLimit{Mode: trade.ModeLive, Amount: dec("0.02"), Currency: b.limit().Currency})
+	b.turnOn()
+	b.next(fate{parts: []float64{0.5}, noFilled: true, zeroFilled: true, noPush: true})
+	b.press(tiny, trade.Buy)
+	b.wait(15)
+	a := b.contract(tiny)
+	if a == nil || a.here.IsZero() || !a.approx || a.entry.Sub(dec("0.115")).Abs().GreaterThan(dec("0.0002")) {
+		b.fail("the entry is %+v", a)
+	}
+	b.wantLimit(LimitCounting)
+	if loss := b.limit().Loss.Decimal; loss.GreaterThan(dec("0.002")) {
+		b.fail("the loss is %s", loss)
+	}
+}
+
+// The answer to a close is lost, and another program sells the same contract. Its row fits a
+// close, which has no quantity of its own, but its price is not the one of the close.
+func TestLossOfACloseBesideAnotherSale(t *testing.T) {
+	for _, first := range []bool{true, false} {
+		b := newLossBench(t)
+		b.hold()
+		b.limited("400")
+		b.server.slowOrders = secs(2)
+		b.next(fate{unknown: true, noPush: true, fillsAt: secs(0.01)})
+		b.close(call)
+		b.wait(0.2)
+		account := b.server.account()
+		foreign := &simOrder{Order: account.orders[len(account.orders)-1].Order, mode: b.server.mode, meant: b.server.mode, fate: fate{noPush: true}}
+		foreign.ID, foreign.Quantity, foreign.Filled, foreign.AveragePrice = "foreign", dec("130"), decimal.NewNullDecimal(dec("130")), dec("120")
+		if first {
+			account.orders = slices.Insert(account.orders, 0, foreign)
+		} else {
+			account.orders = append(account.orders, foreign)
+		}
+		b.wait(25)
+		b.wantLimit(LimitCounting)
+		if loss := b.limit().Loss; !loss.Valid || !loss.Decimal.IsZero() {
+			b.fail("the loss is %+v", loss)
+		}
+	}
+}

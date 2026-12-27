@@ -813,3 +813,35 @@ func TestTheLimitIsShownWhileTheModeIsInDoubt(t *testing.T) {
 		b.fail("the limit is %+v", l)
 	}
 }
+
+// A press that waits at the moment of the lock may still close something. The day of the limit
+// can end before its turn comes: scalping is off then all the same, so it opens nothing.
+func TestAKeptPressOpensNothingOnTheNextDay(t *testing.T) {
+	b := newLossBench(t)
+	b.hold()
+	b.limited("500")
+	b.send(TurnOff{Reason: OffByTrader})
+	b.contract(call).waiting = []*press{{kind: pressOrder, side: trade.Buy, quantity: dec("65"), at: b.now, kept: true}}
+	b.wait(2)
+	b.wantHeld(call, 65)
+	b.wantMessage("scalping is off")
+}
+
+// Esc after the lock withdraws the presses that were kept.
+func TestTurnOffDropsKeptPresses(t *testing.T) {
+	b := newLossBench(t)
+	b.hold()
+	b.server.badBook = true
+	b.half(call)
+	b.press(call, trade.Sell)
+	b.wait(0.1)
+	b.core.turnOff(OffLossLimit, "the loss limit of the day is reached")
+	if n := len(b.contract(call).waiting); n == 0 || !b.contract(call).waiting[0].kept {
+		b.fail("%d presses are kept", n)
+	}
+	b.send(TurnOff{Reason: OffByTrader})
+	b.server.badBook = false
+	b.wait(5)
+	b.wantHeld(call, 65)
+	b.wantMessage("dropped, scalping was turned off")
+}

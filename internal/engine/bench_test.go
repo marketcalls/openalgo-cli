@@ -755,7 +755,7 @@ type simServer struct {
 	refuses    bool                   // the key is wrong, or the broker login has ended
 	emptyBook  bool                   // the position book is empty without an error
 	noFlatRows bool                   // a closed position disappears from the book
-	rounds     bool                   // the order book rounds averages to two decimals, as a real server does
+	rounds     bool                   // the order book and the trade book round prices to two decimals, as a real server does
 	badBook    bool                   // position reads fail
 	badTrades  bool                   // trade book reads fail
 	hidden     time.Time              // until then the position book and the trade book are empty
@@ -1127,6 +1127,9 @@ func (s *simServer) TradeBook(context.Context) trade.TradeBook {
 			made := o.traded[i]
 			if !o.fate.limit.IsPositive() {
 				made = o.traded[len(o.traded)-1] // those of a market order are listed together
+			}
+			if s.rounds {
+				t.Price = t.Price.Round(2)
 			}
 			if !made.Add(s.lateTrades).After(s.b.now) {
 				book.Trades = append(book.Trades, t)

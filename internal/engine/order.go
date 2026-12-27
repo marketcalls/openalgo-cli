@@ -801,6 +801,7 @@ func (c *core) gotTrades(book trade.TradeBook) {
 		o.priceTries++
 		o.priceAt = c.now.Add(time.Duration(o.priceTries) * 500 * time.Millisecond)
 		quantity, price, ok := book.Fill(o.mode, o.orderID)
+		exact := !coarse(c.instrument(o.key.Ref())) // else the price is rounded too much
 		switch {
 		case ok:
 			// Trades can trickle in, so they give the quantity only of an order that
@@ -813,11 +814,15 @@ func (c *core) gotTrades(book trade.TradeBook) {
 					c.doubt(a, o, o.quantity.Sub(quantity)) // the wallet can show that there were more
 				}
 				o.filled = decimal.NewNullDecimal(quantity)
-				o.average = price
+				if exact {
+					o.average = price
+				}
 				c.count(a, o)
 			}
 			if quantity.GreaterThanOrEqual(o.filled.Decimal) {
-				o.average = price
+				if exact {
+					o.average = price
+				}
 				c.donePricing(o)
 				if a != nil {
 					c.reprice(a, o)
@@ -988,7 +993,7 @@ func (c *core) guessPrice(a *contract, o *order) {
 			switch average := c.bookAverage(a); {
 			case average.IsPositive() && a.settled():
 				if o.rough.IsZero() && !a.spot() && len(a.legs) == 1 && a.held().Equal(o.signedFill()) {
-					o.rough = average // the position is this order alone, so the loss counts from it too
+					o.rough = c.averageOf(a, o, a.held()) // the position is this order alone, so the loss counts from it too
 				}
 				a.setLeg(a.held(), average)
 			case o.rough.IsPositive():
@@ -1392,9 +1397,16 @@ func (c *core) nameOrders(book trade.OrderBook, sent time.Time) {
 		if !c.unnamed(o) || !sent.After(o.endedAt) {
 			continue
 		}
-		index := slices.IndexFunc(book.Orders, func(row trade.Order) bool {
+		fits := func(row trade.Order) bool {
 			return c.matches(o, book.Mode, row) && (o.looks < namelessLooks || !c.claimed(o, book.Mode, row))
-		})
+		}
+		// A full close fits a row of any quantity. The one with its own comes first, and only
+		// that one tells its price: another can be the order of another program.
+		own := func(row trade.Order) bool { return !o.full() || row.Quantity.Equal(o.filled.Decimal) }
+		index := slices.IndexFunc(book.Orders, func(row trade.Order) bool { return own(row) && fits(row) })
+		if index < 0 {
+			index = slices.IndexFunc(book.Orders, fits)
+		}
 		if index < 0 {
 			o.looks++
 			continue
@@ -1410,8 +1422,10 @@ func (c *core) nameOrders(book trade.OrderBook, sent time.Time) {
 		}
 		o.orderID, o.found = book.Orders[index].ID, true
 		c.byID[orderKey{o.mode, o.orderID}] = o
-		o.priced(book.Orders[index], false)
-		c.namePrice(o)
+		if own(book.Orders[index]) {
+			o.priced(book.Orders[index], false)
+			c.namePrice(o)
+		}
 	}
 }
 

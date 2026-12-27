@@ -369,6 +369,9 @@ func (c *core) enter(a *contract, p *press, purpose store.Purpose) (result verdi
 	if why := c.limitWhy(); why != "" {
 		return pressRefused, why
 	}
+	if !c.on {
+		return pressRefused, "scalping is off" // a kept press, and the day of the limit has ended since
+	}
 	if p.noLimit != "" {
 		return pressRefused, p.noLimit
 	}

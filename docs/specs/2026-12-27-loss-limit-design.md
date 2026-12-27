@@ -32,10 +32,10 @@ loss   = - sum of the results of all rows that count
 **Booking an order.** The change of `contract.here` is booked at the price of the order, not its fill: a close can also sell what was opened elsewhere. When a close has filled more than was known to be open here while an entry was still on its way, the rest is kept: the entry, when it is counted, was closed at that price. The price is the first of these that is known:
 
 1. the average that an order update has brought or that the trades add up to;
-2. the average of the order status call or, when the position is that order alone, the one of the position book. Not in a contract whose tick is below 0.01 (`contract.coarse`), because the server rounds these to two decimals;
+2. the average of the order status call or, when the position is that order alone, the one of the position book (`averageOf`). Not in a contract whose tick is below 0.01 (`coarse`), because the server rounds these to two decimals. Some brokers give the average of all trades of the day there. When the contract was traded before on that day, the earlier trades are taken out of it, and of the two prices the one nearer to the price that was on the screen when the order was sent counts;
 3. the price on the side it filled at, when it was known to have filled.
 
-2 and 3 are marked approximate. An average that comes later corrects the row and takes the mark away, also when the contract is forgotten by then. While a limit is set, closes without an average are looked up in the trade book too, except where the server rounds prices away (`contract.coarse`). Without a limit no request is added.
+2 and 3 are marked approximate. An average that comes later corrects the row and takes the mark away, also when the contract is forgotten by then. While a limit is set, closes without an average are looked up in the trade book too, except where the server rounds prices away (`coarse`). Without a limit no request is added.
 
 An order whose answer was lost can count at a guess until the order book names it. For 10 seconds after its end closed trades do not lock because of it alone; entries wait as they do for any loss that is being checked. A part of a cancelled limit entry that appears late counts at the price of its order.
 

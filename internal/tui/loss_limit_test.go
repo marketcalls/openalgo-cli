@@ -245,3 +245,28 @@ func TestLimitText(t *testing.T) {
 		}
 	}
 }
+
+// A press that waited when the limit was reached can still close something. Esc takes it back,
+// also while a window is open.
+func TestEscAfterTheLockWithdrawsWhatWaits(t *testing.T) {
+	const pause = 500 * ms
+	for name, test := range map[string]struct {
+		snap  engine.Snapshot
+		steps []any
+		want  []string
+	}{
+		"locked":                 {withLoss(offScene(), engine.LimitLocked, "5010"), join(esc, pause), []string{offByTrader}},
+		"locked, in a list":      {withLoss(offScene(), engine.LimitLocked, "5010"), join("?", pause, esc, pause), []string{offByTrader}},
+		"off for another reason": {offScene(), join(esc, pause), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := start(t, test.snap, typical)
+				s.do(test.steps...)
+				if got := s.did(); !slices.Equal(got, test.want) {
+					t.Errorf("did %q, want %q", got, test.want)
+				}
+			})
+		})
+	}
+}

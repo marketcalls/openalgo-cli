@@ -196,6 +196,43 @@ func (c *core) bookFill(a *contract, o *order, change decimal.Decimal) {
 	})
 }
 
+// averageOf returns the price of an order that is the whole position, from the average in the
+// position book. Some brokers work what earlier trades of the day made or lost into that. This
+// is then taken out again, or it would be counted twice. Which of the two a broker does shows
+// in the price at which the order was sent.
+func (c *core) averageOf(a *contract, o *order, size decimal.Decimal) decimal.Decimal {
+	average, sent := c.bookAverage(a), o.shown
+	if t := c.days[a.mode]; t != nil && average.IsPositive() && sent.IsPositive() && !size.IsZero() {
+		if made, known := t.row(a.key).madeBefore(o); known {
+			if other := average.Add(made.Div(size)); other.Sub(sent).Abs().LessThan(average.Sub(sent).Abs()) {
+				return other
+			}
+		}
+	}
+	return average
+}
+
+// madeBefore returns what the trades before an order have made, in points. It is not known
+// while one of them has no price, or when something of them is still open.
+func (r *tallyRow) madeBefore(o *order) (made decimal.Decimal, known bool) {
+	if r == nil || len(r.over) > 0 || !r.away.quantity.IsZero() {
+		return decimal.Zero, false
+	}
+	made, open := r.cash, r.net
+	for _, b := range r.bookings {
+		if b.order == o {
+			open = open.Sub(b.quantity)
+			continue
+		}
+		price, _ := r.at(b)
+		if !price.IsPositive() {
+			return decimal.Zero, false
+		}
+		made = made.Sub(b.quantity.Mul(price))
+	}
+	return made, open.IsZero()
+}
+
 // book adds a quantity that an order has bought or sold.
 func (r *tallyRow) book(o *order, quantity decimal.Decimal) {
 	r.net = r.net.Add(quantity)

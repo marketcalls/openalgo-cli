@@ -780,8 +780,8 @@ func (c *core) appeared(a *contract, change decimal.Decimal) bool {
 				d.entry.quote = c.reference(a, part.IsNegative())
 			}
 			d.entry.filled = decimal.NewNullDecimal(d.entry.filled.Decimal.Add(part.Abs()))
-			if average := c.bookAverage(a); fresh && !a.spot() && d.entry.rough.IsZero() {
-				d.entry.rough = average // the position is this order alone
+			if fresh && !a.spot() && d.entry.rough.IsZero() {
+				d.entry.rough = c.averageOf(a, d.entry, change.Add(part)) // the position is this order alone
 			}
 			c.bookFill(a, d.entry, part)
 		}
@@ -1171,8 +1171,10 @@ func (c *core) forget(a *contract) {
 var roundedAway = decimal.New(1, -2)
 
 // coarse reports whether prices rounded to two decimals are useless here.
-func (a *contract) coarse() bool {
-	return a.in.TickSize.IsPositive() && a.in.TickSize.LessThan(decimal.New(1, -2))
+func (a *contract) coarse() bool { return coarse(a.in) }
+
+func coarse(in market.Instrument) bool {
+	return in.TickSize.IsPositive() && in.TickSize.LessThan(decimal.New(1, -2))
 }
 
 // bookAverage returns the average price from the position book, or zero when it
