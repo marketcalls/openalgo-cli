@@ -8,6 +8,42 @@ All notable changes to the OpenAlgo CLI. This is a 0.x version: commands, flags 
 
 - **The option chain shows how many strikes it has, and how to change that.** Its title says `10 each side`, and the line of keys names `[ ] strikes`. At 5 and at 50 on each side the keys say that this is the end.
 - **The strike at the money has a color of its own** in the option chain, in every theme that has colors. The `*` beside it stays.
+- **The option chain marks the strikes you hold** with the number of lots, such as `+2` or `-1`, or with a letter where there is no room. Private mode hides the number.
+- **Exit code 3: some orders of a list failed.** `order basket`, `order split`, `option multi-order` and split option orders print the reply as before, and say on stderr how many of how many orders failed and why. The exit code is 3 when some failed and 1 when all did. It was 0. Scripts that check only for 0 now see the failure.
+
+### Fixed in the commands
+
+- **The API key never follows a redirect,** at login or in any command. Before, an order and the key could reach another address, and its answer was taken for a success.
+- **A web page, an empty or a cut reply is no longer taken for a placed order.** The command fails with `outcome unknown`. Reads that get a web page or an empty reply fail too.
+- **A server error after an order is an unknown outcome.** Every answer with a status of 500 or higher, or 408, to a request that changes something starts with `outcome unknown` and says where to look before you send it again.
+- **No long wait after a rate limit.** The CLI waits at most 2 seconds before it repeats a write and 10 seconds for a read, and otherwise says how long the server asked to wait.
+- **A stop without a trigger is refused in a basket or a multi-leg order,** before anything is sent.
+- **Notes before a mistake:** `gtt place` and `gtt modify` with `--pricetype MARKET` say that such a stop may not trade behind some brokers, and `order modify` says when it sends disclosed quantity 0.
+- **A damaged `config.yaml` no longer sends an order to the wrong server.** When it is not known which of several profiles is active, commands that need the key stop and ask for `openalgo profile switch <name>`. A full disk or a crash cannot empty the files any more.
+- **The API key is never saved in the current folder** when there is no home folder, and `profile login` and `doctor` warn when the connection is not encrypted.
+- **Text from the server cannot control the terminal.** Output to files and pipes is unchanged.
+- **`install.sh` stops before the download when a folder has the name of the program,** and names it.
+
+### Fixed in the trading terminal
+
+- **No order leaves long after Enter.** When the disk fails or does not answer within a second, a new order or a change is not sent and the report says so. Cancels and closes still go out.
+- **A change is refused when the order is no longer what you opened.** The review says what it was and what it is now. The review of a changed standing order shows what it was before.
+- **The two sides of a standing order are never made alike without a word.** A pair with different quantities, sides, products or price types shows both, and can only be cancelled.
+- **Two more warnings that you accept with `y`:** a standing MARKET order, which some brokers turn into a limit order near the price of now, and an `SL` order whose limit is on the side of its trigger where it does not trade at once.
+- **The first chart no longer waits** for the details of every row of a long watchlist, and the candles are read again at once when live prices are back after a break.
+- **Old figures look old.** The first line says so when the figures have stopped, a price that has not moved shows its age, and the title of a daily or longer chart says that it is not live and when it was read.
+- **The high and the low of the day move with the live price.**
+- **Market hours:** the terminal knows that a market is closed on a long weekend, and an index follows the hours of its exchange, so an evening is not taken for a silent connection.
+- **Lot and tick sizes are read again** before the market opens and after a new login to the broker, not only at midnight.
+
+### Fixed in the scalper
+
+- **No entry that is late.** When the computer sleeps or stands still while an entry is being saved, the entry is dropped and the scalper says to press again. Exits and stops are not held back.
+- **A paste whose end gets lost no longer leaves the scalper deaf.** After one second without text, Esc, Ctrl+C or F6 works again, and nothing of the paste is used.
+- **A pasted value can no longer remove a stop,** and a stop distance larger than the price no longer replaces a stop that works. The old one stays, and the scalper says why.
+- **No false "stops are not working" alarm on Sundays, holidays and long weekends.** Hours that are not known still raise the alarm.
+- **The chart draws no candles after the close,** and does not follow a server clock that is more than two minutes off.
+- **Lot size, tick size and freeze quantity are read again every 10 minutes,** so a scalper that is left open overnight takes up the server's new list of contracts. A new lot size on screen turns scalping off, because the same number of lots is then another quantity.
 
 ## v0.1.0 - 2026-12-25
 

@@ -21,8 +21,8 @@ Spec extensions the generator reads:
 
 | Extension | Where | Effect |
 |---|---|---|
-| `"x-mutating": true` | operation | Adds `--dry-run`, retries only on 429, and prints a note when the reply says the order was queued for approval (Semi-Auto mode). |
-| `"x-notification": true` | operation, together with `x-mutating` | Sends with `DoNotify`: a 5xx that carries an OpenAlgo error body is a definite failure. Orders never get this; for them a 502, 503 or 504 stays "outcome unknown". |
+| `"x-mutating": true` | operation | Adds `--dry-run`, repeats only after a 429 of OpenAlgo's own limiter with a wait of at most 2 seconds, takes only a JSON reply with status `success` for an answer, treats 5xx and 408 as "outcome unknown", ends with exit code 3 or 1 when entries in `results` failed, and prints a note when the reply says the order was queued for approval (Semi-Auto mode). |
+| `"x-notification": true` | operation, together with `x-mutating` | Sends with `DoNotify`: a 5xx that carries an OpenAlgo error body is a definite failure. Orders never get this; for them every 5xx and 408 is "outcome unknown", except the refusals listed in `internal/client/client.go`. |
 | `"x-timeout-seconds": 180` | operation | Request timeout for a slow operation. An explicit `--timeout` always wins. |
 | `"x-open-enum": true` | schema with an `enum` | The values are known examples, not the full list: they complete in the shell and are corrected for letter case, and any other value is sent to the server. |
 
@@ -62,7 +62,7 @@ A command that needs no API key sets `Annotations["no-auth"] = "true"`, which al
 
 **Rule of thumb:** if a command hits the OpenAlgo API and returns API data, it emits JSON. If it manages the CLI's own state or helps a human troubleshoot, it emits text.
 
-Exit codes: 0 ok, 1 API or general error, 2 refused (HTTP 401 or 403) or no API key. The server answers a wrong key and an ended broker session alike, so never tell a user that exit code 2 means a wrong key; `doctor` finds out which it is. OpenAlgo sometimes returns HTTP 200 with `{"status":"error"}` - that is an error, not a success.
+Exit codes: 0 ok, 1 API or general error (also when all orders of a list failed), 2 refused (HTTP 401 or 403) or no API key, 3 some orders of a list failed. The server answers a wrong key and an ended broker session alike, so never tell a user that exit code 2 means a wrong key; `doctor` finds out which it is. OpenAlgo sometimes returns HTTP 200 with `{"status":"error"}` - that is an error, not a success.
 
 ## Vocabulary and style
 
@@ -78,6 +78,7 @@ Exit codes: 0 ok, 1 API or general error, 2 refused (HTTP 401 or 403) or no API 
 - **Credentials are an atomic bundle**: the API key and host always come from the same source (env or one profile). Never mix a profile key with an env host - that would leak the key to another server.
 - **Success is not proof of an order.** In Semi-Auto mode OpenAlgo queues an order and still answers with success. Only an `orderid` (`trigger_id` for GTT) means it was placed. Never write docs, help or code that suggest otherwise, or that it is safe to resend.
 - **The agent skill is part of the binary.** `skill.go` in the module root embeds `.agents/skills/openalgo-cli/SKILL.md`, and `openalgo skill install` writes it. An agent may have nothing else to read, so the file must stand on its own. Its `name` must be `openalgo-cli` and its `description` at most 1024 characters (tested).
+- **No request that carries the key follows a redirect** (`internal/client/redirect.go`). Every new `http.Client` needs the same.
 - **`--strategy` defaults to `openalgo-cli`** on order ops through the registry `defaults`, so CLI orders are identifiable in the order book.
 
 ## The trading terminal (`openalgo tui`)

@@ -571,7 +571,14 @@ cost are those of the whole order. The order book does
 not report a hidden quantity, so a change shows all of it, and the review says that. It
 also rounds prices to two decimals. When the tick of a contract is finer than that, or not
 known, prices from the order book are marked with `~`, and the form for a change leaves them
-empty: sending the rounded one back would move the order.
+empty: sending the rounded one back would move the order. A change sends every value again,
+so it is refused when the type, the quantity or a price of the order is no longer what the
+trader opened: the review says what it was and what it is now, and the trader opens it
+again. The same holds for a standing order, whose list has to be read during the review.
+
+**A stop with a limit** (`SL`) whose limit is below the trigger of a BUY or above that of a
+SELL needs an extra key. It can be meant, but when the trigger is reached the price is
+already beyond such a limit, so the order waits and protects nothing.
 
 **Closing** a position uses the server's own full close, which reads the position and
 sends its opposite. A prepared opposite order could open a new position if the old one
@@ -589,7 +596,14 @@ of the trader with a review of its own.
 **Standing orders with two triggers** need an extra key in live mode. Depending on the
 broker, they open a position at once, or leave the second side in place after the first
 has traded, and the server does not say which. When a broker has no standing orders, the
-pane says so and is not asked again.
+pane says so and is not asked again. The server takes one side, quantity, product and price
+type for both triggers. A pair whose sides differ is therefore shown with both and cannot be
+changed from here, only cancelled.
+
+**A standing order at the market** needs an extra key in both modes: some brokers turn it
+into a limit order near the price of now, so a stop may not trade when its trigger is
+reached. The review promises no price for it and names LIMIT as the way to set the limit
+oneself.
 
 **A strategy run has its own mode**, chosen at its start, whatever the mode of the server.
 Its review therefore shows the block of the run. There is no default, a live run needs an
@@ -648,8 +662,12 @@ Files are readable by the user only and are written to a temporary file that is 
 renamed. A file that cannot be read is moved aside and named on screen, and the terminal
 starts with defaults and hidden figures. An expiry that has passed gives way to the nearest one. `<account>` is the short hash that `internal/store` already uses.
 Preferences and alerts do not depend on it, so that a new API key does not lose them. A
-request is written down before it leaves. If that fails, the order still goes and the
-screen says that it would be forgotten if the program ended.
+request is written down before it leaves. If that fails or takes longer than a second, a
+new order or a change is not sent and the report says why: it must not leave at a price
+that nobody has seen. What only takes away an order or a position still goes, so a cancel,
+a close, its pieces and the stop of a strategy run, because a position that nobody can
+close is the greater risk. The screen then says that an order without an answer would be
+forgotten if the program ended. Nothing leaves later than 5 seconds after `enter`.
 
 ## One window trades
 

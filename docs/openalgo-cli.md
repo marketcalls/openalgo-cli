@@ -131,11 +131,15 @@ The API key and host always resolve together as one bundle. `OPENALGO_HOST` is o
 | `OPENALGO_WS_URL` | WebSocket URL override for `stream`, `tui` and `scalp`, only with `OPENALGO_API_KEY` (default derived from host) |
 | `OPENALGO_PROFILE` | Active profile |
 | `OPENALGO_OUTPUT` | Default format (`json` or `csv`) |
-| `OPENALGO_CONFIG_DIR` | Config directory override (default `~/.config/openalgo`) |
+| `OPENALGO_CONFIG_DIR` | Config directory override (default `~/.config/openalgo`). `profile login` needs it when there is no home folder |
 | `OPENALGO_QUIET` | Suppress non-data output |
 | `OPENALGO_VERBOSE` | Show HTTP request summaries on stderr |
 | `OPENALGO_DEBUG` | Show HTTP headers and bodies on stderr (API key redacted) |
 | `OPENALGO_TRACE` | Show HTTP timing breakdown on stderr |
+
+### When the Settings Are Damaged or the Address Is Not Encrypted
+
+When `config.yaml` is damaged and there is another profile besides `default`, commands that need the key send nothing and ask for `openalgo profile switch <name>`, so that no order goes to the wrong server. `profile login` and `doctor` warn when the server has an `http` address outside this computer and private networks: the key and the orders then travel unencrypted.
 
 ### What Is in the Config Folder
 
@@ -191,9 +195,10 @@ openalgo order place --symbol SBIN --exchange NSE --action BUY --quantity 1 --pr
 ```
 
 - To flatten one symbol, pass both `--quantity 0` and `--position-size 0`. With a quantity above 0, a symbol that is already flat gets a new trade.
-- `LIMIT` and `SL` orders need a `--price` above 0; the CLI refuses them otherwise, including items of a basket or a multi-leg order.
+- `LIMIT` and `SL` orders need a `--price` above 0; the CLI refuses them otherwise, including items of a basket or a multi-leg order. The same holds for the `trigger_price` of `SL` and `SL-M` items.
+- `order modify` without `--disclosed-quantity` sends 0, so the whole order can become visible to the market. The CLI says so.
 - An order was placed only if the reply has an `orderid` (`trigger_id` for `gtt place`). In Semi-Auto mode the reply has a `pending_order_id` instead: the order waits for approval in the OpenAlgo Action Center, and the CLI says so on stderr. Do not send it again.
-- A basket, split or multi-leg order can succeed as a command while some of its orders fail: check every entry in `results`. If the `message` of a failed entry says that the order may have been placed, check the order book before you place that one again. Never resend the whole list.
+- When some orders of a basket, split or multi-leg order fail, the command prints the reply and ends with exit code 3, or 1 when all failed: check every entry in `results`. If the `message` of a failed entry says that the order may have been placed, check the order book before you place that one again. Never resend the whole list.
 
 **GTT orders:**
 
@@ -204,6 +209,8 @@ openalgo gtt list
 openalgo gtt modify --trigger-id <id> ...
 openalgo gtt cancel --trigger-id <id>
 ```
+
+For a stop use `--pricetype LIMIT` with a price a little beyond the trigger. With `MARKET` and a single trigger the CLI warns: some brokers turn it into a limit order around today's price, so the stop may not trade.
 
 **Positions:**
 
@@ -364,11 +371,14 @@ Press a number for a workspace, `?` for all keys, and `:` to search every comman
 ### Know Before You Trade
 
 - **Every order is reviewed first.** The review shows `LIVE` or `SANDBOX`, the exact order, its value, margin, estimated charges and warnings. Only Enter sends it, and only once; some warnings need `y` first. Clicks and pasted text never send.
-- **No stops run in it.** A position opened here has no stop unless you send one yourself: an `SL` or `SL-M` order, or a good-till-triggered order in workspace `6`. Stops saved by `openalgo scalp` run only while that program is open. The terminal says at the start when there are any.
+- **No stops run in it.** A position opened here has no stop unless you send one yourself: an `SL` or `SL-M` order, or a good-till-triggered order in workspace `6`. For a good-till-triggered stop choose LIMIT, with a price a little beyond the trigger: some brokers turn MARKET into a limit order near the price of now, which may not trade when the trigger is reached. Stops saved by `openalgo scalp` run only while that program is open. The terminal says at the start when there are any.
 - **No key closes everything or cancels everything.** Positions are closed and orders cancelled one at a time, each after a review. `openalgo position close-all` and `openalgo order cancel-all` do it for the whole account, without a question.
 - **One window trades.** The lock is shared with `openalgo scalp`. A window that only watches shows everything and sends nothing; close the other one and start it again to trade. The lock knows an account by the server address and the API key, and lies in the [config folder](#what-is-in-the-config-folder). It does not stop a window with another key, another address of the same server or another config folder, another user of the computer, another computer, or the OpenAlgo web pages.
 - **In Semi-Auto mode nothing is placed at once.** New orders, closes and baskets wait for your approval in the OpenAlgo Action Center, and the terminal reports them as `NOT PLACED`. They run in the mode the server is in when you approve them, live included. In live mode the server also refuses to change or cancel orders. A strategy run is different: started as live, it sends real orders at once, also when the server is in sandbox or Semi-Auto mode.
 - **Nothing is ever sent twice.** When the reply to an order is lost, the terminal says `UNKNOWN`, looks for the order in the order book, and never repeats it.
+- **A change starts from what is there now.** If another program changed the order after you opened it, the review says so and nothing is sent; open it again.
+- **An order is written down on your computer before it leaves.** When the disk is full or does not answer within a second, a new order or a change is not sent and the report says so. Cancels and closes go out in any case.
+- **Old figures say that they are old.** A price that has not moved for 15 seconds in an open market shows its age; the contract may just not trade. A daily or longer chart is not live, and its title says when it was read. When the first line says `the figures have stopped`, do not trade by what is on the screen: close the terminal and start it again.
 - **A change of mode cancels an open review.** If the server switches between live and sandbox mode or stops answering, the order cannot be sent any more.
 - **Price alerts work only while the terminal is open,** and not while the scalper is open in its place. They ring, and can also go out through Telegram, WhatsApp, Slack or Discord as set up in OpenAlgo. An alert never sends an order.
 
@@ -406,6 +416,8 @@ In a list, Up, Down, Page Up, Page Down, Home and End move, and Enter shows the 
 | Alerts | `e` arm again, `x` remove, `t` send a test message |
 | Basket | Enter review all, `+` / `-` lots, `t` buy or sell, `n` next product, `e` edit, `x` remove a leg, `X` remove all. Up to 20 legs |
 | Strategies | `S` start a run, `X` stop a run and close what it holds at the market |
+
+The option chain marks the strikes you hold, calls at the left and puts at the right: `+2` is two lots long and `-1` one lot short, all products together. Where there is no room, it says `L` (long), `S` (short), `0` (positions that add up to zero) or `?` (held, but the number is not known or is hidden).
 
 In a ticket, Tab and Shift+Tab go through the fields, Left and Right change a choice, and Enter goes to the review.
 
@@ -639,11 +651,12 @@ These values tab-complete in your shell. The exchange list is the one this versi
 ## AI Agent Integration
 
 - No confirmation prompts: every command runs immediately
-- Structured JSON errors on stderr with exit codes (`0` success, `1` API or general error, `2` refused: the API key is wrong or missing, the broker is logged out, or Semi-Auto mode does not allow the action). `openalgo doctor` tells a wrong key from a logged-out broker
+- Structured JSON errors on stderr with exit codes (`0` success, `1` API or general error, also when every order of a list failed, `3` some orders of a basket, split or multi-leg order failed and the others were placed, `2` refused: the API key is wrong or missing, the broker is logged out, or Semi-Auto mode does not allow the action). `openalgo doctor` tells a wrong key from a logged-out broker
 - `--dry-run` on every state-changing command prints the request body without sending it
 - `--schema` shows the response shape without calling the API
 - `--quiet` suppresses secondary output
-- Rate-limited requests (HTTP 429) are retried automatically. Order-changing requests are never retried after a server error, because OpenAlgo has no idempotency key and a retry could place a duplicate order. After an error that starts with `outcome unknown`, or with status 500, look in the order book before you send an order again.
+- Rate-limited reads (HTTP 429) are repeated after at most 10 seconds. A request that changes orders is repeated only when OpenAlgo's own rate limiter refused it and the wait is at most 2 seconds, never after a server error, because OpenAlgo has no idempotency key and a retry could place a duplicate order. After an error that starts with `outcome unknown`, look in the order book before you send an order again
+- Redirects are never followed, because they would carry the API key to another address. The error names the new address
 
 The CLI carries a skill that teaches coding agents to use it:
 

@@ -624,16 +624,21 @@ OpenAlgo can return HTTP 200 with `{"status":"error"}`; the CLI treats that as a
 | Code | Meaning |
 |------|---------|
 | `0` | Success |
-| `1` | API or general error |
+| `1` | API or general error, also when every order of a list failed |
 | `2` | Refused (401 or 403), or no API key configured |
+| `3` | Some orders of a basket, split or multi-leg order failed, and the others were placed |
 
 Exit code 2 does not always mean a wrong key. The server gives the same answer when the broker session has ended, which usually happens daily, so check the broker login in the OpenAlgo dashboard first. `openalgo doctor` tells the two apart. Actions that Semi-Auto mode refuses also exit with 2; the hint then says that the key is fine.
 
-Read-only requests are retried on 429 and 5xx with exponential backoff. The slow commands (backtests, `portfolio holdings` and `sector rotation`) are not repeated after a 504, because the server may still be working on the first request. Requests that change state (orders, cancels, toggles) are retried only on 429, so a server error never causes a duplicate order. When a state-changing request times out or loses its connection after it was sent, or a gateway answers 502/503/504, the error starts with `outcome unknown`: the order may have been placed, so check `openalgo order list` / `openalgo order trades` before retrying. Do the same after a status 500: the error then carries the server's reason, but that does not prove that nothing was placed.
+Read-only requests are retried on 429 and 5xx with exponential backoff. The slow commands (backtests, `portfolio holdings` and `sector rotation`) are not repeated after a 504, because the server may still be working on the first request. The CLI waits at most 10 seconds before it repeats a read. A request that changes state (orders, cancels, toggles) is repeated only when OpenAlgo's own rate limiter refused it and the wait is at most 2 seconds, so the CLI never causes a duplicate order.
 
-`order basket`, `order split`, `option multi-order` and split option orders send several orders and can succeed as a command while some of them fail. Check every entry in `results`. If the `message` of a failed entry says that the order may have been placed, its outcome is unknown as well: check the order book before you place that one again, and never resend the whole list.
+The error of such a request starts with `outcome unknown` when it timed out or lost its connection after it was sent, when the server answered with a status of 500 or higher or 408, or when the reply is a redirect, a web page, empty or cut. The order may have been placed: look at the list that the hint names (`openalgo order list`, or `openalgo gtt list` for a standing order) before you send it again. The server's own words follow and often say that the broker refused it. A few refusals that OpenAlgo gives before it calls the broker stay plain errors.
 
-Messages (`telegram`, `whatsapp`, `slack` and `discord` sends) are also retried only on 429. If OpenAlgo itself reports the failure, the error says why. The message was not delivered, with one exception: if the service `did not answer in time`, it can still have arrived, so check the channel before sending again. After a timeout, or a server error without an OpenAlgo reply, the error starts with `outcome unknown`: check the channel before sending again.
+Redirects are never followed, because they would carry the API key to another address. The error names the new address; set it as the host if it is yours.
+
+`order basket`, `order split`, `option multi-order` and split option orders send several orders, and some can fail while others are placed. The reply is printed in any case; stderr says how many failed, and the exit code is 3 when some failed and 1 when all did. Check every entry in `results`. If the `message` of a failed entry says that the order may have been placed, its outcome is unknown as well: check the order book before you place that one again, and never resend the whole list.
+
+Messages (`telegram`, `whatsapp`, `slack` and `discord` sends) are also repeated only after a 429 with a short wait. If OpenAlgo itself reports the failure, the error says why. The message was not delivered, with one exception: if the service `did not answer in time`, it can still have arrived, so check the channel before sending again. After a timeout, or a server error without an OpenAlgo reply, the error starts with `outcome unknown`: check the channel before sending again.
 
 ## Configuration
 
@@ -644,7 +649,7 @@ Messages (`telegram`, `whatsapp`, `slack` and `discord` sends) are also retried 
 | `OPENALGO_WS_URL` | WebSocket URL for `stream`, `tui` and `scalp`. Applies only together with `OPENALGO_API_KEY`; profiles use their `ws_url` field. Defaults to one derived from the host. |
 | `OPENALGO_PROFILE` | Profile name to use. |
 | `OPENALGO_OUTPUT` | Default output format: `json` or `csv`. |
-| `OPENALGO_CONFIG_DIR` | Config directory. Defaults to `~/.config/openalgo`. |
+| `OPENALGO_CONFIG_DIR` | Config directory. Defaults to `~/.config/openalgo`. `profile login` needs it when there is no home folder. |
 | `OPENALGO_QUIET` | Suppress non-data output such as warnings, hints, and color. |
 | `OPENALGO_VERBOSE` | Show HTTP request summaries on stderr. |
 | `OPENALGO_DEBUG` | Show HTTP request and response headers and bodies on stderr. |
