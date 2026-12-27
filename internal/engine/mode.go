@@ -210,8 +210,15 @@ func (c *core) switchMode(mode trade.Mode) {
 	c.mode, c.suspect, c.modeSince = mode, false, c.now
 	for _, a := range c.contracts {
 		// While the other mode was on, nobody could see whether the position is back.
-		if a.mode == trade.ModeSandbox && mode == trade.ModeLive && slices.ContainsFunc(a.flying(), (*order).limited) {
-			c.warn("%s: its limit order in the sandbox is cancelled when the server is back in SANDBOX mode", c.name(a.ref()))
+		if a.mode == trade.ModeSandbox && mode == trade.ModeLive {
+			for _, o := range a.flying() {
+				switch {
+				case o.limited() && o.orderID == "":
+					c.warn("%s: the server has not answered yet about its limit order, which can be in either mode", c.name(a.ref()))
+				case o.limited():
+					c.warn("%s: its limit order in the sandbox is cancelled when the server is back in SANDBOX mode", c.name(a.ref()))
+				}
+			}
 		}
 		for _, d := range a.dropped {
 			if a.mode == mode && since.Sub(d.at) <= restoreFor {
@@ -225,6 +232,9 @@ func (c *core) switchMode(mode trade.Mode) {
 				a.closeAfter = later(a.closeAfter, o.sentAt.Add(notFoundFor))
 			}
 		}
+	}
+	for _, o := range c.history {
+		o.alikeOpen = false // that was about the orders of the other mode
 	}
 	c.goodReadAt, c.orderBookAt, c.ordersReadAt, c.readFailures = time.Time{}, time.Time{}, time.Time{}, 0
 	c.ordersReplyAt = time.Time{}

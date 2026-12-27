@@ -148,7 +148,7 @@ func newPlayer(t *testing.T, seed uint64) *player {
 	p := &player{
 		seed: seed, r: rand.New(rand.NewPCG(seed, 7)), faulty: true, blind: seed%4 != 0, gaveUp: map[*order]bool{},
 		open: map[string]time.Time{}, naked: map[string]time.Time{},
-		capped: seed/12%3 == 1, limits: map[*simOrder]openLimit{},
+		capped: seed/12%3 == 1 || os.Getenv("ENGINE_LIMITS") != "", limits: map[*simOrder]openLimit{},
 	}
 	start := Start{Symbol: "NIFTY", Exchange: "NFO", Product: market.ProductNRML}
 	p.refs = []market.Ref{call, put}

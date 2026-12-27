@@ -1216,6 +1216,7 @@ func (c *core) gotOrders(book trade.OrderBook, sent time.Time) {
 		if o.phase != phaseEnded && !o.missing(c.now) {
 			continue
 		}
+		o.alikeOpen = false
 		for _, row := range book.Orders {
 			taken := c.claimed(o, book.Mode, row) || o.phase == phaseEnded && slices.ContainsFunc(strays, func(other *order) bool {
 				return other.phase != phaseEnded && c.matches(other, book.Mode, row)
@@ -1223,9 +1224,11 @@ func (c *core) gotOrders(book trade.OrderBook, sent time.Time) {
 				return ghost.full() && ghost.mode == book.Mode && c.matches(ghost, book.Mode, row)
 			})
 			if !taken && o.everSeen && o.sentAt.Before(sent) && c.matches(o, book.Mode, row) {
+				o.alikeOpen = false
 				c.foundAstray(o, book.Mode, row)
 				break
 			}
+			o.alikeOpen = o.alikeOpen || !taken && row.Status.Resting() && c.fits(o, book.Mode, row)
 		}
 	}
 	for _, row := range book.Orders {

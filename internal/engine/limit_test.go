@@ -1725,6 +1725,41 @@ func TestRestartInTheOtherModeWithALimitEntry(t *testing.T) {
 	})
 }
 
+// The server goes to live mode just as a limit entry leaves, and its answer takes long. The
+// live orders had not been read before, so nothing proves that the open one is ours. The
+// trader is told, and not that it is in the sandbox. Found by the random test, seed 2003466
+// with limit entries in every session.
+func TestALimitEntryThatMayBeOpenInTheOtherMode(t *testing.T) {
+	for name, answers := range map[string]bool{"the answer comes": true, "no answer comes": false} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, withMode(trade.ModeSandbox))
+			b.limits("2%")
+			b.turnOn()
+			b.next(fate{unknown: !answers, wrongMode: true, parts: []float64{}, reply: 35 * time.Second, noPush: true})
+			b.buy()
+			b.wait(0.05)
+			b.server.mode = trade.ModeLive
+			b.wait(15)
+			b.wantAlarm(AlarmNotCancelled)
+			if text := b.snapshot().Alarms[0].Text; !strings.Contains(text, "The order book has an open one like it") {
+				b.fail("the alarm says %q", text)
+			}
+			b.wantMessage("the server has not answered yet about its limit order, which can be in either mode")
+			b.wantNoMessage("limit order in the sandbox")
+			if b.server.cancels != 0 {
+				b.fail("an order was cancelled on a guess")
+			}
+			b.wait(25)
+			if status := b.server.accounts[trade.ModeLive].orders[0].Status; status.Ended() != answers {
+				b.fail("the order is %v", status)
+			}
+			if b.hasAlarm(AlarmNotCancelled) == answers {
+				b.fail("the alarm: %v", b.snapshot().Alarms)
+			}
+		})
+	}
+}
+
 // An entry with a limit whose answer was lost is looked for in the order book. A market
 // order there is another one, such as a close, so the entry goes on being looked for: it
 // can still be open.

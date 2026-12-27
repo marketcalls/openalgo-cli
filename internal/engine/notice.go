@@ -97,11 +97,13 @@ func (c *core) alarms() []Alarm {
 	for _, a := range c.contracts {
 		c.contractAlarms(a, raise)
 	}
-	for _, o := range c.ghosts {
-		// The wait for it was ended before the order book showed one like it.
-		if o.limited() && o.alikeOpen && !o.denied && o.mode == c.mode && !c.suspect && !c.watching() {
-			raise(AlarmNotCancelled, o.mode, o.key, mayBeOpen, oneAlike,
-				o.side, c.name(o.key.Ref()), reach(o), c.instrument(o.key.Ref()).FormatPrice(o.limit), c.find(o.mode, o.key).coverage())
+	for _, o := range append(c.astray(), c.ghosts...) {
+		// The wait for it was ended before the order book showed one like it, or it was meant
+		// for the other mode and may have been placed in this one.
+		waiting := o.phase != phaseEnded && c.now.Sub(o.sentAt) < unseenFor
+		if o.limited() && o.alikeOpen && !o.denied && !waiting && !c.suspect && !c.watching() {
+			raise(AlarmNotCancelled, c.mode, o.key, mayBeOpen, oneAlike,
+				o.side, c.name(o.key.Ref()), reach(o), c.instrument(o.key.Ref()).FormatPrice(o.limit), c.find(c.mode, o.key).coverage())
 		}
 	}
 	c.strays = slices.DeleteFunc(c.strays, func(o *order) bool {
