@@ -295,6 +295,9 @@ func (w *warner) standing(o trade.NewGTT) {
 		}
 		w.warn(WarnPair, level, "Depending on the broker, this may first open the position at the market, and one side may stay when the other has traded. OpenAlgo does not say which applies.")
 	}
+	if o.PriceType == trade.PriceMarket {
+		w.warn(WarnStandingMarket, LevelMustAccept, "Some brokers turn a standing MARKET order into a LIMIT order near the price of now, not near the trigger. It may then not trade when the trigger is reached, and a stop would not protect you. To set the limit yourself, choose LIMIT with a price a little %s the trigger.", beyond(o.Side))
+	}
 }
 
 func (w *warner) start(r StartStrategy) {

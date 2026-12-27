@@ -398,6 +398,15 @@ func reviewPriced(in market.Instrument, kind trade.PriceType, price, trigger dec
 	return "price type not known"
 }
 
+// reviewTriggered is like reviewPriced, for what a standing order sends at its trigger.
+// With MARKET it depends on the broker what that is, so no price is promised.
+func reviewTriggered(in market.Instrument, kind trade.PriceType, price decimal.Decimal) string {
+	if kind == trade.PriceMarket {
+		return "MARKET"
+	}
+	return reviewPriced(in, kind, price, decimal.Zero)
+}
+
 func reviewLots(in market.Instrument, quantity decimal.Decimal) string {
 	lots, whole := in.Lots(quantity)
 	switch {
@@ -500,7 +509,7 @@ func reviewStanding(f Frame, o trade.NewGTT) []reviewLine {
 		trigger trade.GTTTrigger
 	}{{"falls to", o.Below}, {"rises to", o.Above}} {
 		if side.trigger.IsSet() {
-			text := fmt.Sprintf("when the price %s %s: %s", side.when, sheetPrice(in, side.trigger.Trigger), reviewPriced(in, o.PriceType, side.trigger.Limit, decimal.Zero))
+			text := fmt.Sprintf("when the price %s %s: %s", side.when, sheetPrice(in, side.trigger.Trigger), reviewTriggered(in, o.PriceType, side.trigger.Limit))
 			lines = append(lines, reviewLine{text: reviewIndent + f.Theme.Bold.Render(text)})
 		}
 	}
@@ -518,7 +527,7 @@ func reviewWaiting(f Frame, g trade.GTT) []reviewLine {
 		if i < len(g.Legs) {
 			leg := g.Legs[i]
 			quantity := sheetHeld(f, leg.Quantity, func(d decimal.Decimal) string { return sheetQuantity(g.Ref, d) })
-			text += fmt.Sprintf(": %s %s, %s", leg.Side, quantity, reviewPriced(in, leg.PriceType, leg.Price, decimal.Zero))
+			text += fmt.Sprintf(": %s %s, %s", leg.Side, quantity, reviewTriggered(in, leg.PriceType, leg.Price))
 		}
 		lines = append(lines, reviewLine{text: reviewIndent + f.Theme.Bold.Render(text)})
 	}

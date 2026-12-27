@@ -153,6 +153,10 @@ const (
 	// depending on the broker, it may first open the position at the market, and one
 	// side may stay when the other has traded. The server does not say which applies.
 	WarnPair WarningKind = "pair"
+	// WarnStandingMarket (must accept, for a standing order at the market): some brokers
+	// make it a limit order whose limit comes from the price of now, so a stop may not
+	// trade when its trigger is reached. The server does not say which applies.
+	WarnStandingMarket WarningKind = "standing_market"
 	// WarnRunMode (must accept, for a live run): the run sends real orders at once,
 	// also while the server is in sandbox mode.
 	WarnRunMode WarningKind = "run_mode"

@@ -106,6 +106,30 @@ func TestReviewShowsTheRequest(t *testing.T) {
 	}
 }
 
+// What a standing MARKET order becomes at its trigger depends on the broker, so the review
+// promises no price, and what may happen has to be accepted.
+func TestReviewOfAStandingMarketOrder(t *testing.T) {
+	order := trade.NewGTT{
+		Ref: sampleStock, Kind: trade.GTTSingle, Product: market.ProductCNC, Side: trade.Sell, Quantity: dec("40"), PriceType: trade.PriceMarket,
+		Below: trade.GTTTrigger{Trigger: dec("1400")},
+	}
+	was := trade.GTT{ID: "7001", Ref: sampleStock, Kind: trade.GTTSingle, Triggers: []decimal.Decimal{dec("1390")}, Legs: []trade.GTTLeg{{Side: trade.Sell, Quantity: dec("40"), PriceType: trade.PriceMarket}}}
+	for name, test := range map[string]struct {
+		request ticket.Request
+		want    string
+	}{
+		"place":  {ticket.PlaceGTT{Order: order}, "when the price falls to 1,400.00: MARKET"},
+		"change": {ticket.ModifyGTT{Was: was, Order: order}, "when the price falls to 1,400.00: MARKET"},
+		"cancel": {ticket.CancelGTT{Was: was}, "at the trigger 1,390.00: SELL 40, MARKET"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHand(t, &reviewPanel{}, reviewing(74, 24, test.request, nil))
+			wants(t, h.view(), test.want)
+			lacks(t, h.view(), "at the price it gets")
+		})
+	}
+}
+
 // Every reason not to send is told, and nothing is sent while there is one.
 func TestReviewIsReady(t *testing.T) {
 	place := ticket.Place{Order: reviewLeg(trade.Buy, sampleCall, "130")}

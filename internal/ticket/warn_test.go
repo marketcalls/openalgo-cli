@@ -110,6 +110,7 @@ func TestWarnings(t *testing.T) {
 	costKnown := func(f *situation) {
 		f.cost.Margin.Required, f.cost.Charges.Total, f.cost.Value = n("100"), n("20"), []Value{{Currency: "INR"}}
 	}
+	atTrigger := func(o *trade.NewGTT) { o.PriceType, o.Below.Limit = trade.PriceMarket, decimal.Zero }
 	closing := Close{held(contract, market.ProductNRML, "130")}
 	strategies := book().Strategies.Rows
 	pieces := func(quantity string) PlaceSplit {
@@ -270,6 +271,19 @@ func TestWarnings(t *testing.T) {
 		"a sandbox pair": {request: PlaceGTT{standing(func(o *trade.NewGTT) {
 			o.Kind, o.Above = trade.GTTPair, trade.GTTTrigger{Trigger: d("120"), Limit: d("119")}
 		})}, desk: sandbox, change: costKnown, want: "pair"},
+		"a standing sell at the market": {
+			request: PlaceGTT{standing(atTrigger)}, change: costKnown, want: "standing_market!",
+			text: map[WarningKind]string{WarnStandingMarket: "a stop would not protect you. To set the limit yourself, choose LIMIT with a price a little below the trigger."},
+		},
+		"a standing buy at the market": {
+			request: PlaceGTT{standing(atTrigger, func(o *trade.NewGTT) {
+				o.Side, o.Quantity, o.Below, o.Above = trade.Buy, d("65"), trade.GTTTrigger{}, trade.GTTTrigger{Trigger: d("120")}
+			})}, change: costKnown, want: "standing_market!",
+			text: map[WarningKind]string{WarnStandingMarket: "a little above the trigger."},
+		},
+		"a standing one changed to the market":  {request: ModifyGTT{single(), standing(atTrigger)}, change: costKnown, want: "standing_market!"},
+		"a standing one at the market, sandbox": {request: PlaceGTT{standing(atTrigger)}, change: costKnown, desk: sandbox, want: "standing_market!"},
+		"a standing one at a limit":             {request: ModifyGTT{single(), standing()}, change: costKnown},
 		"a live run": {
 			request: StartStrategy{strategies[0], trade.RunLive}, want: "run_mode!",
 			text: map[WarningKind]string{WarnRunMode: "Its orders are sent at once, also when OpenAlgo is set to ask for your approval first."},
