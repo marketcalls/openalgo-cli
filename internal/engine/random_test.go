@@ -35,6 +35,9 @@ import (
 // seed. Run more sessions, or one again, with
 //
 //	ENGINE_SESSIONS=100000 ENGINE_SEED=1 go test -run TestRandomSessions
+//
+// ENGINE_LIMITS=1 makes every session send limit entries, and ENGINE_COINS=1 every one
+// trade a coin.
 func TestRandomSessions(t *testing.T) { randomSessions(t, false) }
 
 func randomSessions(t *testing.T, switching bool) {
@@ -152,7 +155,11 @@ func newPlayer(t *testing.T, seed uint64) *player {
 	}
 	start := Start{Symbol: "NIFTY", Exchange: "NFO", Product: market.ProductNRML}
 	p.refs = []market.Ref{call, put}
-	switch p.r.IntN(10) {
+	kind := p.r.IntN(10)
+	if os.Getenv("ENGINE_COINS") != "" {
+		kind = 2
+	}
+	switch kind {
 	case 0:
 		start = Start{Symbol: "SBIN", Exchange: "NSE", Product: market.ProductMIS}
 		p.refs = []market.Ref{stock}
@@ -165,8 +172,21 @@ func newPlayer(t *testing.T, seed uint64) *player {
 	}
 	start.Protection = ptr(p.protection())
 	start.Lots = 1 + p.r.IntN(3)
+	fee, more := p.refs[0] == coin && seed/2%3 == 0, 0
+	if fee {
+		start.Lots, more = 8+p.r.IntN(5), 30
+	}
 	p.b = newBench(t, withStart(start), with(func(b *bench) {
-		b.cfg.MaxLots = 3 + p.r.IntN(8)
+		b.cfg.MaxLots = 3 + p.r.IntN(8) + more
+		if fee {
+			b.server.fee = dec("0.001")
+		}
+		if p.refs[0] == coin && seed/6%3 == 0 {
+			b.server.lateWallet = p.between(0, 4)
+		}
+		if p.refs[0] == coin && seed/18%3 == 0 {
+			b.server.lateTrades = p.between(0, 4)
+		}
 		b.server.noFlatRows, b.server.triggers, b.server.asAverage = p.chance(20), true, seed/36%4 == 0
 		b.server.wallet[coin] = decimal.NewFromInt(int64(p.r.IntN(2)))
 	}))
@@ -565,6 +585,7 @@ const (
 	seenAfter  = 3 * time.Second  // a position must be protected this long after the book shows it
 	nakedAfter = 8 * time.Second  // for causes that raise an alarm only after a while
 	openAfter  = 8 * time.Second  // a limit entry must have ended this long after its number is known
+	againAfter = 12 * time.Second // the same for one of the last session, which can be from an earlier day
 	foundAfter = 40 * time.Second // and this long after it was placed when the answer was lost
 )
 
@@ -631,7 +652,11 @@ func (p *player) checkLimits(account *simAccount) {
 			since.known = b.now
 		}
 		p.limits[o] = since
-		if b.now.Sub(since.open) <= foundAfter && (since.known.IsZero() || b.now.Sub(since.known) <= openAfter) {
+		within := openAfter
+		if o.run != b.run {
+			within = againAfter
+		}
+		if b.now.Sub(since.open) <= foundAfter && (since.known.IsZero() || b.now.Sub(since.known) <= within) {
 			continue
 		}
 		b.core.now = b.now

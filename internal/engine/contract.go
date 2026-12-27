@@ -857,7 +857,7 @@ func (c *core) lateCoins(a *contract) {
 	for i, d := range doubts {
 		was[i], room = d.here, room.Add(d.here)
 	}
-	if !more.IsPositive() || more.GreaterThan(room) {
+	if !more.IsPositive() || more.LessThan(a.in.LotSize) || more.GreaterThan(room) {
 		return
 	}
 	c.appeared(a, more)
@@ -887,9 +887,8 @@ func (c *core) moreCoins(a *contract, first *order) decimal.Decimal {
 	}
 	change, ended := c.walletGain(a, first, others)
 	read := c.book.Find(a.mode, a.ref(), a.product)
-	if !first.wallet.Valid || read.Reading != trade.Reported || !c.book.SentAt.After(later(first.endedAt, ended).Add(twoReads)) ||
-		slices.ContainsFunc(c.ghosts, func(o *order) bool { return o.mode == a.mode && o.key == a.key && !o.reduces() }) {
-		return decimal.Zero // nor when an order that was given up can have bought it
+	if !first.wallet.Valid || read.Reading != trade.Reported || !c.book.SentAt.After(later(first.endedAt.Add(twoReads), ended.Add(bookLate))) || c.ghostTraded(a, trade.Buy) {
+		return decimal.Zero
 	}
 	return change.Sub(first.signedFill())
 }

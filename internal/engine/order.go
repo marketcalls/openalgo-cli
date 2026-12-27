@@ -770,6 +770,9 @@ func (c *core) gotTrades(book trade.TradeBook) {
 				if quantity.LessThan(o.least) {
 					break // more is known to have filled than the trades show so far
 				}
+				if a.spot() && o.limited() {
+					c.doubt(a, o, o.quantity.Sub(quantity)) // the wallet can show that there were more
+				}
 				o.filled = decimal.NewNullDecimal(quantity)
 				o.average = price
 				c.count(a, o)
@@ -831,11 +834,15 @@ func (c *core) walletChange(a *contract, o *order) (filled decimal.Decimal, know
 		others = append(others, other)
 	}
 	change, ended := c.walletGain(a, o, others)
-	change, ended = o.side.Signed(change), later(o.endedAt, ended)
-	if change.IsPositive() && slices.ContainsFunc(c.ghosts, func(ghost *order) bool {
-		return ghost.mode == o.mode && ghost.key == o.key && ghost.side == o.side
-	}) {
-		return decimal.Zero, false // it may have been the one that was given up
+	change = o.side.Signed(change)
+	// The wallet can be behind. What a limit entry still bought is found later, see lateCoins.
+	late := bookLate
+	if o.limited() || change.Equal(o.quantity) {
+		late = twoReads
+	}
+	shown := later(o.endedAt.Add(late), ended.Add(bookLate))
+	if change.IsPositive() && c.ghostTraded(a, o.side) {
+		return decimal.Zero, false
 	}
 	room := decimal.Zero // what others may have bought as well
 	if !o.reduces() {
@@ -849,7 +856,7 @@ func (c *core) walletChange(a *contract, o *order) (filled decimal.Decimal, know
 		}
 	}
 	now, vanished := c.wallet(a), c.book.Find(a.mode, a.ref(), a.product).Reading != trade.Reported
-	switch known = now.Valid && c.book.SentAt.After(ended.Add(twoReads)); {
+	switch known = now.Valid && c.book.SentAt.After(shown); {
 	case vanished && change.IsPositive(), o.reduces() && change.GreaterThan(o.quantity):
 		return decimal.Zero, false // it was filled, or the wallet is not reported just now
 	case !change.GreaterThan(o.quantity.Add(room)):
@@ -857,6 +864,15 @@ func (c *core) walletChange(a *contract, o *order) (filled decimal.Decimal, know
 	default:
 		return decimal.Zero, known // more than was bought, so it says nothing
 	}
+}
+
+// ghostTraded reports whether an order on this side that was given up can have changed the
+// wallet: it holds more, or less, than just before that order.
+func (c *core) ghostTraded(a *contract, side trade.Side) bool {
+	return slices.ContainsFunc(c.ghosts, func(o *order) bool {
+		return o.mode == a.mode && o.key == a.key && o.side == side &&
+			(!o.wallet.Valid || side.Signed(c.wallet(a).Decimal.Sub(o.wallet.Decimal)).IsPositive())
+	})
 }
 
 // walletGain returns by how much the wallet has changed since before an order, without what
@@ -1432,6 +1448,9 @@ func (c *core) revive(a *contract, o *order) {
 	a.booked = slices.DeleteFunc(a.booked, func(other *order) bool { return other == o })
 	c.opens(a, o)
 	a.orders = append(a.orders, o)
+	if !slices.Contains(c.history, o) {
+		c.history = append(c.history, o) // it was given up in the last session
+	}
 	a.touched, a.same = c.now, sighting{}
 	gone := a.vanished
 	if o.sentAt.Before(gone.at) && c.now.Sub(gone.at) <= restoreFor && !o.reduces() && gone.long != (o.side == trade.Buy) {

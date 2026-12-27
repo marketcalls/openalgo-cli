@@ -133,6 +133,22 @@ func TestAnOldDepthChangesNothing(t *testing.T) {
 	}
 }
 
+// Nothing from before a sleep counts afterwards, and an answer that was asked for before it
+// does not either.
+func TestADepthFromBeforeASleep(t *testing.T) {
+	b := newBench(t)
+	b.limits("2%")
+	b.server.silent[call], b.server.slowDepth = true, 2*time.Second
+	b.until("the request", func() bool { return b.calls["depth"] == 1 })
+	b.wait(0.1)
+	b.server.noDepth, b.server.noQuotes = true, true
+	b.sleep(6)
+	b.wait(0.5)
+	if p := b.core.priceOf(call); !p.bid.at.IsZero() || !p.ask.at.IsZero() {
+		b.fail("the bid %s and the ask %s are from before the sleep", p.bid.value, p.ask.value)
+	}
+}
+
 // An answer can be on its way for seconds. What it says is as old as the question then, and
 // that decides whether a limit can still be worked out from it. Seed 1021518 of the random
 // sessions found this.

@@ -155,6 +155,13 @@ type benchLog bench
 
 func (b *benchLog) Write(line []byte) (int, error) {
 	b.log = append(b.log, b.now.Format("05.000 ")+strings.TrimSpace(string(line)))
+	if text := string(line); b.server.fee.IsPositive() && (strings.Contains(text, "too little to sell") || strings.Contains(text, "is closed")) {
+		// What the fee left of the last step cannot be sold.
+		account := b.server.accounts[trade.ModeLive]
+		if rest := account.held(coin); rest.LessThan(b.server.list[coin].LotSize.Mul(decimal.NewFromInt(2))) {
+			account.left = account.left.Add(rest)
+		}
+	}
 	return len(line), nil
 }
 
@@ -641,6 +648,7 @@ type simOrder struct {
 	exit   bool       // it closes something at once
 	stop   bool       // it is a stop at the broker
 	sentAt time.Time
+	run    int // which start of the program sent it
 	// crossed: it was a full close, and the server used an old book for it although
 	// the program could not see that.
 	crossed bool
@@ -676,8 +684,9 @@ type change struct {
 	key      market.Key
 	quantity decimal.Decimal
 	visible  time.Time
-	stray    bool      // from an entry the program could not know of
-	banked   time.Time // when the wallet shows it, for a coin
+	stray    bool            // from an entry the program could not know of
+	banked   time.Time       // when the wallet shows it, for a coin
+	fee      decimal.Decimal // what the broker kept of a coin that was bought
 }
 
 // simAccount is the ledger of one mode.
@@ -686,10 +695,14 @@ type simAccount struct {
 	changes []change
 	cached  map[market.Key]decimal.Decimal // the position book the smart order uses
 	cacheAt time.Time
+	left    decimal.Decimal // coins that stay, because after the fee they are less than one step
 }
 
 func (s *simAccount) held(ref market.Ref) decimal.Decimal {
 	total := decimal.Zero
+	if ref == coin {
+		total = s.left.Neg()
+	}
 	for _, c := range s.changes {
 		if c.key.Ref() == ref {
 			total = total.Add(c.quantity)
@@ -752,6 +765,7 @@ type simServer struct {
 	silent     map[market.Ref]bool       // no ticks for these
 	quotes     map[market.Ref][]simQuote // the prices of the last seconds
 	lateWallet time.Duration             // how much later the wallet shows what was bought or sold
+	fee        decimal.Decimal           // the share of every coin bought that the broker keeps
 	lateTrades time.Duration             // how much later the trade book lists a trade
 	slowTrades time.Duration             // more for the answer with the trade book
 	slowCancel time.Duration             // more for the answer to a cancel
@@ -1007,7 +1021,7 @@ func (s *simServer) Positions(context.Context) trade.PositionBook {
 		if ref == coin {
 			for _, c := range s.account().changes {
 				if c.key.Ref() == ref && !c.banked.After(s.b.now) {
-					amount = amount.Add(c.quantity)
+					amount = amount.Add(c.quantity).Sub(c.fee)
 				}
 			}
 		}
@@ -1097,7 +1111,11 @@ func (s *simServer) TradeBook(context.Context) trade.TradeBook {
 			continue
 		}
 		for i, t := range o.trades {
-			if !o.traded[i].Add(s.lateTrades).After(s.b.now) {
+			made := o.traded[i]
+			if !o.fate.limit.IsPositive() {
+				made = o.traded[len(o.traded)-1] // those of a market order are listed together
+			}
+			if !made.Add(s.lateTrades).After(s.b.now) {
 				book.Trades = append(book.Trades, t)
 			}
 		}
@@ -1145,7 +1163,7 @@ func (s *simServer) take(name string, ref market.Ref, product market.Product, si
 		o := &simOrder{fate: f, mode: placedIn, meant: mode, exit: isExit(kind) && kind != "broker stop", stop: kind == "broker stop", Order: trade.Order{
 			ID: id, Ref: ref, Product: product, Side: side, Quantity: size,
 			Status: trade.OrderOpen, Filled: decimal.NewNullDecimal(decimal.Zero),
-		}, sentAt: sent}
+		}, sentAt: sent, run: run}
 		switch {
 		case o.stop:
 			o.PriceType = trade.PriceStopMarket
@@ -1304,7 +1322,14 @@ func (s *simServer) trade(o *simOrder, quantity, price decimal.Decimal) {
 			visible = earlier.visible // a book never shows a later fill before an earlier one
 		}
 	}
-	account.changes = append(account.changes, change{market.NewKey(o.Ref, o.Product), o.Side.Signed(quantity), visible, !o.exit && (o.fate.unknown || o.fate.uplink > hangsFor), s.b.now.Add(s.lateWallet)})
+	filled := change{
+		key: market.NewKey(o.Ref, o.Product), quantity: o.Side.Signed(quantity), visible: visible,
+		stray: !o.exit && (o.fate.unknown || o.fate.uplink > hangsFor), banked: s.b.now.Add(s.lateWallet),
+	}
+	if o.Ref == coin && o.Side == trade.Buy {
+		filled.fee = quantity.Mul(s.fee)
+	}
+	account.changes = append(account.changes, filled)
 	o.trades = append(o.trades, trade.Trade{OrderID: o.ID, Ref: o.Ref, Product: o.Product, Side: o.Side, Quantity: quantity, Price: price})
 	o.traded = append(o.traded, s.b.now)
 	value := o.AveragePrice.Mul(o.Filled.Decimal).Add(price.Mul(quantity))
@@ -1656,7 +1681,7 @@ func (s *simServer) Timings(_ context.Context, date market.Date) ([]market.Sessi
 // elsewhere changes the position from another program.
 func (s *simServer) elsewhere(ref market.Ref, quantity float64) {
 	account := s.account()
-	account.changes = append(account.changes, change{market.NewKey(ref, s.b.core.setup.product), decimal.NewFromFloat(quantity), s.b.now, false, s.b.now})
+	account.changes = append(account.changes, change{key: market.NewKey(ref, s.b.core.setup.product), quantity: decimal.NewFromFloat(quantity), visible: s.b.now, banked: s.b.now})
 	account.cacheAt = time.Time{}
 }
 

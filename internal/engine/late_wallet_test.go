@@ -196,3 +196,61 @@ func TestTwoEntriesInACoinWithALateWallet(t *testing.T) {
 		}
 	}
 }
+
+// Nobody says what the first entry filled, which is nothing. The second one is bought and
+// sold at once, and the wallet shows the purchase before the sale. That is not what the
+// first one bought. Seeds 3 and 417 of the random sessions with coins found this.
+func TestSaleAfterAnEntryThatNobodyNames(t *testing.T) {
+	for name, market := range map[string]bool{"limit": false, "market": true} {
+		for _, late := range []float64{0, 1.5, 2.5, 3.5, 4.5} {
+			t.Run(fmt.Sprintf("%s, %v s late", name, late), func(t *testing.T) {
+				for gap := 0.6; gap < 6; gap += 0.6 {
+					b := limitCoins(t)
+					if market {
+						b.send(TurnOff{Reason: OffByTrader})
+						b.limits("")
+						b.turnOn()
+					}
+					b.server.lateWallet = secs(late)
+					b.next(fate{parts: []float64{}, noFilled: true, zeroFilled: true, noPrice: true})
+					b.press(coin, trade.Buy)
+					b.wait(1)
+					b.send(CancelAll{PressedAt: b.now})
+					b.wait(1.2)
+					b.press(coin, trade.Buy)
+					b.wait(gap)
+					b.close(coin)
+					b.wait(20)
+					b.wantOwnCoins()
+					b.wantHeld(coin, 0)
+				}
+			})
+		}
+	}
+}
+
+// Nobody says what a sale filled, and the wallet shows it late. Until then it is not sold
+// again.
+func TestSaleThatNobodyNamesWithALateWallet(t *testing.T) {
+	for _, late := range []float64{0, 1.5, 3, 4.5} {
+		for _, share := range []float64{1, 0.5, 0} {
+			b := limitCoins(t)
+			b.press(coin, trade.Buy)
+			b.wait(8)
+			b.server.lateWallet = secs(late)
+			parts := []float64{share, 1 - share}
+			if share == 0 {
+				parts = []float64{}
+			}
+			b.next(fate{parts: parts[:min(1, len(parts))], noFilled: true, noPrice: true, noPush: true})
+			b.close(coin)
+			b.wait(0.4)
+			for _, o := range b.server.account().orders[1:] {
+				o.Status = trade.OrderCancelled
+			}
+			b.wait(30)
+			b.wantOwnCoins()
+			b.wantHeld(coin, 0)
+		}
+	}
+}
