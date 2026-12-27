@@ -90,6 +90,14 @@ func (s *Server) SetChainPrices(on bool) {
 	s.books.noChainPrices = !on
 }
 
+// SetChainPricesUpTo makes the broker refuse the quotes of a chain with more than this many
+// strikes on each side, so that all its prices are 0. With 0 it answers every one.
+func (s *Server) SetChainPricesUpTo(strikes int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.books.pricedStrikes = strikes
+}
+
 // chainReply is the chain of data.go with the prices of the day and, when asked
 // for, with Greeks.
 func (s *Server) chainReply(body object) reply {
@@ -98,6 +106,9 @@ func (s *Server) chainReply(body object) reply {
 		return answer
 	}
 	greeks, _ := body["with_greeks"].(bool)
+	count, _ := body["strike_count"].(json.Number)
+	wanted, _ := count.Int64()
+	refused := s.books.pricedStrikes > 0 && (wanted == 0 || int(wanted) > s.books.pricedStrikes)
 	spot := decimal.RequireFromString(answer.body["underlying_ltp"].(json.Number).String())
 	for _, row := range answer.body["chain"].([]object) {
 		for _, right := range []string{"ce", "pe"} {
@@ -107,7 +118,7 @@ func (s *Server) chainReply(body object) reply {
 			}
 			ref := market.Ref{Exchange: text(body, "exchange"), Symbol: text(leg, "symbol")}
 			s.addDay(ref, leg)
-			if s.books.noChainPrices {
+			if s.books.noChainPrices || refused {
 				for _, name := range []string{"ltp", "bid", "ask", "open", "high", "low", "prev_close", "volume", "oi"} {
 					leg[name] = 0
 				}

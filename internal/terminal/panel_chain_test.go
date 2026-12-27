@@ -441,8 +441,43 @@ func TestChainClick(t *testing.T) {
 	if len(host.tickets) != 2 {
 		t.Errorf("a price that is not there opens a ticket: %+v", host.tickets[2:])
 	}
+	price.Ask, price.Stale = dec("101"), true
+	h.f.Desk.Prices[option(24550, market.Put)] = price
+	click("24,550", chainAsk, market.Put)
+	if len(host.tickets) != 3 || !host.tickets[2].(ticket.Place).Order.Price.IsZero() {
+		t.Errorf("a click on an old price begins with it: %+v", host.tickets[2:])
+	}
 	if len(host.reviewed) != 0 {
 		t.Error("a click opens a review")
+	}
+}
+
+// While another expiry is read, b must not sell or buy the contract of the one before.
+func TestNoTicketWhileTheChainIsRead(t *testing.T) {
+	h, p := chainHand(t, 76, 17)
+	if !p.HasRows(h.drawing()) {
+		t.Error("a chain on screen has no rows")
+	}
+	h.f.Desk.Chain = nil
+	if f := h.drawing(); !p.HasRows(f) || p.Selected(f) != (market.Ref{}) {
+		t.Errorf("while it is read: rows %t, selected %v", p.HasRows(f), p.Selected(f))
+	}
+	h.f.Prefs.Chain.Underlying = market.Ref{}
+	if p.HasRows(h.drawing()) {
+		t.Error("a pane without an underlying has rows")
+	}
+}
+
+// The title is cut in a small window, so the reason of old figures has a line of its own.
+func TestChainSaysWhyItIsOld(t *testing.T) {
+	h, _ := chainHand(t, 76, 17)
+	h.f.Desk.Chain.Problem = "the server sent no prices"
+	h.f.Desk.Chain.At = sampleTime.Add(-4 * time.Minute)
+	for _, all := range []bool{false, true} {
+		h.f.Prefs.Chain.All, h.f.Desk.Chain.Listed = all, len(h.f.Desk.Chain.Rows)
+		if got := h.view(); !strings.Contains(got, "4m old, because the server sent no prices") {
+			t.Errorf("all %t:\n%s", all, got)
+		}
 	}
 }
 

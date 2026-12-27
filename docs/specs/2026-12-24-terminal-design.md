@@ -460,7 +460,12 @@ Rules that come from how the server and its brokers behave:
 - **Option chain**: a read can take over 20 seconds, because the server may ask the broker
   for each contract. So the first read of an expiry asks for 10 strikes on each side of the
   money, and the next one, right after it, for all the trader wants, up to 50. The title
-  says `10 of 50 each side` until then. Between reads, prices are live, and open interest,
+  says `10 of 50 each side` until then. When the broker refuses the big read, which the
+  server can also answer with success and prices of 0, the 10 near the money are read as
+  before and the big one is tried again after 5 minutes. When the trader turns through the
+  expiries quickly, only the first and the last are read, because the server finishes every
+  read that has begun and a close can wait behind it. While a chain is read, `b` and `s`
+  open no ticket for the contract of the one before. Between reads, prices are live, and open interest,
   volatility and Greeks are from the last read, with their age. What is at the money
   follows the live price of the instrument the server names as the reference.
 - **All strikes** come from three places, because a whole chain is never asked for. Which

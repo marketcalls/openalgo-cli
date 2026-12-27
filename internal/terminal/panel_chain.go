@@ -254,7 +254,9 @@ func (p *chainPanel) Selected(f Frame) market.Ref {
 	return market.Ref{}
 }
 
-func (*chainPanel) HasRows(f Frame) bool { return f.Desk.Chain != nil && len(f.Desk.Chain.Rows) > 0 }
+// HasRows is true as soon as there is an underlying. While its chain is read no contract is
+// selected, and a ticket must not open for one of the chain before.
+func (*chainPanel) HasRows(f Frame) bool { return f.Prefs.Chain.Underlying != (market.Ref{}) }
 
 // Needs names the prices of the strikes on screen and a few beside them.
 func (p *chainPanel) Needs(f Frame) desk.Needs {
@@ -335,15 +337,25 @@ func chainAll(f Frame, chain desk.Chain) string {
 }
 
 // chainNote is a line of the pane with what the title says about all strikes. The title is
-// cut in a small window, and nothing else tells the trader that strikes may be missing or
-// where the Greeks end. It is "" when nothing is missing and no Greeks are on screen.
+// cut in a small window, and nothing else tells the trader that strikes may be missing,
+// where the Greeks end, or why the figures are old. It is "" when there is nothing to say.
 func chainNote(f Frame, chain desk.Chain) string {
 	unlisted := chain.Listed == 0 && (chain.Names.Problem != "" || !chain.Names.At.IsZero())
 	missing := chain.Incomplete || unlisted
-	if !f.Prefs.Chain.All || !missing && !f.Prefs.Chain.Greeks {
-		return ""
+	failed, room := "", f.Width-sheetMargin
+	if chain.Problem != "" && len(chain.Rows) > 0 {
+		failed = f.Fresh(chain.Read)
 	}
-	text, tone, room := chainAll(f, chain), f.Theme.Dim, f.Width-sheetMargin
+	if !f.Prefs.Chain.All || !missing && !f.Prefs.Chain.Greeks {
+		if failed == "" {
+			return ""
+		}
+		return f.Theme.Warn.Render(strings.Repeat(" ", sheetMargin) + Left(failed, room))
+	}
+	text, tone := chainAll(f, chain), f.Theme.Dim
+	if failed != "" {
+		text, missing = text+", "+failed, true
+	}
 	if missing {
 		tone = f.Theme.Warn
 	}
@@ -523,6 +535,9 @@ func (p *chainPanel) Click(h Host, f Frame, x, y int) {
 		order.Side, order.Price = trade.Buy, price.Ask
 	}
 	if order.Price.IsPositive() {
+		if price.Stale {
+			order.Price = decimal.Zero // the trader enters one, and not one from minutes ago
+		}
 		h.Ticket(ticket.Place{Order: order})
 	}
 }

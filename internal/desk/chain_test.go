@@ -749,6 +749,58 @@ func TestWideReadFails(t *testing.T) {
 	})
 }
 
+// The server answers with success and prices of 0 when the broker refuses the quotes of a
+// big chain. The money must stay fresh, and nothing may promise Greeks that were not read.
+func TestAWideReadWithoutPricesHasFailed(t *testing.T) {
+	for name, need := range map[string]*ChainNeed{"50": {Underlying: nifty, Strikes: 50}, "all": every} {
+		t.Run(name, func(t *testing.T) {
+			onDeskOf(t, ladder(214, expiry29), nil, func(b *bench) {
+				b.server.SetChainPricesUpTo(chainNear)
+				b.Watch(Needs{Chain: need})
+				b.after(4 * time.Minute)
+				s := b.after(time.Second)
+				if c := s.Chain; c.Width != chainNear || c.Problem != "" || s.At.Sub(c.At) > 11*time.Second {
+					t.Errorf("%d on each side, read %v ago, problem %q", c.Width, s.At.Sub(c.At), c.Problem)
+				}
+				b.server.SetChainPricesUpTo(0)
+				if c := b.after(3 * time.Minute).Chain; c.Width != 50 {
+					t.Errorf("%d on each side once the broker answers again", c.Width)
+				}
+			})
+		})
+	}
+	// Without a price near the money either, the strikes of the wide read are still of use.
+	onDeskOf(t, ladder(214, expiry29), nil, func(b *bench) {
+		b.server.SetChainPrices(false)
+		b.Watch(Needs{Chain: &ChainNeed{Underlying: nifty, Strikes: 50}})
+		if c := b.after(10 * time.Second).Chain; len(c.Rows) != 101 || c.Problem == "" {
+			t.Errorf("without any price: %d rows, problem %q", len(c.Rows), c.Problem)
+		}
+	})
+}
+
+// The server finishes every read that has begun, so only the first and the last expiry are
+// read when the trader turns through them quickly.
+func TestTurningQuicklyReadsTwoExpiries(t *testing.T) {
+	expiries := []market.Date{expiry29, expiry05}
+	onDeskOf(t, ladder(214, expiries...), nil, func(b *bench) {
+		need := ChainNeed{Underlying: nifty, Strikes: 10}
+		b.Watch(Needs{Chain: &need})
+		b.after(2 * time.Second)
+		before := len(b.chainReads())
+		for i := range 9 {
+			next := need
+			next.Expiry = expiries[(i+1)%2]
+			b.Watch(Needs{Chain: &next})
+			b.after(200 * time.Millisecond)
+		}
+		s := b.after(2 * time.Second)
+		if got := len(b.chainReads()) - before; got != 2 || s.Chain.Expiry != expiry05 || len(s.Chain.Rows) != 21 {
+			t.Errorf("%d reads, and %d rows of %v", got, len(s.Chain.Rows), s.Chain.Expiry)
+		}
+	})
+}
+
 // A big read holds up the queue at the broker that an order and the position book use.
 func TestTicketBeforeTheRest(t *testing.T) {
 	onDeskOf(t, ladder(214, expiry29), nil, func(b *bench) {

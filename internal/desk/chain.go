@@ -27,6 +27,10 @@ const (
 	chainWide = 50
 	// chainRest is how long the number of strikes must stay the same before it is read.
 	chainRest = time.Second
+	// expiryRest is how long an expiry must stay the same before it is read, when the trader
+	// turns through several of them. The server finishes every read that has begun, and a
+	// close can wait behind them.
+	expiryRest = 500 * time.Millisecond
 	// chainWideAgain is when more than chainNear are tried again after that has failed.
 	chainWideAgain = 5 * time.Minute
 	// searchMost is how many instruments the server sends for one search.
@@ -51,6 +55,9 @@ type chainState struct {
 	asking int       // how many strikes on each side the newest request asks for
 	rests  time.Time // no other number is read before
 	wideAt time.Time // no more than chainNear are read before
+
+	turned  time.Time // when the trader chose this expiry
+	settles time.Time // it is not read before
 }
 
 func newChainState() chainState {
@@ -138,6 +145,10 @@ func (c *core) showChain(need ChainNeed) {
 	switch {
 	case need.Underlying != last.Underlying || need.Expiry != last.Expiry:
 		c.clearChain()
+		if need.Underlying == last.Underlying && c.now.Sub(c.chain.turned) < expiryRest {
+			c.chain.settles = c.now.Add(expiryRest)
+		}
+		c.chain.turned = c.now
 	case need.strikes() != last.strikes(), need.All != last.All && need.strikes() != c.chain.Width:
 		c.otherWidth()
 		c.layRows()
@@ -166,7 +177,7 @@ func (c *core) clearChain() {
 	c.drop(c.jobs.chain)
 	c.drop(c.jobs.strikes)
 	last := c.chain
-	c.chain = chainState{Chain: Chain{Need: last.Need}, wantedAt: last.wantedAt, expiries: last.expiries, names: last.names}
+	c.chain = chainState{Chain: Chain{Need: last.Need}, wantedAt: last.wantedAt, expiries: last.expiries, names: last.names, turned: last.turned, settles: last.settles}
 	c.subscribe() // forgets the prices of its contracts
 }
 
@@ -214,6 +225,8 @@ func (c *core) readChain() {
 		return
 	case asks > chainNear && c.jobs.strikes.trip != nil && c.jobs.strikes.trip.sent.Load() == 0:
 		return // the list comes first, since it costs the broker nothing
+	case c.now.Before(c.chain.settles):
+		return // the trader still turns through the expiries
 	case c.chain.Width != 0 && c.now.Before(c.chain.rests):
 		return // the trader still changes the number
 	case asks > chainNear && c.needs.Closely:
@@ -228,11 +241,14 @@ func (c *core) readChain() {
 	}, func(sent time.Time, err error) bool {
 		first := !c.chain.tried
 		c.chain.tried = true
-		if err != nil {
+		narrow := asks > chainNear && (c.chain.Width <= chainNear || c.chain.Listed > 0)
+		// When the broker refuses the quotes of a big chain, the server still answers with
+		// success, and every price is 0. With prices on screen that is a read that failed.
+		if err != nil || narrow && !priced(chain) && !c.chain.At.IsZero() && c.chain.Problem == "" {
 			switch {
 			case c.asks() != asks:
 				j.again = true // the trader wants another number by now
-			case asks > chainNear && (c.chain.Width <= chainNear || c.chain.Listed > 0):
+			case narrow:
 				// The figures at the money must not grow old because of those far away.
 				c.chain.wideAt, j.light = c.now.Add(chainWideAgain), true
 			}
@@ -289,11 +305,16 @@ func (c *core) readExpiries(underlying market.Ref) {
 	})
 }
 
-// gotChain takes in a reply. The strikes and contracts are good in every one.
-func (c *core) gotChain(got trade.GreekChain, sent time.Time) {
-	priced := slices.ContainsFunc(got.Rows, func(row trade.ChainRow) bool {
+// priced reports whether a reply has a price at all.
+func priced(got trade.GreekChain) bool {
+	return slices.ContainsFunc(got.Rows, func(row trade.ChainRow) bool {
 		return row.Call != nil && row.Call.Last.IsPositive() || row.Put != nil && row.Put.Last.IsPositive()
 	})
+}
+
+// gotChain takes in a reply. The strikes and contracts are good in every one.
+func (c *core) gotChain(got trade.GreekChain, sent time.Time) {
+	priced := priced(got)
 	last := c.chain.legs
 	c.chain.legs = map[market.Ref]trade.Greeks{}
 	leg := func(in *trade.ChainLeg) *ChainLeg {
