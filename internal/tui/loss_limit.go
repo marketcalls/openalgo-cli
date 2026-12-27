@@ -406,7 +406,7 @@ func limitText(l engine.Limit, hide bool) string {
 	case engine.LimitChecking:
 		text += ", CHECKING"
 	case engine.LimitNear:
-		text += ", 80% USED"
+		text += ", OVER 80% USED"
 	}
 	if names := notCounted(l); names != "" {
 		text += ", " + names + " NOT COUNTED"

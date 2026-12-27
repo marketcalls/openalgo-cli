@@ -590,7 +590,7 @@ Press `l` to set the amount you are ready to lose in a day, such as `5000`. When
 **It closes nothing.** An open position stays open, and your loss can become larger than the limit. Only your stops, or you, close a position: `x`, `h`, F6, F7, stops and targets go on working. `r` closes the position then and does not open the other side.
 
 - **What counts** is what this scalper bought and sold today, with open positions at the price now. Charges do not count, and nothing you traded in the terminal, on the web page, with a strategy or at your broker. The window also shows what your broker reports for the whole account.
-- **The screen shows how far it is used,** in the line above the messages: `LOSS LIMIT 3,120 of 5,000 INR`, from 80% on with `80% USED`. A `~` means that a price in it is not certain yet.
+- **The screen shows how far it is used,** in the line above the messages: `LOSS LIMIT 3,120 of 5,000 INR`, from 80% on with `OVER 80% USED`. A `~` means that a price in it is not certain yet.
 - **At the amount, entries are refused at once** and the line says `CHECKING`. When the loss stays there for 10 seconds they are locked, so that one wrong price does not end your day. A loss of closed trades alone locks as soon as their prices are known.
 - **It stays locked** when the price comes back, and when you quit and start again.
 - **Lower it at any time.** An amount that you have lost already, or an empty field to remove the limit, asks for `y` and then Enter. Once you have traded, a removed limit still holds until the day ends.

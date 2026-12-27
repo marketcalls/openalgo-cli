@@ -100,7 +100,7 @@ The cell in the rule above the messages. Without a limit nothing is there.
 |---|---|
 | `LOSS LIMIT 3,120 of 5,000 INR` | counting; a profit is shown as 0 |
 | `LOSS LIMIT ~3,120 of 5,000 INR` | a price in it is approximate |
-| `LOSS LIMIT 4,050 of 5,000 INR, 80% USED` | near |
+| `LOSS LIMIT 4,050 of 5,000 INR, OVER 80% USED` | near |
 | `LOSS LIMIT 5,010 of 5,000 INR, CHECKING` | checking |
 | `LOSS LIMIT REACHED, LOCKED to 28 Dec 00:00` | locked |
 | `LOSS LIMIT NOT WORKING, no price for NIFTY29DEC2624500CE` | not working |

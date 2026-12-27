@@ -211,7 +211,7 @@ func TestLimitText(t *testing.T) {
 		{with(func(l *engine.Limit) { l.Loss = some("4999.99") }), "LOSS LIMIT 4,999 of 5,000 INR", "LOSS LIMIT set"},
 		{with(func(l *engine.Limit) { l.Loss = decimal.NullDecimal{} }), "LOSS LIMIT -- of 5,000 INR", "LOSS LIMIT set"},
 		{with(func(l *engine.Limit) { l.Amount, l.Loss = dec("12.5"), some("3.129") }), "LOSS LIMIT 3.12 of 12.50 INR", "LOSS LIMIT set"},
-		{with(func(l *engine.Limit) { l.State = engine.LimitNear }), "LOSS LIMIT 3,120 of 5,000 INR, 80% USED", "LOSS LIMIT set, 80% USED"},
+		{with(func(l *engine.Limit) { l.State = engine.LimitNear }), "LOSS LIMIT 3,120 of 5,000 INR, OVER 80% USED", "LOSS LIMIT set, OVER 80% USED"},
 		{with(func(l *engine.Limit) { l.State = engine.LimitChecking }), "LOSS LIMIT 3,120 of 5,000 INR, CHECKING", "LOSS LIMIT set, CHECKING"},
 		{with(func(l *engine.Limit) { l.State = engine.LimitLocked }), "LOSS LIMIT REACHED, LOCKED to 25 Dec 00:00", "LOSS LIMIT REACHED, LOCKED to 25 Dec 00:00"},
 		{with(func(l *engine.Limit) { l.State = engine.LimitNotWorking }), "LOSS LIMIT NOT WORKING", "LOSS LIMIT NOT WORKING"},

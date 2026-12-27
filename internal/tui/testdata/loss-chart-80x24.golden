@@ -19,6 +19,6 @@
 ┃[1;7m > 24500 CE      [m[1m   +130[m    108.20     +539.50    102.35    128.20  trail 10  ┃
 ┃ 11:01:17 [1mBUY  [m    65 24500 CE entry   [1mFILLED        [m   108.45  -0.05   98 ms[1m [m┃
 ┃ 11:01:52  The stop moved to 102.35.                                          ┃
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[1m LOSS LIMIT 4,050 of 5,000 INR, 80% USED [m━┛
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[1m LOSS LIMIT 4,050 of 5,000 INR, OVER 80% USED [m━┛
  [1m[ ][m strike  [1m+ -[m lots  [1mx[m close  [1mh[m half  [1mr[m reverse  [1mF6[m close all  [1mF7[m cancel      
  [1mTab[m next  [1ms[m stops  [1m/[m symbol  [1me[m expiry  [1mp[m product  [1mc[m chart  [1m?[m help  [1mq[m quit      
