@@ -117,7 +117,7 @@ var private = []string{
 	"Positions.Totals.Currency", "Positions.Totals.Amount",
 	"Orders.Read.Problem", "Orders.Rows.Order.ID", "Orders.Rows.Order.Quantity", "Orders.Rows.Order.Filled",
 	"Orders.Rows.Order.AveragePrice", "Orders.Rows.Order.Reason", "Orders.Reasons", "Orders.Rows.Order.StatusText",
-	"Orders.Rows.Price", "Orders.Rows.Order.Trigger", // of a filled order, which this one is
+	"Orders.Rows.Price", "Orders.Rows.Order.Limit", "Orders.Rows.Order.Trigger", // of a filled order, which this one is
 	"Trades.Read.Problem", "Trades.Rows.Trade.OrderID", "Trades.Rows.Trade.Quantity", "Trades.Rows.Trade.Price",
 	"Holdings.Read.Problem", "Holdings.Book.Rows.Quantity", "Holdings.Book.Rows.AveragePrice",
 	"Holdings.Book.Rows.PnL", "Holdings.Book.Rows.PnLPercent",

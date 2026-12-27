@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/marketcalls/openalgo-cli/internal/market"
 	"github.com/marketcalls/openalgo-cli/internal/store"
 	"github.com/marketcalls/openalgo-cli/internal/stream"
@@ -369,12 +371,13 @@ func TestRestartWithALimitEntryThatNobodyCanLookFor(t *testing.T) {
 }
 
 // Two entries with a lost answer, and the trader says of the first that it was never placed.
-// It fills after all. The server names no limit of a complete order, so its row is taken for
-// the second one, and the next press is sent although that one is still on its way. All three
+// It fills after all. The server names the average price in the place of its limit, so its
+// row is taken for the second one, and the next press is sent although that one is still on its way. All three
 // were wanted, and the stop covers them. Seeds 208020 and 214248 of the random sessions
 // found this.
 func TestLostLimitEntryThatLooksLikeTheOneBefore(t *testing.T) {
 	b := newBench(t)
+	b.server.asAverage = true
 	b.limits("2%")
 	b.turnOn()
 	b.next(fate{unknown: true, placeAfter: 6 * time.Second, noPush: true})
@@ -1735,6 +1738,75 @@ func TestALimitEntryIsNoMarketOrderInTheBook(t *testing.T) {
 		row.PriceType = kind
 		if got := b.core.matches(o, trade.ModeLive, row); got != want {
 			t.Errorf("a %q order fits: %v, want %v", kind, got, want)
+		}
+	}
+}
+
+// Two entries with a lost answer, the first one given up. It is placed after all and rests.
+// Its limit tells that it is not the second one, so it is cancelled as what it is, and the
+// second one goes on being looked for. Found by the random test, seed 6003629 with switches.
+func TestTheLimitTellsTwoLostEntriesApart(t *testing.T) {
+	for name, second := range map[string]string{"price fell": "95", "price rose": "104"} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.limits("2%")
+			b.turnOn()
+			b.next(fate{parts: []float64{}, unknown: true, placeAfter: 6 * time.Second, noPush: true})
+			b.buy()
+			b.giveUp()
+			b.price(call, second)
+			b.wait(0.5)
+			b.next(fate{parts: []float64{}, unknown: true, placeAfter: 8 * time.Second, noPush: true})
+			b.buy()
+			orders := func() []*simOrder { return b.server.account().orders }
+			b.until("the first one is found", func() bool {
+				return len(orders()) == 1 && b.core.byID[orderKey{trade.ModeLive, orders()[0].ID}] != nil
+			})
+			if o := b.core.byID[orderKey{trade.ModeLive, orders()[0].ID}]; !o.limit.Equal(orders()[0].fate.limit) {
+				b.fail("the order with limit %s was taken for the one with %s", orders()[0].fate.limit, o.limit)
+			}
+			b.until("it is cancelled", func() bool { return orders()[0].Status == trade.OrderCancelled })
+			b.buy()
+			b.wait(12)
+			if n := len(orders()); n != 2 || orders()[1].Status != trade.OrderCancelled {
+				b.fail("%d orders, want two that are cancelled", n)
+			}
+			b.wantFlat()
+			b.wantNoAlarm()
+		})
+	}
+}
+
+// What a row of the order book names as the price tells whether it can be an entry with a
+// limit. Some brokers name the average price there once a part has filled, which is never
+// worse than the limit.
+func TestTheLimitInTheOrderBook(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{unknown: true, notPlaced: true}) // its limit is 102.05
+	b.wait(0.5)
+	o := b.contract(call).orders[0]
+	untold, none := decimal.NullDecimal{}, decimal.NewNullDecimal(decimal.Zero)
+	for _, tt := range []struct {
+		price  string
+		status trade.OrderStatus
+		filled decimal.NullDecimal
+		want   bool
+	}{
+		{"0", trade.OrderOpen, none, true},        // it is not named
+		{"102.05", trade.OrderOpen, none, true},   //
+		{"102.045", trade.OrderOpen, none, true},  // rounded
+		{"102.1", trade.OrderOpen, none, false},   // a tick worse
+		{"102.1", trade.OrderOpen, untold, false}, //
+		{"110", trade.OrderComplete, untold, false},
+		{"102", trade.OrderOpen, none, false},      // nothing has filled, so it is no average
+		{"100", trade.OrderOpen, untold, true},     // it can be the average of a part
+		{"100", trade.OrderComplete, untold, true}, //
+		{"100", trade.OrderCancelled, none, true},  // some mean by 0 that they do not know
+	} {
+		row := trade.Order{ID: "7", Ref: call, Product: market.ProductNRML, Side: trade.Buy, Quantity: dec("130"), PriceType: trade.PriceLimit,
+			Status: tt.status, Filled: tt.filled, Limit: dec(tt.price)}
+		if got := b.core.matches(o, trade.ModeLive, row); got != tt.want {
+			t.Errorf("a %v order at %s with %v filled fits: %v, want %v", tt.status, tt.price, tt.filled, got, tt.want)
 		}
 	}
 }

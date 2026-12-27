@@ -114,13 +114,12 @@ func parseOrderRow(data json.RawMessage) (OrderRow, error) {
 		return OrderRow{}, err
 	}
 	var row struct {
-		Price wire.Number `json:"price"`
-		Time  wire.Text   `json:"timestamp"`
+		Time wire.Text `json:"timestamp"`
 	}
 	if err := wire.Decode(data, &row); err != nil {
 		return OrderRow{}, err
 	}
-	return OrderRow{Order: order, Price: row.Price.Positive(), Time: wire.Line(string(row.Time))}, nil
+	return OrderRow{Order: order, Price: order.Limit, Time: wire.Line(string(row.Time))}, nil
 }
 
 // TradeRows implements Records.

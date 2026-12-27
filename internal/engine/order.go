@@ -1359,7 +1359,7 @@ func (c *core) fits(o *order, mode trade.Mode, row trade.Order) bool {
 		return false // that one still waits, and this one is in the position already
 	case row.PriceType != "" && isStop(row.PriceType) != (o.purpose == store.PurposeBrokerStop):
 		return false
-	case o.limited() && row.PriceType == trade.PriceMarket:
+	case o.limited() && (row.PriceType == trade.PriceMarket || c.otherLimit(o, row)):
 		return false // the other way round it is possible: some brokers make limit orders of market orders
 	case slices.ContainsFunc(c.contracts, func(a *contract) bool {
 		return a.mode == mode && a.atBroker != nil && a.atBroker.stop.OrderID == row.ID
@@ -1372,6 +1372,30 @@ func (c *core) fits(o *order, mode trade.Mode, row trade.Order) bool {
 	}
 	return o.full() || row.Quantity.IsZero() || row.Quantity.Equal(o.quantity)
 }
+
+// otherLimit reports whether the price in a row of the order book shows that this limit
+// order is another one. Once a part has filled, some brokers name the average price there.
+// That is never worse than the limit, so a better price only tells something when nothing
+// has filled, or when it is the limit of another order whose id is not known.
+func (c *core) otherLimit(o *order, row trade.Order) bool {
+	is := func(o *order) bool {
+		away := row.Limit.Sub(o.limit).Abs()
+		return away.LessThan(c.instrument(o.key.Ref()).TickSize) || !away.GreaterThan(rounding)
+	}
+	switch {
+	case !row.Limit.IsPositive() || is(o):
+		return false
+	case o.side.Signed(row.Limit.Sub(o.limit)).IsPositive(), row.Status.Resting() && row.Filled.Valid && row.Filled.Decimal.IsZero():
+		return true
+	}
+	return slices.ContainsFunc(c.history, func(other *order) bool {
+		return other != o && other.limited() && !other.found && other.key == o.key && other.side == o.side && is(other)
+	})
+}
+
+// rounding is how far a price can be from the true one, since the order book rounds them
+// to two decimals.
+var rounding = decimal.New(5, -3)
 
 func isStop(kind trade.PriceType) bool {
 	return kind == trade.PriceStopLimit || kind == trade.PriceStopMarket

@@ -167,7 +167,7 @@ func newPlayer(t *testing.T, seed uint64) *player {
 	start.Lots = 1 + p.r.IntN(3)
 	p.b = newBench(t, withStart(start), with(func(b *bench) {
 		b.cfg.MaxLots = 3 + p.r.IntN(8)
-		b.server.noFlatRows, b.server.triggers = p.chance(20), true
+		b.server.noFlatRows, b.server.triggers, b.server.asAverage = p.chance(20), true, seed/36%4 == 0
 		b.server.wallet[coin] = decimal.NewFromInt(int64(p.r.IntN(2)))
 	}))
 	p.b.server.delay = func() time.Duration {

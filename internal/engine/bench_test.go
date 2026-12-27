@@ -741,6 +741,7 @@ type simServer struct {
 	badTrades  bool                   // trade book reads fail
 	hidden     time.Time              // until then the position book and the trade book are empty
 	noOrders   bool                   // order book reads fail
+	asAverage  bool                   // the order book names the average price as the limit once a part has filled
 	blankBook  bool                   // the order book is one row without a word, whatever there is
 	oddMode    trade.Mode             // what the mode call says, when set
 	noQuotes   bool                   // quotes fail
@@ -1042,6 +1043,10 @@ func (s *simServer) row(o *simOrder) trade.Order {
 	if o.fate.noPrice || o.fate.limit.IsPositive() && o.Status != trade.OrderComplete {
 		row.AveragePrice = decimal.Zero // the server only has it for a complete order
 	}
+	row.Limit = o.fate.limit.Round(2)
+	if s.asAverage && o.AveragePrice.IsPositive() {
+		row.Limit = o.AveragePrice.Round(2)
+	}
 	if o.fate.zeroFilled && o.Status == trade.OrderCancelled && o.mode == trade.ModeLive {
 		row.Filled = zeroFill
 	}
@@ -1203,10 +1208,10 @@ func (s *simServer) gaveUp(o *simOrder) bool {
 }
 
 // mixedUp reports whether the program believes to have found this order already, because
-// one like it that it had given up has filled. The row of a complete order does not name
-// its limit, so nothing tells the two apart.
+// one like it that it had given up has filled. When the server names the average price in
+// the place of the limit, nothing tells the two apart.
 func (s *simServer) mixedUp(o *simOrder) bool {
-	return slices.ContainsFunc(s.b.core.history, func(own *order) bool {
+	return s.asAverage && slices.ContainsFunc(s.b.core.history, func(own *order) bool {
 		if own.mode != o.mode || own.key.Ref() != o.Ref || own.side != o.Side || !own.quantity.Equal(o.Quantity) || !own.limit.Equal(o.fate.limit) {
 			return false
 		}

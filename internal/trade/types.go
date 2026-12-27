@@ -511,7 +511,10 @@ type Order struct {
 	// status call it can be the price of only one of several trades; prefer an
 	// order update or TradeBook.Fill.
 	AveragePrice decimal.Decimal
-	Trigger      decimal.Decimal
+	// Limit is the price the order names, or zero for none. Some brokers name the average
+	// price here once a part has filled.
+	Limit   decimal.Decimal
+	Trigger decimal.Decimal
 	// Reason is why the order was rejected, when the server says.
 	Reason string
 }
