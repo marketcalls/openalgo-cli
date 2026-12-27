@@ -162,6 +162,10 @@ func TestStopCanBeChanged(t *testing.T) {
 	b.wait(1)
 	b.wantStop(call, StopWorking, "95")
 	b.wantMessage("already past that level")
+	b.protect(call, protection("250", "20", "")) // more than the price, such as another number typed by mistake
+	b.wait(1)
+	b.wantStop(call, StopWorking, "95")
+	b.wantMessage("could never be reached")
 	b.protect(call, market.Protection{})
 	b.wantStop(call, StopNone, "")
 	b.wantHeld(call, 65)

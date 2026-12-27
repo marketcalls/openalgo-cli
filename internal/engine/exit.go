@@ -577,6 +577,11 @@ func (c *core) newStop(a *contract, p market.Protection) {
 		return
 	}
 	next := levels(long, p, entry)
+	if p.Stop.IsSet() && next.StopPrice.IsZero() && a.stop != nil && a.stop.StopPrice.IsPositive() {
+		// It would take the place of one that works, and never close anything.
+		c.warn("%s: not changed, a stop %s points away is more than the price, so it could never be reached", c.name(a.ref()), p.Stop)
+		return
+	}
 	next.Provisional = provisional
 	next.Best = better(long, entry, price)
 	if price.IsPositive() {
