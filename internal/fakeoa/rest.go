@@ -197,8 +197,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if waiting := s.faults[path]; len(waiting) > 0 {
 		fault, s.faults[path] = waiting[0], waiting[1:]
 	}
-	queued := s.inLine(path, body)
+	hangs := s.behavior.Hangs
+	var queued time.Duration
+	if !hangs {
+		queued = s.inLine(path, body)
+	}
 	s.mu.Unlock()
+	if hangs {
+		select {
+		case <-r.Context().Done():
+		case <-s.stop:
+		}
+		panic(http.ErrAbortHandler)
+	}
 	s.wait(fault.Hold + queued)
 
 	s.mu.Lock()

@@ -112,6 +112,9 @@ type Behavior struct {
 	// SearchMost is how many instruments one search finds at most, or 0 for the 500 of a
 	// real server.
 	SearchMost int
+	// Hangs takes connections and requests, does nothing about them, and never answers. A
+	// request that came in then stays without an answer also when this is over.
+	Hangs bool
 	// Shapes are how the books of the broker look.
 	Shapes Shapes
 	// Sessions gives the trading hours of a date. Nil means open all day.

@@ -43,6 +43,9 @@ func (p *reviewPanel) Needs(f Frame) desk.Needs {
 		return desk.Needs{}
 	}
 	refs := ticket.Contracts(f.Tickets.Review.Request)
+	if _, all := f.Tickets.Review.Request.(ticket.CancelAll); all {
+		return desk.Needs{Details: refs, Closely: true} // the orders go, whatever the price
+	}
 	return desk.Needs{Prices: refs, Details: refs, Closely: true}
 }
 
@@ -85,7 +88,7 @@ func (p *reviewPanel) Wheel(_ Host, _ Frame, lines int) { p.scroll(lines) }
 
 func reviewSend(h Host, f Frame) {
 	if err := h.Tickets().Confirm(f.Tickets.Review.ID); err != nil {
-		h.Say(ticket.LevelWarning, reviewSentence(err.Error())+".")
+		h.Say(ticket.LevelWarning, reviewSentence(reviewWhy(f.Tickets.Review.Request, err))+".")
 		return
 	}
 	h.Close()
@@ -100,19 +103,19 @@ func (p *reviewPanel) ready(f Frame) (ok bool, why string) {
 	case r == nil:
 		return false, "there is nothing to send"
 	case r.State == ticket.Blocked:
-		return false, ticket.ErrBlocked.Error()
+		return false, reviewWhy(r.Request, ticket.ErrBlocked)
 	case r.Mode == trade.ModeUnknown || f.Desk.Server.Mode == trade.ModeUnknown:
 		return false, ticket.ErrModeUnknown.Error()
 	case f.Desk.Server.Mode != r.Mode:
 		return false, ticket.ErrModeChanged.Error()
 	case r.State != ticket.Ready:
-		return false, ticket.ErrNotReady.Error()
+		return false, reviewWhy(r.Request, ticket.ErrNotReady)
 	case p.unread(f, r):
 		return false, "scroll down first, there is more to read"
 	case slices.ContainsFunc(r.Warnings, reviewMustAccept):
 		return false, ticket.ErrNotAccepted.Error()
-	case f.Now.Sub(r.ChangedAt) < ticket.GuardTime:
-		return false, ticket.ErrTooEarly.Error()
+	case f.Now.Sub(r.ChangedAt) < ticket.Guard(r.Request):
+		return false, reviewWhy(r.Request, ticket.ErrTooEarly)
 	}
 	return true, ""
 }
@@ -183,7 +186,11 @@ func (p *reviewPanel) foot(f Frame, r *ticket.Review) string {
 		return Between(f.Theme.Warn.Render(reviewSentence(why))+back, more, f.Width)
 	}
 	what := "send"
-	switch r.Request.(type) {
+	switch request := r.Request.(type) {
+	case ticket.CancelAll:
+		what = cancelAllDoes(request)
+	case ticket.CloseAll:
+		what = closeAllDoes(request)
 	case ticket.StartStrategy:
 		what = "start"
 	case ticket.StopStrategy:
@@ -225,6 +232,10 @@ func reviewQuestion(f Frame, request ticket.Request) string {
 		return "Change this order?"
 	case ticket.Cancel:
 		return "Cancel this order?"
+	case ticket.CancelAll:
+		return cancelAllQuestion(r)
+	case ticket.CloseAll:
+		return closeAllQuestion(r)
 	case ticket.Close:
 		if sheetInstrument(f, r.Position.Ref).Kind == market.KindSpot {
 			return "Sell all of this coin?"
@@ -252,6 +263,13 @@ func reviewQuestion(f Frame, request ticket.Request) string {
 // cannot be sent, its cost, and the warnings.
 func reviewBody(f Frame, r *ticket.Review) []reviewLine {
 	body := reviewRequest(f, r.Request)
+	if len(body) == 0 && len(r.Problems) == 0 {
+		reading := "The order book is being read."
+		if _, closes := r.Request.(ticket.CloseAll); closes {
+			reading = "The order book and the position book are being read."
+		}
+		body = reviewText(f, "", reading, &f.Theme.Dim)
+	}
 	if len(r.Problems) > 0 {
 		body = append(body, reviewLine{}, reviewLine{text: f.Theme.Alarm.Render(" THIS CANNOT BE SENT ")})
 		for _, problem := range r.Problems {
@@ -342,6 +360,10 @@ func reviewRequest(f Frame, request ticket.Request) []reviewLine {
 			reviewLine{text: reviewIndent + reviewNumber(f, r.Was.ID)}, reviewNow(f, r.Was.Ref))
 	case ticket.Cancel:
 		return reviewResting(f, r.Order)
+	case ticket.CancelAll:
+		return reviewCancelAll(f, r)
+	case ticket.CloseAll:
+		return reviewCloseAll(f, r)
 	case ticket.Close:
 		return reviewClose(f, r.Position)
 	case ticket.PlaceGTT:
@@ -573,11 +595,11 @@ func reviewStrategy(f Frame, s trade.Strategy, run string) []reviewLine {
 }
 
 // reviewCost says what a request costs. A cancel and a strategy have no cost that
-// could be told before, and a close needs no margin.
+// could be told before, and a close needs no margin. A close all has a price on each line.
 func reviewCost(f Frame, r *ticket.Review) []reviewLine {
 	closes := false
 	switch r.Request.(type) {
-	case ticket.Cancel, ticket.CancelGTT, ticket.StartStrategy, ticket.StopStrategy:
+	case ticket.Cancel, ticket.CancelAll, ticket.CloseAll, ticket.CancelGTT, ticket.StartStrategy, ticket.StopStrategy:
 		return nil
 	case ticket.Close:
 		closes = true

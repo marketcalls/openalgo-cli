@@ -1,0 +1,20 @@
+[1;7m LIVE   real orders with real money                                       [m
+                                                                          
+[1mCancel ALL 3 open orders?[m                                                 
+                                                                          
+ 1 [1;7m BUY  [m [1m130  NIFTY29DEC2624500CE[m                                        
+          [1mLIMIT at 99.50[m                                                  
+          NFO   NRML   filled so far 65                                   
+ 2 [1;7m BUY  [m [1m40  ABC[m                                                         
+          [1mLIMIT at 1,490.00[m                                               
+          NSE   CNC   filled so far 0                                     
+ 3 [1;7m SELL [m [1m130  NIFTY29DEC2624500PE[m                                        
+          [1mSL-M, at the trigger 75.00 it becomes a MARKET order[m            
+          NFO   NRML   filled so far 0                                    
+                                                                          
+[1m! Order 3 is the stop of an open position: NIFTY29DEC2624500PE. That[m      
+[1m  position has no stop then. [accepted][m                                   
+- 2 standing orders stay.                                                 
+                                                                          
+                                                                          
+[1menter[m cancel 3 orders, LIVE     [1mesc[m go back                               

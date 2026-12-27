@@ -17,71 +17,122 @@ import (
 	"github.com/marketcalls/openalgo-cli/internal/trade"
 )
 
-// fakeDesk reads the server in memory twice a second, as the real desk does with
-// what is on screen. A test can change what it shows.
+// fakeDesk reads the server in memory once a second, as the real desk does with what is on
+// screen. It loses the mode as that one does. A test can change what it shows.
 type fakeDesk struct {
 	server *trade.Client
 	mu     sync.Mutex
 	now    *desk.Snapshot
 	change func(*desk.Snapshot) // done to every snapshot
 	topics []desk.Topic
-	blind  bool // the order book, the standing orders and the strategies are not read
+	blind  bool       // the order book, the standing orders and the strategies are not read
+	mode   trade.Mode // the last one that was known
+	told   time.Time  // when the server last told one
 }
 
 func (f *fakeDesk) Run(ctx context.Context) error {
-	for {
-		f.read(ctx)
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(time.Second):
-		}
+	var parts sync.WaitGroup
+	defer parts.Wait()
+	every := func(pause time.Duration, do func()) {
+		parts.Go(func() {
+			for ctx.Err() == nil {
+				do()
+				select {
+				case <-ctx.Done():
+				case <-time.After(pause):
+				}
+			}
+		})
 	}
+	every(time.Second, func() { f.readMode(ctx) })
+	every(time.Second, func() { f.readBooks(ctx) }) // a slow one does not hold up the mode
+	every(250*time.Millisecond, f.loseMode)
+	return nil
 }
 
 func (f *fakeDesk) read(ctx context.Context) {
-	positions := f.server.Positions(ctx)
-	f.mu.Lock()
-	blind := f.blind
-	f.mu.Unlock()
-	var orders trade.OrderRows
-	var standing trade.GTTBook
-	var strategies []trade.Strategy
-	var listed error
-	if !blind {
-		orders, standing = f.server.OrderRows(ctx), f.server.GTTs(ctx)
-		strategies, listed = f.server.Strategies(ctx)
-	}
+	f.readMode(ctx)
+	f.readBooks(ctx)
+}
+
+// update changes the snapshot.
+func (f *fakeDesk) update(change func(next *desk.Snapshot)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	next := *f.now
 	next.Seq++
 	next.At = time.Now()
-	if positions.Err == nil {
-		if next.Server.Mode != positions.Mode {
-			next.Server.Mode = positions.Mode
-			next.Server.ModeChanges++
-			next.Orders, next.GTTs = desk.Orders{}, desk.GTTs{}
-		}
-		next.Server.ModeAt, next.Server.Reach = positions.SentAt, desk.Up
-		next.Positions = desk.Positions{Read: desk.Read{At: positions.At, SentAt: positions.SentAt}, Mode: positions.Mode}
-		for _, row := range positions.Rows {
-			next.Positions.Rows = append(next.Positions.Rows, desk.Position{Position: row, Instrument: next.Instruments[row.Ref]})
-		}
-	}
-	if !blind && orders.Err == nil {
-		next.Orders = desk.Orders{Read: desk.Read{At: orders.At, SentAt: orders.SentAt}, Mode: orders.Mode, Rows: orders.Rows}
-	}
-	if !blind && standing.Err == nil {
-		next.GTTs = desk.GTTs{Read: desk.Read{At: standing.At, SentAt: standing.SentAt}, Mode: standing.Mode, Rows: standing.Rows}
-	}
-	if !blind && listed == nil {
-		next.Strategies = desk.Strategies{Read: desk.Read{At: time.Now(), SentAt: time.Now()}, Rows: strategies}
-	}
+	change(&next)
 	if f.change != nil {
 		f.change(&next)
 	}
 	f.now = &next
+}
+
+// loseMode forgets the mode when nothing has told it for some seconds, as the real desk does.
+func (f *fakeDesk) loseMode() {
+	f.mu.Lock()
+	keep := f.now.Server.Mode == trade.ModeUnknown || time.Since(f.told) < desk.UnreachableAfter
+	f.mu.Unlock()
+	if keep {
+		return
+	}
+	f.update(func(next *desk.Snapshot) {
+		next.Server.Mode = trade.ModeUnknown
+		next.Server.ModeChanges++
+	})
+}
+
+func (f *fakeDesk) readMode(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	positions := f.server.Positions(ctx)
+	mode, told, unknown := positions.Mode, positions.SentAt, positions.Err
+	if positions.Err != nil {
+		told = time.Now()
+		mode, unknown = f.server.Mode(ctx)
+	}
+	f.update(func(next *desk.Snapshot) {
+		if unknown == nil {
+			if next.Server.Mode != mode {
+				next.Server.Mode = mode
+				next.Server.ModeChanges++
+				if f.mode != mode {
+					next.Orders, next.GTTs = desk.Orders{}, desk.GTTs{}
+				}
+				f.mode = mode
+			}
+			f.told, next.Server.ModeAt, next.Server.Reach = told, told, desk.Up
+		}
+		if positions.Err == nil {
+			next.Positions = desk.Positions{Read: desk.Read{At: positions.At, SentAt: positions.SentAt}, Mode: positions.Mode}
+			for _, row := range positions.Rows {
+				next.Positions.Rows = append(next.Positions.Rows, desk.Position{Position: row, Instrument: next.Instruments[row.Ref]})
+			}
+		}
+	})
+}
+
+func (f *fakeDesk) readBooks(ctx context.Context) {
+	f.mu.Lock()
+	blind := f.blind
+	f.mu.Unlock()
+	if blind {
+		return
+	}
+	orders, standing := f.server.OrderRows(ctx), f.server.GTTs(ctx)
+	strategies, listed := f.server.Strategies(ctx)
+	f.update(func(next *desk.Snapshot) {
+		if orders.Err == nil && (f.mode == trade.ModeUnknown || orders.Mode == f.mode) {
+			next.Orders = desk.Orders{Read: desk.Read{At: orders.At, SentAt: orders.SentAt}, Mode: orders.Mode, Rows: orders.Rows}
+		}
+		if standing.Err == nil && (f.mode == trade.ModeUnknown || standing.Mode == f.mode) {
+			next.GTTs = desk.GTTs{Read: desk.Read{At: standing.At, SentAt: standing.SentAt}, Mode: standing.Mode, Rows: standing.Rows}
+		}
+		if listed == nil {
+			next.Strategies = desk.Strategies{Read: desk.Read{At: time.Now(), SentAt: time.Now()}, Rows: strategies}
+		}
+	})
 }
 
 func (f *fakeDesk) Snapshot() *desk.Snapshot {
@@ -127,7 +178,10 @@ func (j *memoryJournal) Load() ([]Entry, error) {
 }
 
 func (j *memoryJournal) Save(entries []Entry) error {
-	time.Sleep(j.slow)
+	j.mu.Lock()
+	slow := j.slow
+	j.mu.Unlock()
+	time.Sleep(slow)
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.writes++
@@ -355,7 +409,8 @@ func TestConfirmRefuses(t *testing.T) {
 		}, want: ErrModeChanged},
 		"when the mode is old news": {request: market130(), before: func(b *bench, _ uint64) {
 			b.server.Refuse("/positionbook", 500, "no")
-			b.wait(ModeTime + time.Second)
+			b.server.Refuse("/analyzer", 500, "no")
+			b.wait(ModeTime + 500*time.Millisecond)
 		}, want: ErrModeUnknown},
 		"when the mode is not known": {request: market130(), before: func(b *bench, _ uint64) {
 			b.desk.show(func(s *desk.Snapshot) { s.Server.Mode = trade.ModeUnknown; s.Server.ModeChanges++ })

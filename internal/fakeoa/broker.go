@@ -70,6 +70,7 @@ type order struct {
 	filled    decimal.Decimal
 	value     decimal.Decimal // filled times price
 	at        time.Time
+	endedAt   time.Time
 	plan      Plan
 	held      []func() // updates kept back until the final one is out
 	cancelled bool     // a cancel was accepted and is on its way
@@ -302,7 +303,7 @@ func (s *Server) fill(a *account, o *order, quantity decimal.Decimal) bool {
 }
 
 func (s *Server) end(a *account, o *order, status, reason string) {
-	o.status, o.reason = status, reason
+	o.status, o.reason, o.endedAt = status, reason, time.Now()
 	s.push(a, o)
 }
 
@@ -401,6 +402,7 @@ type Order struct {
 	trade.Order
 	Strategy string
 	PlacedAt time.Time
+	EndedAt  time.Time
 }
 
 // Orders returns every order of one mode, the oldest first.
@@ -415,7 +417,7 @@ func (s *Server) Orders(mode trade.Mode) []Order {
 				Status: trade.ParseOrderStatus(o.status), StatusText: o.status, Quantity: o.quantity,
 				Filled: decimal.NewNullDecimal(o.filled), AveragePrice: o.average(), Trigger: o.trigger, Reason: o.reason,
 			},
-			Strategy: o.strategy, PlacedAt: o.at,
+			Strategy: o.strategy, PlacedAt: o.at, EndedAt: o.endedAt,
 		})
 	}
 	return out

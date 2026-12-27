@@ -248,14 +248,15 @@ func openTerminal(cmd *cobra.Command, signals context.Context, stopSignals func(
 	if err != nil {
 		log.Error("the screen ended", "error", err)
 	}
+	leftAt := time.Now()
 	if left.Scalper {
 		between.begin()
 		left.release = context.AfterFunc(signals, func() { between.close(); stopSignals() })
 	} else {
 		stopSignals() // from here on Ctrl+C ends the program at once
 	}
-	if tickets.Snapshot().Waiting() && !left.Scalper {
-		fmt.Fprintln(cmd.ErrOrStderr(), "Waiting for the answer to an order. Ctrl+C ends this; the next start looks for the order again.")
+	if state := tickets.Snapshot(); state.Waiting() && !left.Scalper {
+		fmt.Fprintln(cmd.ErrOrStderr(), waitingText(state))
 	}
 	switching := tickets.Snapshot().Switch.Running()
 	if switching {
@@ -270,7 +271,7 @@ func openTerminal(cmd *cobra.Command, signals context.Context, stopSignals func(
 		err = errors.Join(err, problem)
 	}
 	var words strings.Builder
-	sayOpenOrders(&words, tickets.Snapshot(), settings.Get().Private)
+	sayOpenOrders(&words, tickets.Snapshot(), settings.Get().Private, leftAt)
 	if switching {
 		sayModeSwitch(&words, tickets.Snapshot().Switch)
 	}
@@ -342,14 +343,26 @@ func (p *part) end() error {
 	return <-p.ended
 }
 
-// sayOpenOrders names the orders whose outcome is not known when the program ends.
-func sayOpenOrders(w io.Writer, s *ticket.Snapshot, private bool) {
+// sayOpenOrders names the orders whose outcome is not known when the program ends, and says
+// how a cancel all or a close all ended after the trader had left the screen, at leftAt.
+func sayOpenOrders(w io.Writer, s *ticket.Snapshot, private bool, leftAt time.Time) {
 	if private {
 		s = s.Redacted()
 	}
 	for _, r := range s.Reports {
-		if !r.State.Ended() {
-			fmt.Fprintf(w, "It is not known what became of: %s. Look at the order book at your broker. The next start looks for it again.\n", terminal.WaitingFor(r))
+		switch what := terminal.WaitingFor(r); {
+		case !r.State.Ended():
+			fmt.Fprintf(w, "It is not known what became of: %s. Look at the order book at your broker. The next start looks for it again.\n", what)
+		case r.Lines != nil && r.Result.EndedAt.After(leftAt):
+			text := strings.ToUpper(what[:1]) + what[1:] + ": " + terminal.Flat(r.Text)
+			switch {
+			case r.State == ticket.Accepted:
+			case r.Closes():
+				text += " Look at your positions and orders."
+			default:
+				text += " Look at your orders."
+			}
+			fmt.Fprintln(w, text)
 		}
 	}
 }
@@ -390,4 +403,14 @@ func openTUILog(dir string) (*os.File, error) {
 		_ = os.Rename(path, path+".old") // when this fails, the log just grows
 	}
 	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+}
+
+// waitingText says what the program still does after the screen has closed.
+func waitingText(state *ticket.Snapshot) string {
+	for _, r := range state.Reports {
+		if r.Closes() && r.Running() {
+			return "Closing the position that has begun. Its stop may be cancelled already, so Ctrl+C can leave it open without one."
+		}
+	}
+	return "Waiting for the answer to an order. Ctrl+C ends this; the next start looks for the order again."
 }

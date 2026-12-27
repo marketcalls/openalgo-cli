@@ -2,6 +2,7 @@ package ticket
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime/debug"
 	"time"
@@ -23,22 +24,37 @@ const (
 // answer is what the server said to a request of any kind.
 type answer struct {
 	trade.OrderResult
-	refused bool
-	legs    []trade.LegResult
-	run     trade.StrategyResult
+	refused   bool
+	unreached bool
+	legs      []trade.LegResult
+	run       trade.StrategyResult
 }
 
 // deliver sends a request, once, and works out what the answer means. Nothing else
-// sends anything.
+// sends anything. What got no connection was not sent.
 func (e *engine) deliver(r *sentRequest) {
 	problem := e.writeDown(r)
-	e.cfg.Pace.Order()
-	if problem == "" {
-		problem = e.lastLook(r)
-	}
-	a := answer{OrderResult: trade.OrderResult{Outcome: trade.OutcomeNotSent, Message: problem, SentAt: time.Now(), EndedAt: time.Now()}}
-	if problem == "" {
-		a = e.send(r.Request, r.Mode)
+	var a answer
+	for leaves := true; leaves; {
+		e.cfg.Pace.Order()
+		if problem == "" {
+			problem = e.lastLook(r)
+		}
+		if problem == "" {
+			if r.parent != nil {
+				e.hold(func() { r.parent.sweep.leaves(r.Request, time.Now()) })
+			}
+			a = e.send(r.Request, r.Mode)
+		} else if a.EndedAt.IsZero() {
+			a = answer{OrderResult: trade.OrderResult{Outcome: trade.OutcomeNotSent, Message: problem, SentAt: time.Now(), EndedAt: time.Now()}}
+		} else {
+			a.Message = problem // it tells more than that there was no connection
+		}
+		// Only the close of a position that has lost its stop is worth another attempt, and
+		// only when no connection was made: then nothing has reached OpenAlgo.
+		if leaves = problem == "" && a.unreached && r.bare && time.Until(r.until) > sweepEvery; leaves {
+			time.Sleep(sweepEvery)
+		}
 	}
 
 	e.mu.Lock()
@@ -52,10 +68,15 @@ func (e *engine) deliver(r *sentRequest) {
 	}
 	r.take(a, time.Now())
 	r.tell(e.view())
+	if r.parent != nil {
+		r.parent.sweep.answered(r)
+	}
 	e.publish()
 	e.mu.Unlock()
 
-	e.cfg.Desk.Refresh(topics(r.Request))
+	if r.parent == nil { // a CancelAll and a CloseAll read the books themselves
+		e.cfg.Desk.Refresh(topics(r.Request))
+	}
 	_ = e.save()
 	e.poke()
 }
@@ -65,6 +86,12 @@ func (e *engine) deliver(r *sentRequest) {
 func (e *engine) writeDown(r *sentRequest) string {
 	saved := make(chan error, 1)
 	e.work.Go(func() { saved <- e.save() })
+	patience := saveTime
+	e.hold(func() {
+		if e.slowDisk && endsRisk(r) {
+			patience = 0 // it leaves in any case, and the ones before it have waited
+		}
+	})
 	var problem string
 	select {
 	case err := <-saved:
@@ -72,8 +99,9 @@ func (e *engine) writeDown(r *sentRequest) string {
 			return ""
 		}
 		problem = savefile.Reason(err)
-	case <-time.After(saveTime):
+	case <-time.After(patience):
 		problem = "the disk did not answer within a second"
+		e.hold(func() { e.slowDisk = e.slowDisk || patience > 0 })
 	}
 	if endsRisk(r) {
 		return "" // what it ends is a greater risk than a request that this program forgets
@@ -98,14 +126,48 @@ func (e *engine) lastLook(r *sentRequest) string {
 	if split, ok := r.Request.(PlaceSplit); ok && r.closing && !e.stillFits(split, r.Result.SentAt.Add(leaveTime)) {
 		return "the position is not what these pieces were made for any more, or it could not be read"
 	}
-	if err := otherModeNow(e.cfg.Desk.Snapshot().Server, r.changes); err != nil {
+	if err := e.otherModeFor(r); err != nil {
 		return err.Error()
 	}
-	// By the clock on the wall, since the other one stands still while a computer sleeps.
-	if time.Now().Round(0).Sub(r.Result.SentAt.Round(0)) > leaveTime {
+	if now := time.Now(); r.bare && now.After(r.until) || !r.bare && passed(now, r.Result.SentAt) > leaveTime {
 		return "it could not leave within a few seconds, and the market may be somewhere else by now; review it again"
 	}
 	return ""
+}
+
+// otherModeFor returns why the mode of the server speaks against a confirmed request, or nil.
+// The close of a position whose orders were cancelled has nothing to do with what was reviewed
+// under which mode any more: it leaves as long as the server is in the mode of the run, and
+// waits when nobody knows that at this moment.
+func (e *engine) otherModeFor(r *sentRequest) (err error) {
+	if r.parent == nil {
+		return otherModeNow(e.cfg.Desk.Snapshot().Server, r.changes)
+	}
+	if !r.bare {
+		e.hold(func() { err = r.parent.sweep.otherMode(e.cfg.Desk.Snapshot().Server) })
+		return err
+	}
+	for {
+		if err = sameMode(e.cfg.Desk.Snapshot().Server, r.Mode); err == nil || errors.Is(err, ErrModeChanged) || !time.Now().Before(r.until) {
+			return err
+		}
+		time.Sleep(tick)
+	}
+}
+
+// sameMode returns why nobody can say that the server is in a mode now, or nil.
+func sameMode(server desk.Server, mode trade.Mode) error {
+	if err := otherModeNow(server, server.ModeChanges); err != nil || server.Mode == mode {
+		return err
+	}
+	return ErrModeChanged
+}
+
+// passed is how much time has passed since a moment, by the clock on the wall or by the one
+// that only runs, whichever says more. The first can be set back, and the second stands still
+// while the computer sleeps.
+func passed(now, since time.Time) time.Duration {
+	return max(now.Round(0).Sub(since.Round(0)), now.Sub(since))
 }
 
 // stillFits reads the position directly before it is closed in pieces. These are plain
@@ -157,7 +219,9 @@ func (e *engine) send(request Request, mode trade.Mode) (a answer) {
 			a = answer{OrderResult: trade.OrderResult{Message: "this program failed while it sent the request", SentAt: began, EndedAt: time.Now()}}
 		}
 	}()
-	one := func(r trade.SentResult) answer { return answer{OrderResult: r.OrderResult, refused: r.Refused} }
+	one := func(r trade.SentResult) answer {
+		return answer{OrderResult: r.OrderResult, refused: r.Refused, unreached: r.Unreached}
+	}
 	group := func(r trade.GroupResult) answer { return answer{OrderResult: r.OrderResult, legs: r.Legs} }
 	run := func(r trade.StrategyResult) answer { return answer{OrderResult: r.OrderResult, run: r} }
 	ctx, server := context.Background(), e.cfg.Server

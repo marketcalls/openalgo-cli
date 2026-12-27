@@ -173,7 +173,7 @@ func (c *Client) sendOrder(ctx context.Context, path, idField string, body map[s
 	body["strategy"] = c.strategy
 	result, reply := c.post(ctx, orderTimeout, path, body)
 	if reply == nil {
-		return SentResult{OrderResult: result}, nil
+		return SentResult{OrderResult: result, Unreached: result.Outcome == OutcomeNotSent}, nil
 	}
 	reply.orderID, reply.namesOrder = field(reply.fields, idField)
 	result.Outcome = reply.outcomeOfTicket(asked)
@@ -186,7 +186,7 @@ func (c *Client) sendOrder(ctx context.Context, path, idField string, body map[s
 	if result.Message == "" {
 		result.Message = reply.explain(result.Outcome)
 	}
-	return SentResult{result, result.Outcome == OutcomeUnknown && reply.gaveReason()}, reply
+	return SentResult{OrderResult: result, Refused: result.Outcome == OutcomeUnknown && reply.gaveReason()}, reply
 }
 
 // ticketRefusals are the errors like refusals that only the calls in these files

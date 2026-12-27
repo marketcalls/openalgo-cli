@@ -43,6 +43,10 @@ type situation struct {
 	// lagging names an order that has ended although the position book does not show
 	// it, even after a long time.
 	lagging string
+	// sweep and unread are for a CancelAll or a CloseAll: what is known about its list, and
+	// the books that did not come in time.
+	sweep  sweepList
+	unread []bookName
 }
 
 // warner collects the warnings of one review.
@@ -87,6 +91,10 @@ func warnings(request Request, s situation) []Warning {
 		w.order(r.Order, r.Was.ID)
 		w.changing(r)
 		w.warn(WarnDisclosed, LevelNote, "The order book does not say whether a part of the order was hidden. After the change all of it is shown to the market.")
+	case CancelAll:
+		w.cancellingAll(r)
+	case CloseAll:
+		w.closingAll(r)
 	case Close:
 		w.closing(r)
 	case PlaceBasket:
@@ -111,7 +119,7 @@ func warnings(request Request, s situation) []Warning {
 	}
 	w.costs(request)
 	switch request.(type) {
-	case Place, Close, PlaceBasket, PlaceSplit, PlaceGTT:
+	case Place, Close, CloseAll, PlaceBasket, PlaceSplit, PlaceGTT:
 		if s.approval {
 			w.warn(WarnApproval, LevelMustAccept, "An earlier request from here was not placed at once, so expect the same for this one. %s", textQueued)
 		}
@@ -316,12 +324,10 @@ func (w *warner) start(r StartStrategy) {
 func (w *warner) closing(r Close) {
 	ref, key := r.Position.Ref, market.NewKey(r.Position.Ref, r.Position.Product)
 	w.market(ref)
-	in, exchange := w.desk.Instruments[ref], market.Lookup(ref.Exchange)
-	_, dated := market.ParseContract(ref.Symbol)
-	switch {
+	switch in := w.desk.Instruments[ref]; {
 	case in.Kind == market.KindSpot:
 		w.warn(WarnSellAll, LevelMustAccept, "This sells your whole free balance of %s, also what you held before.", cmp.Or(in.Underlying, ref.Symbol))
-	case in.Kind == market.KindUnknown && exchange.Kind == market.ExchangeCrypto && !dated:
+	case isCoin(w.desk, ref):
 		w.warn(WarnSellAll, LevelMustAccept, "The details of %s are not known. If it is a coin, this sells your whole free balance of it, also what you held before.", ref.Symbol)
 	}
 	if w.lagging != "" {

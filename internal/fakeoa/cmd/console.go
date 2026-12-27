@@ -37,6 +37,7 @@ const help = `NAME is any part of a symbol; the first instrument that has it cou
   feed drop [CODE]             close the price feed, such as with 1012
   feed ok|silent|refuse|broker the state of the price feed
   unreachable on|off           answer nothing any more, and close the price feed
+  hang on|off                  take every request and never answer it
   quit`
 
 // console carries out the commands that are typed in.
@@ -105,6 +106,7 @@ func (c *console) toggle(command, value string) string {
 		"empty":      func() { c.server.Behave(func(b *fakeoa.Behavior) { b.EmptyBook = on }) },
 		"flat-error": func() { c.server.Behave(func(b *fakeoa.Behavior) { b.FlatIsError = on }) },
 		"updates":    func() { c.server.Behave(func(b *fakeoa.Behavior) { b.Updates = fakeoa.Updates{Off: !on} }) },
+		"hang":       func() { c.server.Behave(func(b *fakeoa.Behavior) { b.Hangs = on }) },
 		"unreachable": func() {
 			c.server.Behave(func(b *fakeoa.Behavior) { b.Unreachable = on })
 			c.server.DropFeed(0)

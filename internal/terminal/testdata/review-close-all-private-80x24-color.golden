@@ -1,0 +1,20 @@
+[1;38;2;26;18;0;48;2;245;165;36m LIVE   real orders with real money                                       [m
+                                                                          
+[1mClose 2 of 3 positions at the market?[m                                     
+                                                                          
+ 1 [1mCLOSE[m  [1mABC[m                                                             
+[1m          at the market, whatever its size is then. Last 1,500.00[m         
+          NSE   MIS                                                       
+ 2 [1mCLOSE[m  [1mNIFTY29DEC2624500PE[m                                             
+[1m          at the market, whatever its size is then. Last 88.00[m            
+          NFO   NRML                                                      
+          first cancel SELL ***, SL-M, trigger 75.00                      
+[38;2;162;168;179mOpenAlgo reads each position itself and sends its opposite.[m               
+                                                                          
+[38;2;225;169;86mThis one stays as it is:[m                                                  
+   [1mGOLDM05FEB27FUT[m   MCX   NRML   ***                                     
+[38;2;225;169;86m          the market is closed[m                                            
+                                                                          
+[38;2;225;169;86m! 1 position has open orders of its own. They are cancelled first, so for[m 
+[38;2;225;169;86m  a few seconds it has no stop. If its close then fails, it stays open[m    
+[38;2;225;169;86mScroll down first, there is more to read[m     [1;38;2;140;180;253mesc[m go back[38;2;225;169;86m1 more lines: down[m

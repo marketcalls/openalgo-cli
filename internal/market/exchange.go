@@ -257,6 +257,14 @@ func NewKey(ref Ref, product Product) Key {
 	return Key{Exchange: ref.Exchange, Symbol: ref.Symbol, Product: product}
 }
 
+// SoldFromHoldings reports whether a position is a sale of shares that were held before.
+// Where the products are kept apart, a delivery product below zero can be nothing else, and
+// closing it would buy the shares back.
+func SoldFromHoldings(ref Ref, product Product, quantity decimal.Decimal) bool {
+	exchange := Lookup(ref.Exchange)
+	return product == ProductCNC && quantity.IsNegative() && exchange.Kind == ExchangeEquity && !exchange.ProductIgnored
+}
+
 // Ref returns the instrument the position is in.
 func (k Key) Ref() Ref { return Ref{Exchange: k.Exchange, Symbol: k.Symbol} }
 

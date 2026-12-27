@@ -142,7 +142,7 @@ An order is sent only from the review, with Enter:
 Know this before you trade in it:
 
 - **No stops run in it.** A position has no stop unless you send one yourself: an `SL` or `SL-M` order, or a good-till-triggered order. Stops of the scalper run only while the scalper is open.
-- **No key closes every position or cancels every order.** You do it one at a time, each after a review.
+- **`X` in Orders cancels all open orders, and `C` in Positions closes all positions,** those of other programs too. Each has one review that lists everything first. Closing all cancels the orders on each position before it closes it, so a position has no stop for a few seconds. It is called closed when the position book shows it. If its close fails, or something is left open without its stop, the terminal raises an alarm that names it.
 - **Only one window on a computer trades an account,** and the scalper counts too. A second window only watches. The [reference](docs/openalgo-cli.md#know-before-you-trade) says what this does not cover.
 - **In Semi-Auto mode nothing is placed at once.** Orders wait for your approval in OpenAlgo. They then run in the mode the server is in at that moment, live included. A strategy run started as live is the exception: it sends real orders at once.
 - **Alerts ring only while the terminal is open,** and not while the scalper is open in its place. They never send an order.

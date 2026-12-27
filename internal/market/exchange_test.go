@@ -3,6 +3,8 @@ package market
 import (
 	"testing"
 	"time"
+
+	"github.com/shopspring/decimal"
 )
 
 func TestLookupKnownExchanges(t *testing.T) {
@@ -216,6 +218,28 @@ func TestParseInterval(t *testing.T) {
 		}
 		if ok && got.Code != tt.code {
 			t.Errorf("ParseInterval(%q).Code = %q", tt.code, got.Code)
+		}
+	}
+}
+
+func TestSoldFromHoldings(t *testing.T) {
+	for _, tt := range []struct {
+		exchange string
+		product  Product
+		quantity string
+		want     bool
+	}{
+		{"NSE", ProductCNC, "-5", true},
+		{"BSE", ProductCNC, "-1", true},
+		{"NSE", ProductCNC, "5", false},
+		{"NSE", ProductCNC, "0", false},
+		{"NSE", ProductMIS, "-5", false},
+		{"NFO", ProductNRML, "-65", false},
+		{"CRYPTO", ProductCNC, "-1", false}, // the product says nothing there
+		{"XNYS", ProductCNC, "-5", false},
+	} {
+		if got := SoldFromHoldings(Ref{Exchange: tt.exchange, Symbol: "ABC"}, tt.product, decimal.RequireFromString(tt.quantity)); got != tt.want {
+			t.Errorf("%s %s %s: %t", tt.exchange, tt.product, tt.quantity, got)
 		}
 	}
 }

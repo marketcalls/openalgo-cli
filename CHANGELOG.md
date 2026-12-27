@@ -4,6 +4,14 @@ All notable changes to the OpenAlgo CLI. This is a 0.x version: commands, flags 
 
 ## Unreleased
 
+### Added
+
+- **The terminal can cancel all open orders at once.** `X` in the Orders pane lists them, up to 50 and those of other programs too, and Enter cancels them one after the other, with one request for each. Enter works only after 1.5 seconds and once you have seen the whole list. When stops of open positions are in it, the review names them and needs `y`.
+- **The terminal can close all positions at once.** `C` in the Positions pane lists them, up to 25 and those of other programs too, with the orders on each. For one position after the other, Enter cancels its orders, the stop last and only when the others are gone, waits until they have ended, and closes it at the market. A position that cannot be closed safely together with others stays as it is, and the review says why. What has not begun 90 seconds after Enter is not sent.
+- **A position is only called closed when the position book shows it.** Until then the line is being checked, and what is still open after its close is named with its size.
+- **A position that is left without its stop is an alarm.** If the orders on a position were cancelled and its close then fails, or nobody knows whether the stop is still there, the first notice on the screen names it until you dismiss it. An outage of OpenAlgo right after the cancel does not keep the close back: it leaves when the server answers again in the same mode, for at most 30 seconds.
+- **"Sent from here" says what became of each order and each position:** cancelled, closed, filled before, still open, not sent or unknown. `x` there sends nothing more. After a restart nothing goes on by itself.
+
 ### Changed
 
 - **The option chain shows how many strikes it has, and how to change that.** Its title says `10 each side`, and the line of keys names `[ ] strikes`. From 5 to 50 on each side they change by 5, and one more `]` shows every strike of the expiry.

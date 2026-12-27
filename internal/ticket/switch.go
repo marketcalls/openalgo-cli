@@ -89,7 +89,7 @@ func (s *Snapshot) SwitchRefused(server desk.Server, now time.Time) error {
 		return ErrSwitchUnknown
 	case !recent(server.ModeAt, now):
 		return ErrSwitchOld
-	case slices.ContainsFunc(s.Reports, func(r Report) bool { return r.State == Sending }):
+	case slices.ContainsFunc(s.Reports, func(r Report) bool { return r.State == Sending || r.Running() }):
 		return ErrSwitchSending
 	}
 	return nil
