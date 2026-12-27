@@ -374,3 +374,143 @@ func TestLossOfAPerpetual(t *testing.T) {
 	held := b.server.account().held(perp)
 	check(held.Mul(dec("1000.1")).Mul(dec("0.001")).String(), 0) // the bid, where its stop looks
 }
+
+// Prices read from the order book are rounded to two decimals. In a contract with a smaller
+// tick they are useless, also for the loss: the quote at the fill counts then.
+func TestLossWithASmallTick(t *testing.T) {
+	for name, push := range map[string]bool{"with order updates": true, "without them": false} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, with(func(b *bench) {
+				b.server.setPrice(tiny, dec("0.1249"))
+				b.server.rounds, b.server.pointValue = true, dec("1")
+				b.server.fates = func(string) fate { return fate{noPush: !push} }
+				b.cfg.Start = Start{Symbol: tiny.Symbol, Exchange: tiny.Exchange, Lots: 10, Protection: ptr(protection("20%", "", ""))}
+			}))
+			b.wait(1)
+			b.send(SetLimit{Mode: trade.ModeLive, Amount: dec("0.05"), Currency: b.limit().Currency})
+			b.turnOn()
+			b.press(tiny, trade.Buy)
+			b.wait(3)
+			b.price(tiny, "0.1152")
+			b.wait(12)
+			b.wantLimit(LimitLocked)
+			b.close(tiny)
+			b.wait(5)
+			if loss := b.limit().Loss; loss.Decimal.LessThan(dec("0.09")) || loss.Decimal.GreaterThan(dec("0.11")) {
+				b.fail("the loss is %s", loss.Decimal)
+			}
+			b.wantNothingBroken()
+		})
+	}
+}
+
+// What a cancelled limit entry turns out to have filled counts from its fill price, and not
+// from the price at which it was noticed.
+func TestLossOfAPartThatAppearsLate(t *testing.T) {
+	for name, noPrice := range map[string]bool{"the trade book names the price": false, "only the position book does": true} {
+		t.Run(name, func(t *testing.T) {
+			b := newLossBench(t)
+			b.server.noFlatRows, b.server.lateTrades = true, secs(15)
+			b.limits("2%")
+			b.send(ChangeLots{By: 1})
+			b.turnOn()
+			b.limited("400")
+			b.next(fate{parts: []float64{0.5}, bookLag: secs(15), noFilled: true, zeroFilled: true, noPush: true, noPrice: noPrice})
+			b.buy()
+			b.wait(8)
+			b.wantTold(1, "as far as the books show")
+			b.price(call, "93")
+			b.until("it is there and the loss is counted", func() bool { return b.limit().State == LimitChecking })
+			b.wantHeld(call, 65)
+			b.wait(12)
+			b.wantLimit(LimitLocked)
+			if loss := b.limit().Loss.Decimal; !loss.Equal(dec("458.25")) {
+				b.fail("the loss is %s, and the entry %s", loss, b.contract(call).entry)
+			}
+		})
+	}
+}
+
+// The same for a coin, whose fill only the wallet shows.
+func TestLossOfCoinsThatAppearLate(t *testing.T) {
+	b := newBench(t, withStart(Start{Symbol: coin.Symbol, Exchange: coin.Exchange, Product: market.ProductNRML, Lots: 10, Protection: ptr(protection("40%", "", ""))}))
+	b.server.wallet[coin] = dec("1")
+	b.limits("2%")
+	b.turnOn()
+	b.wait(4)
+	b.limited("100")
+	b.server.lateWallet, b.server.lateTrades = secs(20), secs(20)
+	b.next(fate{parts: []float64{0.5}, noFilled: true, zeroFilled: true, noPush: true})
+	b.press(coin, trade.Buy)
+	b.wait(3)
+	b.price(coin, "4600000")
+	b.wait(45)
+	b.wantLimit(LimitLocked)
+	if loss := b.limit().Loss.Decimal; loss.LessThan(dec("199")) || loss.GreaterThan(dec("201")) {
+		b.fail("the loss is %s", loss)
+	}
+}
+
+// The answer to an entry is lost and no order book can be read for a while, or no trade book
+// ever. The average in the position book is the price of the order then, on the screen and in
+// the count.
+func TestLossWithThePriceOfThePositionBook(t *testing.T) {
+	t.Run("the order was not found", func(t *testing.T) {
+		b := newLossBench(t)
+		b.turnOn()
+		b.limited("400")
+		b.server.noOrders = true
+		b.next(fate{unknown: true, noPush: true, fillsAt: secs(0.01)})
+		b.buy()
+		b.wait(1)
+		b.price(call, "93")
+		b.wait(12)
+		b.server.noOrders = false
+		b.wait(20)
+		b.wantLimit(LimitLocked)
+		if loss := b.limit().Loss.Decimal; !loss.Equal(dec("455")) {
+			b.fail("the loss is %s, and the entry %s", loss, b.contract(call).entry)
+		}
+	})
+	t.Run("no trades", func(t *testing.T) {
+		b := newLossBench(t)
+		b.limits("2%")
+		b.send(ChangeLots{By: 1})
+		b.turnOn()
+		b.limited("400")
+		b.server.badTrades = true
+		b.next(fate{parts: []float64{0.5}, noPush: true})
+		b.buy()
+		b.wait(1)
+		b.price(call, "93")
+		b.wait(20)
+		b.wantLimit(LimitLocked)
+		if loss := b.limit().Loss.Decimal; !loss.Equal(dec("458.25")) {
+			b.fail("the loss is %s, and the entry %s", loss, b.contract(call).entry)
+		}
+	})
+}
+
+// The answer to a close is lost, and the order book that names it is slow. The price has
+// fallen by then, but the close had filled before. That must not end the day.
+func TestLossOfACloseThatIsNamedLater(t *testing.T) {
+	for _, slow := range []float64{0, 2, 4} {
+		b := newLossBench(t)
+		b.hold()
+		b.limited("400")
+		b.server.slowOrders = secs(slow)
+		b.next(fate{unknown: true, noPush: true, fillsAt: secs(0.01)})
+		b.close(call)
+		b.wait(0.2)
+		b.price(call, "93")
+		b.wait(1)
+		if why := b.core.limitWhy(); b.limit().State == LimitChecking && why == "" {
+			b.fail("an entry could leave while it is checked")
+		}
+		b.wait(24)
+		b.wantLimit(LimitCounting)
+		if loss := b.limit().Loss; !loss.Valid || !loss.Decimal.IsZero() {
+			b.fail("the loss is %+v", loss)
+		}
+	}
+}

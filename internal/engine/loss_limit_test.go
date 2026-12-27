@@ -353,6 +353,20 @@ func TestLossLimitOfTheNextDay(t *testing.T) {
 	b.turnOn()
 }
 
+// The program runs on into the next day: the reason why scalping is off is not one of today.
+func TestLossLimitOverMidnight(t *testing.T) {
+	b := newLossBench(t)
+	b.now = time.Date(2026, 12, 24, 23, 58, 0, 0, ist)
+	b.wait(30)
+	b.lockedOut()
+	b.close(call)
+	b.wait(120)
+	b.wantLimit(LimitCounting)
+	if off := b.snapshot().Activation; off.Blocked != "" || off.OffText != "the loss limit was reached the day before" {
+		b.fail("scalping is off: %+v", off)
+	}
+}
+
 // Without the market hours nobody knows whether a session goes on after midnight. The day
 // ends two minutes later then.
 func TestLossLimitWhenTheHoursAreNotKnown(t *testing.T) {
@@ -404,8 +418,14 @@ func TestLossLimitWhenTheClockIsSetBack(t *testing.T) {
 	b.boot()
 	b.wait(10)
 	b.wantLimit(LimitLocked)
-	b.wait(150)
+	b.wait(clockWait.Seconds() + 5)
 	b.wantLimit(LimitLocked)
+	if date := b.core.days[trade.ModeLive].date; date.String() != "2026-12-23" {
+		b.fail("the day is still %s", date)
+	}
+	b.now = b.now.Add(24 * time.Hour)
+	b.wait(150)
+	b.wantLimit(LimitCounting)
 }
 
 // ---------------------------------------------------------------------------
@@ -709,4 +729,87 @@ func TestLossLimitWhenTheFeedReturns(t *testing.T) {
 	b.step(func() { b.core.connection(stream.State{Status: stream.Connected}) })
 	b.wait(12)
 	b.wantLimit(LimitCounting)
+}
+
+// Keys that only make the position smaller still count when they wait for the position book
+// at the moment of the lock. What would open something does not.
+func TestLossLimitKeepsThePressesThatReduce(t *testing.T) {
+	for name, test := range map[string]struct {
+		press func(*bench)
+		left  float64
+	}{
+		"half":           {func(b *bench) { b.half(call) }, 65},
+		"opposite arrow": {func(b *bench) { b.press(call, trade.Sell) }, 0},
+		"reverse":        {func(b *bench) { b.reverse(call) }, 0},
+		"same arrow":     {func(b *bench) { b.press(call, trade.Buy) }, 130},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for before := 0.0; before < 1.5; before += 0.1 {
+				b := newLossBench(t, with(func(b *bench) { b.cfg.Start.Lots = 2 }))
+				b.hold()
+				b.limited("500")
+				b.server.slowBook = secs(0.5)
+				b.price(call, "91")
+				b.wait(10.05 - before)
+				if b.limit().State == LimitLocked {
+					continue
+				}
+				test.press(b)
+				b.wait(8)
+				b.wantLimit(LimitLocked)
+				b.wantHeld(call, test.left)
+			}
+		})
+	}
+}
+
+// The count breaks while the limit is reached. What is saved keeps the limit and the lock, and
+// no entry is possible.
+func TestTheLockOutlivesABrokenCount(t *testing.T) {
+	b := newLossBench(t)
+	b.lockedOut()
+	b.core.days[trade.ModeLive].rows = append(b.core.days[trade.ModeLive].rows, nil)
+	var saved *store.Day
+	b.core.step(b.now, "a test", func() { saved = b.core.savedDay(trade.ModeLive) })
+	b.core.out, b.core.fault = effects{}, ""
+	b.dead = true
+	if saved == nil || saved.Limit == nil || saved.Limit.LockedAt.IsZero() || !saved.Limit.Amount.Equal(dec("500")) || saved.Date.String() != "2026-12-24" {
+		b.fail("saved is %+v", saved)
+	}
+	if b.core.limitWhy() == "" {
+		b.fail("an entry is possible")
+	}
+}
+
+// The computer starts with a clock that is years behind, and puts it right a moment later. That
+// is no new day.
+func TestLossLimitWhenTheClockIsWrongForAMoment(t *testing.T) {
+	for _, behind := range []time.Duration{24 * time.Hour, 5 * 365 * 24 * time.Hour} {
+		b := newLossBench(t)
+		b.lockedOut()
+		b.close(call)
+		b.wait(3)
+		right := b.now
+		b.kill()
+		b.now = right.Add(-behind)
+		b.diskFree = b.now
+		b.boot()
+		b.wait(5)
+		b.wantLimit(LimitLocked)
+		b.kill()
+		b.now = right.Add(20 * time.Second)
+		b.boot()
+		b.wait(150)
+		b.wantLimit(LimitLocked)
+	}
+}
+
+// While it is checked whether the server has changed its mode, the limit stays on the screen.
+func TestTheLimitIsShownWhileTheModeIsInDoubt(t *testing.T) {
+	b := newLossBench(t)
+	b.lockedOut()
+	b.core.suspect = true
+	if l := b.limit(); l.State != LimitLocked || !l.Amount.Equal(dec("500")) || l.Currency == "" {
+		b.fail("the limit is %+v", l)
+	}
 }

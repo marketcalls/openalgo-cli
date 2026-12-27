@@ -44,6 +44,8 @@ type press struct {
 	freeing bool
 	// clearing means the same of a limit entry, and what that has filled has to be known.
 	clearing bool
+	// kept means that the loss limit has turned scalping off since. It can still close.
+	kept bool
 }
 
 func (p *press) String() string {
@@ -242,6 +244,13 @@ func (c *core) discard(a *contract, why string) {
 	}
 }
 
+// keepPresses lets the presses that wait act although scalping is off.
+func (a *contract) keepPresses() {
+	for _, p := range a.waiting {
+		p.kept = true
+	}
+}
+
 func plural(n int, one, many string) string {
 	if n == 1 {
 		return one
@@ -264,7 +273,7 @@ func (c *core) consider(a *contract, p *press) (result verdict, why string) {
 			return pressRefused, "the answer to the limit order before it has not come yet"
 		}
 		return pressRefused, "it waited too long, press again"
-	case p.needsScalping() && !c.on:
+	case p.needsScalping() && !c.on && !p.kept:
 		return pressRefused, "scalping is off"
 	case c.frozen(a) || !a.hold.IsZero() && !p.freeing:
 		return pressRefused, "the server is being checked"

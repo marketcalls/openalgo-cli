@@ -25,10 +25,15 @@ const (
 	// hoursWait is how long a new day waits for the market hours. Without them a session
 	// across midnight would look over at midnight.
 	hoursWait = 2 * time.Minute
+	// clockWait is how long a clock that says an earlier day than the count may be wrong. A
+	// computer often starts with a wrong one and puts it right a moment later.
+	clockWait = 10 * time.Minute
 	// valueWait is how long the value of a point may take to be reported with a position.
 	valueWait = 10 * time.Second
 	// priceLate is how long a loss waits for a price that the trade book can still name.
 	priceLate = 5 * time.Second
+	// nameLate is the same for an order whose answer was lost, until the order book names it.
+	nameLate = 10 * time.Second
 )
 
 // tally is one trading day in one mode, and the loss limit on it.
@@ -37,6 +42,7 @@ type tally struct {
 	clock string // the exchange whose date it is, or "" before anything was traded
 	until time.Time
 	due   time.Time // since when the next day seems to have begun, or zero
+	early time.Time // since when the clock says a day before this one, or zero
 	rows  []*tallyRow
 	limit *lossLimit
 	// failed is true when the count itself broke, so that the loss is not known.
@@ -52,6 +58,7 @@ type tallyRow struct {
 	value    decimal.Decimal // the money of a point, or zero while not known
 	currency string
 	rough    bool      // a price in cash is no fill price
+	coarse   bool      // prices read by REST are of no use, because they are rounded
 	since    time.Time // when the row was made
 	bookings []*booking
 	// over is what closes have filled beyond what was known to be open here, while an entry
@@ -82,14 +89,14 @@ type departed struct {
 
 // at returns the price of a booking and whether it is only near the true one. It is zero
 // while nobody has named any.
-func (b *booking) at() (price decimal.Decimal, rough bool) {
+func (r *tallyRow) at(b *booking) (price decimal.Decimal, rough bool) {
 	switch o := b.order; {
 	case b.price.IsPositive():
 		return b.price, true
 	case o == nil:
 	case o.average.IsPositive():
 		return o.average, false
-	case o.rough.IsPositive():
+	case o.rough.IsPositive() && !r.coarse:
 		return o.rough, true
 	default:
 		return o.quote, true
@@ -103,7 +110,7 @@ func (r *tallyRow) ref() market.Ref { return r.key.Ref() }
 func (r *tallyRow) paid() (cash decimal.Decimal, rough, known bool) {
 	cash, rough, known = r.cash, r.rough || !r.away.quantity.IsZero(), true
 	for _, b := range r.bookings {
-		price, near := b.at()
+		price, near := r.at(b)
 		if !price.IsPositive() {
 			return cash, true, false
 		}
@@ -167,6 +174,7 @@ func (c *core) learnValue(r *tallyRow, a *contract) {
 	if value, known := a.in.PointValue(); known == market.Yes {
 		r.value = value
 	}
+	r.coarse = a.coarse()
 }
 
 // bookFill counts a change of what is open here that an order has made, at the price of that
@@ -198,6 +206,15 @@ func (r *tallyRow) book(o *order, quantity decimal.Decimal) {
 		}
 	}
 	r.bookings = append(r.bookings, &booking{order: o, quantity: quantity})
+}
+
+// namePrice looks for the fill price of an order that got its id only now.
+func (c *core) namePrice(o *order) {
+	c.counting(o.mode, func(t *tally) {
+		if a := c.find(o.mode, o.key); a != nil && t.limit != nil {
+			c.wantPrice(a, o)
+		}
+	})
 }
 
 // wantPrice looks for the fill price of an order in the trade book. For an entry that is
@@ -296,7 +313,7 @@ func (c *core) reviewRow(mode trade.Mode, t *tally, r *tallyRow, a *contract) {
 			c.saveSoon(mode)
 			return true
 		}
-		now, rough := b.at()
+		now, rough := r.at(b)
 		if !now.Equal(b.told) {
 			b.told = now
 			c.saveSoon(mode)
@@ -347,14 +364,24 @@ func (c *core) turnDay(mode trade.Mode, t *tally) {
 		return
 	}
 	day, until := market.DayOf(c.sessions, t.clock, c.now)
+	if !day.Before(t.date) {
+		t.early = time.Time{}
+	}
 	switch {
 	case day == t.date:
 		t.until, t.due = until, time.Time{}
 		return
 	case day.Before(t.date):
-		// The clock was set back. What was counted stays, and so does a lock.
-		t.date, t.until, t.due = day, until, time.Time{}
-		c.save(mode)
+		// The clock was set back, or is about to be put right: then this is no new day. What
+		// was counted stays in both cases, and so does a lock.
+		if t.early.IsZero() || c.now.Before(t.early) {
+			t.early = c.now
+		}
+		t.until, t.due = until, time.Time{}
+		if c.now.Sub(t.early) >= clockWait {
+			t.date = day
+			c.save(mode)
+		}
 		return
 	case t.due.IsZero():
 		t.due = c.now
@@ -430,7 +457,7 @@ func (c *core) dayToSave(mode trade.Mode, t *tally) *store.Day {
 			Mark: r.mark, MarkAt: r.markAt, Approximate: r.rough || !r.away.quantity.IsZero(),
 		}
 		for _, b := range r.bookings {
-			price, rough := b.at()
+			price, rough := r.at(b)
 			if !price.IsPositive() || a != nil && slices.Contains(a.booked, b.order) {
 				saved.Net = saved.Net.Sub(b.quantity) // without a price it is booked again at the first one
 				continue

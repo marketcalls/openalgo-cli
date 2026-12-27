@@ -755,6 +755,7 @@ type simServer struct {
 	refuses    bool                   // the key is wrong, or the broker login has ended
 	emptyBook  bool                   // the position book is empty without an error
 	noFlatRows bool                   // a closed position disappears from the book
+	rounds     bool                   // the order book rounds averages to two decimals, as a real server does
 	badBook    bool                   // position reads fail
 	badTrades  bool                   // trade book reads fail
 	hidden     time.Time              // until then the position book and the trade book are empty
@@ -770,7 +771,7 @@ type simServer struct {
 	silent     map[market.Ref]bool       // no ticks for these
 	quotes     map[market.Ref][]simQuote // the prices of the last seconds
 	lateWallet time.Duration             // how much later the wallet shows what was bought or sold
-	pointValue decimal.Decimal           // what the position book says a point of the perpetual is worth
+	pointValue decimal.Decimal           // what the position book says a point of a perpetual is worth
 	fee        decimal.Decimal           // the share of every coin bought that the broker keeps
 	lateTrades time.Duration             // how much later the trade book lists a trade
 	slowTrades time.Duration             // more for the answer with the trade book
@@ -1021,7 +1022,7 @@ func (s *simServer) Positions(context.Context) trade.PositionBook {
 		if !quantity.IsZero() {
 			row.AveragePrice = s.average(key).Round(2)
 		}
-		if key.Ref() == perp {
+		if key.Ref() == perp || key.Ref() == tiny {
 			row.Multiplier = s.pointValue
 		}
 		book.Rows = append(book.Rows, row)
@@ -1067,6 +1068,9 @@ func (s *simServer) row(o *simOrder) trade.Order {
 		row.AveragePrice = decimal.Zero // the server only has it for a complete order
 	}
 	row.Limit = o.fate.limit.Round(2)
+	if s.rounds {
+		row.AveragePrice = row.AveragePrice.Round(2)
+	}
 	if s.asAverage && o.AveragePrice.IsPositive() {
 		row.Limit = o.AveragePrice.Round(2)
 	}

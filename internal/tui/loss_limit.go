@@ -21,6 +21,10 @@ import (
 const (
 	amountRoom = 12 // characters
 
+	// raiseAnswer is how long the engine has to begin the wait for a higher limit. It says
+	// why not in a message.
+	raiseAnswer = 2 * time.Second
+
 	whyWaits = "nothing has changed yet, wait until the time is over"
 )
 
@@ -37,9 +41,10 @@ type lossWindow struct {
 	// news counts what appeared to be read before Enter counts. A question that goes away,
 	// as "4" becomes 4000, is not among it: that would refuse the Enter after the last digit.
 	news int
-	// raising is true once the wait for a higher limit was asked for, and waits once the
-	// engine has begun it.
+	// raising is true once the wait for a higher limit was asked for, at raisedAt, and waits
+	// once the engine has begun it.
 	raising, waits bool
+	raisedAt       time.Time
 
 	problem string // what is wrong, or ""
 	back    popup  // the window it was opened from, or nil
@@ -104,6 +109,9 @@ func (w *lossWindow) follow(s *engine.Snapshot) {
 	case w.waits:
 		w.raising, w.waits, w.typed = false, false, false
 		w.problem = "The wait has ended before the limit was raised. Enter starts it again."
+	case s.At.Sub(w.raisedAt) > raiseAnswer:
+		w.raising, w.typed = false, false
+		w.problem = "The limit cannot be raised now. The last message says why."
 	}
 	if asks := w.asks(s); asks != w.asked {
 		if w.asked, w.yes = asks, false; asks != askNothing {
@@ -232,7 +240,7 @@ func (w *lossWindow) beginRaise(m *model, amount decimal.Decimal) {
 		w.problem = "You have lost that much today already."
 	default:
 		w.problem, w.waits = "", false
-		w.raising = m.send(engine.RaiseLimit{Mode: w.mode, Amount: amount})
+		w.raising, w.raisedAt = m.send(engine.RaiseLimit{Mode: w.mode, Amount: amount}), m.now
 	}
 }
 

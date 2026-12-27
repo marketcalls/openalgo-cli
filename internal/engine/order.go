@@ -987,6 +987,9 @@ func (c *core) guessPrice(a *contract, o *order) {
 		if l := &a.legs[i]; l.order == o && l.price.IsZero() {
 			switch average := c.bookAverage(a); {
 			case average.IsPositive() && a.settled():
+				if o.rough.IsZero() && !a.spot() && len(a.legs) == 1 && a.held().Equal(o.signedFill()) {
+					o.rough = average // the position is this order alone, so the loss counts from it too
+				}
 				a.setLeg(a.held(), average)
 			case o.rough.IsPositive():
 				l.price = o.rough
@@ -1407,6 +1410,8 @@ func (c *core) nameOrders(book trade.OrderBook, sent time.Time) {
 		}
 		o.orderID, o.found = book.Orders[index].ID, true
 		c.byID[orderKey{o.mode, o.orderID}] = o
+		o.priced(book.Orders[index], false)
+		c.namePrice(o)
 	}
 }
 

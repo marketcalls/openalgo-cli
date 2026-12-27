@@ -63,7 +63,8 @@ func (c *core) turnedOn(err error) {
 }
 
 // turnOff turns scalping off and drops every press still waiting. Stops and
-// exits go on.
+// exits go on. When the loss limit does it by itself, a press that waits still counts, since
+// the trader may be getting out: an entry is refused by the limit then.
 func (c *core) turnOff(reason OffReason, text string) {
 	if c.turning != nil {
 		c.turning = nil
@@ -71,7 +72,11 @@ func (c *core) turnOff(reason OffReason, text string) {
 	}
 	for _, a := range c.contracts {
 		c.callOff(a)
-		c.discard(a, "scalping was turned off")
+		if reason == OffLossLimit {
+			a.keepPresses()
+		} else {
+			c.discard(a, "scalping was turned off")
+		}
 		c.dropReverse(a, "scalping was turned off")
 	}
 	if !c.on {

@@ -32,10 +32,12 @@ loss   = - sum of the results of all rows that count
 **Booking an order.** The change of `contract.here` is booked at the price of the order, not its fill: a close can also sell what was opened elsewhere. When a close has filled more than was known to be open here while an entry was still on its way, the rest is kept: the entry, when it is counted, was closed at that price. The price is the first of these that is known:
 
 1. the average that an order update has brought or that the trades add up to;
-2. the average of the order status call;
+2. the average of the order status call or, when the position is that order alone, the one of the position book. Not in a contract whose tick is below 0.01 (`contract.coarse`), because the server rounds these to two decimals;
 3. the price on the side it filled at, when it was known to have filled.
 
 2 and 3 are marked approximate. An average that comes later corrects the row and takes the mark away, also when the contract is forgotten by then. While a limit is set, closes without an average are looked up in the trade book too, except where the server rounds prices away (`contract.coarse`). Without a limit no request is added.
+
+An order whose answer was lost can count at a guess until the order book names it. For 10 seconds after its end closed trades do not lock because of it alone; entries wait as they do for any loss that is being checked. A part of a cancelled limit entry that appears late counts at the price of its order.
 
 **Booking without an order.** `contract.here` also changes when a position is closed elsewhere, or comes back in the position book. Once a step the difference between the row and `contract.here` is booked at the price now, marked approximate. What comes back within 5 minutes is booked at the price it left at, so a book that is wrong for a moment changes nothing.
 
@@ -54,7 +56,7 @@ loss   = - sum of the results of all rows that count
 - While a session of that exchange is running, it is the date on which the session opened. A session across midnight is one day.
 - A market that never closes begins its day at 00:00 in the zone of the exchange. The window names the zone when it is not that of the computer.
 - The day only goes forward, and never before the end that was known. For an exchange that closes, the market hours must have been read since the start, or 2 minutes have passed without them: otherwise a restart in a session across midnight would lift the lock.
-- A saved day that is later than today, because the clock was set back, becomes today. Everything else in it stays, also a lock.
+- A saved day that is later than today, because the clock was set back, becomes today after ten minutes. A computer often starts with a wrong clock and puts it right a moment later, and that must not begin a new day. Everything else in it stays, also a lock.
 
 On a new day the rows without a position are dropped, an open row counts from its last price, the lock and the 80% mark are cleared, and a limit that was to end is removed. Scalping is not turned on. The amount stays for every following day.
 
@@ -122,8 +124,9 @@ The turn-on window has a row for the limit: the amount with what is used, what d
 | crash after a fill, before the position book shows it | the order was saved before it was sent; it is followed and counted again, once |
 | the state file is damaged | scalping cannot be turned on, as before. A lock can never be lifted this way |
 | the lock cannot be saved | locked in this run; the alarm about the disk is there and blocks as well |
-| the price of a fill is never reported | the price at the fill, marked `~` |
+| the price of a fill is never reported | the bid or ask at the moment the fill was noticed, marked `~`. In a fast market it can be some percent off |
 | a wrong price that lasts longer than 10 seconds | locks. It cannot be told from a real one. Raising is the way out |
+| `h` or an arrow against the position waits for the position book when the limit locks | it still goes out. An arrow that would open something, and the second half of a reverse, do not |
 | the count itself fails | without a limit it is only logged. With one: scalping off, no entries, the fault alarm. Orders and stops go on |
 | two windows on one computer | only the one that trades counts and locks. The other sends no orders at all |
 | another computer, or a new API key | a separate state file, so no limit there |

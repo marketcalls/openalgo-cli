@@ -779,6 +779,10 @@ func (c *core) appeared(a *contract, change decimal.Decimal) bool {
 			if d.entry.quote.IsZero() {
 				d.entry.quote = c.reference(a, part.IsNegative())
 			}
+			d.entry.filled = decimal.NewNullDecimal(d.entry.filled.Decimal.Add(part.Abs()))
+			if average := c.bookAverage(a); fresh && !a.spot() && d.entry.rough.IsZero() {
+				d.entry.rough = average // the position is this order alone
+			}
 			c.bookFill(a, d.entry, part)
 		}
 		if d.entry == nil || d.here.IsZero() {
@@ -911,7 +915,6 @@ func (c *core) lateCoins(a *contract) {
 			continue
 		}
 		o := d.entry
-		o.filled = decimal.NewNullDecimal(o.filled.Decimal.Add(bought))
 		o.quote = c.reference(a, false)
 		a.legs = append(a.legs, leg{order: o, quantity: bought})
 		c.reprice(a, o)

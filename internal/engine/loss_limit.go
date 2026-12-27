@@ -80,7 +80,7 @@ type reckoning struct {
 	loss    decimal.Decimal // below zero is a profit; the last known price stands in for one that is missing
 	rough   bool
 	open    bool         // a position is in it, so it goes with the prices
-	waits   bool         // the trade book can still name a price
+	waits   bool         // a book can still name a price
 	blind   []market.Ref // open positions without a current price, and quantities without any
 	since   time.Time    // since when the first of them has had none
 	missing bool         // no price is known at all for one of them, so the loss is not known
@@ -115,7 +115,7 @@ func (c *core) addUp(t *tally, currency string) (sum reckoning) {
 		cash, rough, known := r.paid()
 		sum.rough = sum.rough || rough
 		sum.waits = sum.waits || slices.ContainsFunc(r.bookings, func(b *booking) bool {
-			return b.order != nil && !b.order.average.IsPositive() && slices.Contains(c.pricing, b.order) && c.now.Sub(b.order.endedAt) < priceLate
+			return b.order != nil && c.priceComes(r, b)
 		})
 		if !known {
 			sum.missing = true
@@ -139,6 +139,20 @@ func (c *core) addUp(t *tally, currency string) (sum reckoning) {
 		sum.loss = sum.loss.Sub(cash.Mul(r.value))
 	}
 	return sum
+}
+
+// priceComes reports whether the books can still name the price of an order that counts at a
+// guess: the trade book of one with an id, and the order book of one whose answer was lost.
+func (c *core) priceComes(r *tallyRow, b *booking) bool {
+	o, passed := b.order, c.now.Sub(b.order.endedAt)
+	switch {
+	case o.average.IsPositive():
+		return false
+	case slices.Contains(c.pricing, o):
+		return passed < priceLate
+	}
+	_, rough := r.at(b)
+	return rough && !r.coarse && o.rough.IsZero() && c.unnamed(o) && passed < nameLate
 }
 
 // valueComes reports whether the server can still say what a point of the contract is
@@ -274,6 +288,9 @@ func (c *core) newDayForLimit(mode trade.Mode, t *tally) {
 	}
 	t.limit = &lossLimit{amount: l.amount, currency: l.currency}
 	c.say("a new day: the loss limit counts from zero again")
+	if l.locked() && c.off == OffLossLimit && mode == c.mode {
+		c.offText = "the loss limit was reached the day before"
+	}
 }
 
 // logLimit writes amounts to the log and not into the messages, so that the screen never
@@ -471,7 +488,7 @@ func (c *core) removeLimit() {
 func (c *core) limitSnapshot() Limit {
 	out := Limit{Unset: c.limitUnset()}
 	t := c.days[c.mode]
-	if t == nil || c.watching() || c.suspect || c.damaged[c.mode] != nil && t.limit == nil {
+	if t == nil || c.watching() || t.limit == nil && (c.suspect || c.damaged[c.mode] != nil) {
 		return out
 	}
 	var ok bool

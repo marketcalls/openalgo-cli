@@ -70,8 +70,8 @@ func TestLossLimitWindow(t *testing.T) {
 		{"raised with scalping on", live, join("l", pause, byHand("8000"), pause), nil, "press Esc first"},
 		{"raised", set, join("l", pause, byHand("8000"), pause), []string{"raise to 8000 in sandbox after wait 0"}, "RAISE THE LOSS LIMIT?"},
 		{"raised below the loss", locked, join("l", pause, byHand("5005"), pause), nil, "You have lost that much today already."},
-		{"Enter before the time is over", set, join("l", pause, byHand("8000"), 3*time.Second, enter, pause), []string{"raise to 8000 in sandbox after wait 0"}, "nothing has changed yet"},
-		{"left while it waits", set, join("l", pause, byHand("8000"), 3*time.Second, esc, pause), []string{"raise to 8000 in sandbox after wait 0", "DropRaise"}, ""},
+		{"Enter before the time is over", set, join("l", pause, byHand("8000"), 1500*ms, enter, pause), []string{"raise to 8000 in sandbox after wait 0"}, "nothing has changed yet"},
+		{"left while it waits", set, join("l", pause, byHand("8000"), 1500*ms, esc, pause), []string{"raise to 8000 in sandbox after wait 0", "DropRaise"}, ""},
 
 		{"with Caps Lock", offScene(), join("L", pause), nil, ""},
 		{"in the search box", offScene(), join("/", pause, typed("nifl"), pause), []string{"search NIFL"}, "> NIFL"},
@@ -135,6 +135,22 @@ func TestRaiseLossLimitWindow(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The engine does not begin the wait, and says why in a message. The window does not wait then.
+func TestRaiseLossLimitRefused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := start(t, withLoss(offScene(), engine.LimitCounting, "100"), typical)
+		tick := func(s *session) { s.fake.change(func(snap *engine.Snapshot) { snap.At = time.Now() }) }
+		s.do(join("l", 500*ms, byHand("8000"), time.Second, tick, 100*ms)...)
+		if page := s.page(); !strings.Contains(page, "RAISE THE LOSS LIMIT?") {
+			t.Errorf("it gave up at once:\n%s", page)
+		}
+		s.do(1500*ms, tick, 500*ms)
+		if page := s.page(); !strings.Contains(page, "The limit cannot be raised now.") || !strings.Contains(page, lossTitle) {
+			t.Errorf("it still waits:\n%s", page)
+		}
+	})
 }
 
 // The window is about the mode and the currency it was opened with.
