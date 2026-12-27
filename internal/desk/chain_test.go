@@ -218,9 +218,12 @@ func TestOldBidAndAskAreNotLive(t *testing.T) {
 		b.pass(4)
 		shows("after a quote", "250", false, 0)
 
-		// The price connection has it no more, and quotes fail.
-		b.server.Refuse("/multiquotes", http.StatusInternalServerError, "no")
+		// The price connection carries nothing any more: quotes take its place, until they
+		// fail too.
 		b.server.Behave(func(b *fakeoa.Behavior) { b.Feed.Silent = true })
+		b.after(30 * time.Second)
+		shows("with quotes only", "250", false, 0)
+		b.server.Refuse("/multiquotes", http.StatusInternalServerError, "no")
 		b.after(90 * time.Second)
 		shows("without a price connection", "250", true, time.Minute)
 	})
