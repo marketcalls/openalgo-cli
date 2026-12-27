@@ -61,6 +61,27 @@ func LastOpen(sessions []Session, exchange string, at time.Time) (open time.Time
 	return open
 }
 
+// DayOf returns the trading day at an exchange and the moment it ends. That is the date
+// there, or while a session is running the date on which that one opened: a session across
+// midnight is one day.
+func DayOf(sessions []Session, exchange string, at time.Time) (day Date, until time.Time) {
+	zone, listed := Lookup(exchange).Location, listedAs(sessions, exchange)
+	day = DateOf(at, zone)
+	for _, s := range sessions {
+		if s.Exchange == listed && !at.Before(s.Open) && at.Before(s.Close) {
+			day = DateOf(s.Open, zone)
+		}
+	}
+	until = day.End(zone)
+	for _, s := range sessions {
+		if s.Exchange == listed && s.Open.Before(until) && until.Before(s.Close) {
+			until = s.Close
+			break
+		}
+	}
+	return day, until
+}
+
 // listedAs returns the exchange whose sessions are those of this one: itself when
 // the server lists it, or else the one it has its hours from.
 func listedAs(sessions []Session, exchange string) string {
