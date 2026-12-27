@@ -104,6 +104,9 @@ type Behavior struct {
 	// Unreachable refuses every new connection, and drops requests that come in on
 	// an open one. A WebSocket that is open stays so until DropFeed.
 	Unreachable bool
+	// Hangs takes connections and requests, does nothing about them, and never answers. A
+	// request that came in then stays without an answer also when this is over.
+	Hangs bool
 	// Shapes are how the books of the broker look.
 	Shapes Shapes
 	// Sessions gives the trading hours of a date. Nil means open all day.

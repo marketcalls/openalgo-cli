@@ -55,6 +55,8 @@ func TestConsole(t *testing.T) {
 		{"feed drop 1012", "drop"},
 		{"feed drop x", "usage: feed"},
 		{"feed loud", "usage: feed"},
+		{"hang on", "on"},
+		{"hang off", "off"},
 		{"unreachable on", "on"},
 		{"walk on", "on"},
 	}

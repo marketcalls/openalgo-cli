@@ -1,6 +1,7 @@
 package fakeoa
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -742,6 +743,26 @@ func TestUnreachable(t *testing.T) {
 			t.Errorf("an unreachable server placed %v", orders)
 		}
 		s.Behave(func(b *Behavior) { b.Unreachable = false })
+		if book := g.Positions(t.Context()); book.Err != nil {
+			t.Error(book.Err)
+		}
+	})
+}
+
+// A server that hangs takes a request, and only the patience of the caller ends it.
+func TestHangs(t *testing.T) {
+	bubble(t, func(t *testing.T, s *Server, g *trade.Client) {
+		s.Behave(func(b *Behavior) { b.Hangs = true })
+		began := time.Now()
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		if book := g.Positions(ctx); book.Err == nil || time.Since(began) != 3*time.Second {
+			t.Errorf("after %s: %v", time.Since(began), book.Err)
+		}
+		if got := g.PlaceMarket(t.Context(), buy("65")); got.Outcome != trade.OutcomeUnknown || len(s.Orders(trade.ModeLive)) != 0 {
+			t.Errorf("an order that got no answer: %+v", got)
+		}
+		s.Behave(func(b *Behavior) { b.Hangs = false })
 		if book := g.Positions(t.Context()); book.Err != nil {
 			t.Error(book.Err)
 		}
