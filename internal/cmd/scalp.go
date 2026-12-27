@@ -445,18 +445,35 @@ func leftOvers(s *engine.Snapshot) (list []leftOver) {
 			fmt.Sprintf("%s, %s still open%s", notice, p.Quantity, end), notice+", still open"+end)
 	}
 	for _, o := range s.Orders {
+		entry := o.Purpose == store.PurposeEntry || o.Purpose == store.PurposeReentry
+		where := fmt.Sprintf("%s on %s (%s)", o.Instrument.Symbol, o.Instrument.Exchange, strings.ToUpper(string(o.Mode)))
+		begin := "Not finished: "
 		switch o.State {
 		case engine.OrderSending, engine.OrderWorking, engine.OrderPartial, engine.OrderQueued, engine.OrderUnknown:
+			const later = "hat it opens has no stop while openalgo scalp is not running."
+			switch {
+			case entry && o.Limit.IsPositive():
+				where += fmt.Sprintf(", %s, can fill %s. Cancel it at your broker: w%s", o.State, o.Reach(), later)
+			case entry:
+				where += fmt.Sprintf(", %s. W%s", o.State, later)
+			default:
+				where += fmt.Sprintf(", %s. Look it up at your broker.", o.State)
+			}
+		case engine.OrderCancelled:
+			begin = ""
+			switch {
+			case entry && !o.Filled.Valid:
+				where += " was cancelled, and it is not known how much of it filled. Look at your positions: what it opened has no stop."
+			case entry && o.MayGrow:
+				where += " was cancelled a moment ago, and the books can still show that more of it filled. Look at your positions: that part has no stop."
+			default:
+				continue
+			}
 		default:
 			continue
 		}
-		advice := "Look it up at your broker."
-		if o.Purpose == store.PurposeEntry || o.Purpose == store.PurposeReentry {
-			advice = "What it opens has no stop while openalgo scalp is not running."
-		}
-		where := fmt.Sprintf("%s on %s (%s), %s. %s", o.Instrument.Symbol, o.Instrument.Exchange, strings.ToUpper(string(o.Mode)), o.State, advice)
-		words := fmt.Sprintf("Not finished: %s %s %s", o.Side, o.Quantity, where)
-		add(ticket.LevelWarning, words, words, fmt.Sprintf("Not finished: %s %s", o.Side, where))
+		words := fmt.Sprintf("%s%s %s %s", begin, o.Side, o.Quantity, where)
+		add(ticket.LevelWarning, words, words, fmt.Sprintf("%s%s %s", begin, o.Side, where))
 	}
 	return list
 }

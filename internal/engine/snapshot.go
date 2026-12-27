@@ -272,6 +272,9 @@ func (c *core) orderSnapshot(o *order) Order {
 		Mode: o.mode, WrongMode: o.strayed, Side: o.side, Quantity: o.quantity, State: o.state(), Filled: o.filled,
 		Limit: o.limit, AveragePrice: o.average, ShownPrice: o.shown, PressedAt: o.pressedAt, Reason: o.reason,
 	}
+	if a := c.find(o.mode, o.key); a != nil {
+		out.MayGrow = a.mayGrow(o, c.now)
+	}
 	if o.full() {
 		out.Quantity = o.held.Abs()
 	}

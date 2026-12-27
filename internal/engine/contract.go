@@ -50,6 +50,10 @@ type contract struct {
 	past      []decimal.Decimal
 	pastUntil time.Time
 
+	// ownUntil is until when an order of the last session can still have opened what
+	// appears here.
+	ownUntil time.Time
+
 	trusted  time.Time // when the trader said to go by what the server shows next, or zero
 	settling time.Time // since when an ended order has not been seen in the book, or zero
 	reduced  bool      // one of those orders reduced the position
@@ -440,7 +444,7 @@ func (a *contract) exposed() bool {
 // idle reports whether nothing is left to remember about the contract.
 func (a *contract) idle(now time.Time) bool {
 	return !a.exposed() && a.stop == nil && a.exit == nil && a.atBroker == nil && a.doubted == nil && a.here.IsZero() && !a.unclaimed &&
-		len(a.orders) == 0 && len(a.waiting) == 0 && a.settling.IsZero() && now.After(a.closeAfter) && now.After(a.pastUntil) &&
+		len(a.orders) == 0 && len(a.waiting) == 0 && a.settling.IsZero() && now.After(a.closeAfter) && now.After(a.pastUntil) && now.After(a.ownUntil) &&
 		!a.mayAppear(now)
 }
 
@@ -740,6 +744,14 @@ func (c *core) appeared(a *contract, change decimal.Decimal) bool {
 	return found
 }
 
+// mayGrow reports whether a limit entry that was cancelled, or any when o is nil, can still
+// turn out to have filled more than the books showed.
+func (a *contract) mayGrow(o *order, now time.Time) bool {
+	return slices.ContainsFunc(a.dropped, func(d *dropped) bool {
+		return d.entry != nil && (o == nil || d.entry == o) && !d.here.IsZero() && now.Sub(d.at) <= restoreFor
+	})
+}
+
 // giveBack sets the stop up again that belongs to what has appeared.
 func (c *core) giveBack(a *contract, d *dropped) {
 	what := " is reported again: "
@@ -895,12 +907,27 @@ func (c *core) settle(a *contract, size decimal.Decimal, at time.Time) {
 // ever learned for certain what became of it. One that the other mode is known to
 // have cannot.
 func (c *core) mayBeOurs(mode trade.Mode, key market.Key) bool {
+	if a := c.find(mode, key); a != nil && c.now.Before(a.ownUntil) {
+		return true
+	}
 	return slices.ContainsFunc(slices.Concat(c.history, c.ghosts), func(o *order) bool {
 		if o.key != key || o.final == OrderNotSent || o.final == OrderNothing || o.mode != mode && o.found {
 			return false
 		}
 		return !o.found || o.phase != phaseEnded || c.now.Sub(o.endedAt) <= restoreFor
 	})
+}
+
+// ownUntil is until when an order of ours that has ended can have opened what appears in
+// the contract, for the next start, which knows nothing of these orders.
+func (c *core) ownUntil(a *contract) time.Time {
+	until := a.ownUntil
+	for _, o := range c.history {
+		if o.key == a.key && o.mode == a.mode && o.phase == phaseEnded && o.final != OrderNotSent && o.final != OrderNothing {
+			until = later(until, o.endedAt.Add(restoreFor))
+		}
+	}
+	return until
 }
 
 // settleAround accepts a size although orders are still in flight. What they are

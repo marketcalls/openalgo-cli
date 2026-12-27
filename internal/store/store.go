@@ -191,6 +191,9 @@ type Position struct {
 	// still show until PastUntil. They are not to be believed.
 	Past      []decimal.Decimal `json:"past,omitempty"`
 	PastUntil time.Time         `json:"past_until,omitzero"`
+	// OwnUntil is until when an order of this program that has ended can have opened what
+	// the position book shows. It is zero when none has ended a moment ago.
+	OwnUntil time.Time `json:"own_until,omitzero"`
 }
 
 // Stop is the protection of one position. Every price is zero when it is not

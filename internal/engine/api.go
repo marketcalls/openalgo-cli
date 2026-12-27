@@ -672,7 +672,10 @@ type Order struct {
 	Limit decimal.Decimal
 	State OrderState
 	// Filled is not Valid when it is not known.
-	Filled       decimal.NullDecimal
+	Filled decimal.NullDecimal
+	// MayGrow is true for a limit entry that was cancelled a moment ago, when only the
+	// books say how much of it filled. They can be late, so it can be more than Filled.
+	MayGrow      bool
 	AveragePrice decimal.Decimal
 	// ShownPrice is the price on screen at the press, and Slippage how much worse
 	// than that the fill was. It is negative when the fill was better.
@@ -684,6 +687,18 @@ type Order struct {
 	Latency time.Duration
 	// Reason is why it was rejected, not sent or not placed.
 	Reason string
+}
+
+// Reach says how far a limit order can fill, such as "up to 114.60" for a buy. It is empty
+// for a market order.
+func (o Order) Reach() string {
+	switch {
+	case !o.Limit.IsPositive():
+		return ""
+	case o.Side == trade.Sell:
+		return "down to " + o.Instrument.FormatPrice(o.Limit)
+	}
+	return "up to " + o.Instrument.FormatPrice(o.Limit)
 }
 
 // AlarmKind says what an alarm is about.

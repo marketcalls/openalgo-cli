@@ -200,6 +200,54 @@ func TestWhatTheScalperLeavesToTheTerminal(t *testing.T) {
 	}
 }
 
+// An entry that is still open, or of which nobody knows how much filled, must not end with
+// the program without a word.
+func TestWhatIsSaidOfAnEntryAtTheEnd(t *testing.T) {
+	quantity, limit := decimal.NewFromInt(7531), decimal.RequireFromString("114.60")
+	filled := func(n int64) decimal.NullDecimal { return decimal.NewNullDecimal(decimal.NewFromInt(n)) }
+	const place = "D on NFO (LIVE)"
+	for name, test := range map[string]struct {
+		order        engine.Order
+		want, hidden string
+	}{
+		"a limit entry that is open": {
+			engine.Order{Purpose: store.PurposeEntry, Side: trade.Buy, State: engine.OrderWorking, Limit: limit},
+			"Not finished: BUY 7531 " + place + ", working, can fill up to 114.60. Cancel it at your broker: what it opens has no stop while openalgo scalp is not running.",
+			"Not finished: BUY " + place + ", working, can fill up to 114.60. Cancel it at your broker: what it opens has no stop while openalgo scalp is not running.",
+		},
+		"a limit entry to sell": {
+			engine.Order{Purpose: store.PurposeReentry, Side: trade.Sell, State: engine.OrderUnknown, Limit: limit},
+			"Not finished: SELL 7531 " + place + ", unknown, can fill down to 114.60. Cancel it at your broker: what it opens has no stop while openalgo scalp is not running.",
+			"Not finished: SELL " + place + ", unknown, can fill down to 114.60. Cancel it at your broker: what it opens has no stop while openalgo scalp is not running.",
+		},
+		"nobody knows how much filled": {
+			engine.Order{Purpose: store.PurposeEntry, Side: trade.Buy, State: engine.OrderCancelled, Limit: limit},
+			"BUY 7531 " + place + " was cancelled, and it is not known how much of it filled. Look at your positions: what it opened has no stop.",
+			"BUY " + place + " was cancelled, and it is not known how much of it filled. Look at your positions: what it opened has no stop.",
+		},
+		"the books can be late": {
+			engine.Order{Purpose: store.PurposeEntry, Side: trade.Buy, State: engine.OrderCancelled, Limit: limit, Filled: filled(0), MayGrow: true},
+			"BUY 7531 " + place + " was cancelled a moment ago, and the books can still show that more of it filled. Look at your positions: that part has no stop.",
+			"BUY " + place + " was cancelled a moment ago, and the books can still show that more of it filled. Look at your positions: that part has no stop.",
+		},
+		"nothing filled": {engine.Order{Purpose: store.PurposeEntry, Side: trade.Buy, State: engine.OrderCancelled, Limit: limit, Filled: filled(0)}, "", ""},
+		"a cancelled close": {engine.Order{Purpose: store.PurposeClose, Side: trade.Sell, State: engine.OrderCancelled}, "", ""},
+	} {
+		test.order.Instrument, test.order.Mode, test.order.Quantity = market.Instrument{Ref: market.Ref{Exchange: "NFO", Symbol: "D"}}, trade.ModeLive, quantity
+		left := leftOvers(&engine.Snapshot{Orders: []engine.Order{test.order}})
+		if test.want == "" {
+			if len(left) != 0 {
+				t.Errorf("%s: %+v", name, left)
+			}
+			continue
+		}
+		want := leftOver{test.want, terminal.Notice{Level: ticket.LevelWarning, Text: test.want, Hidden: test.hidden}}
+		if len(left) != 1 || left[0] != want {
+			t.Errorf("%s:\n%+v, want\n%+v", name, left, want)
+		}
+	}
+}
+
 // asking is an engine that answers Quit in its own way.
 type asking struct {
 	engine.Engine

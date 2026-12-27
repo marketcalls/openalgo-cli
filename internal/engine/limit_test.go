@@ -973,7 +973,7 @@ func TestReverseWithALimit(t *testing.T) {
 		b.wait(3)
 		b.wantSent(limitBuy)
 		b.wantHeld(call, 130)
-		b.wantMessage("reverse " + call.Symbol + " not sent: there is no fresh bid, so no limit can be worked out")
+		b.wantMessage("reverse " + call.Symbol + " not sent: there is no fresh bid, so no limit can be worked out. Press x to close it")
 	})
 	t.Run("the entry does not fill", func(t *testing.T) {
 		b := open(t, fate{parts: []float64{}})
@@ -1358,4 +1358,45 @@ func TestALimitEntryIsLookedForAfterThePositionWasGivenUp(t *testing.T) {
 	b.wait(4)
 	b.wantSent(limitBuy, limitBuy)
 	b.wantStop(call, StopWorking, "90.05")
+}
+
+// Both books are late, so the program believes that nothing has filled. What appears after
+// a restart is not from elsewhere: nothing protects it, and that must be said.
+func TestRestartBeforeTheBooksShowWhatALimitEntryFilled(t *testing.T) {
+	for name, down := range map[string]float64{"at once": 1, "a long time": 600} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.server.noFlatRows = true
+			b.openLimit(fate{parts: []float64{0.5}, noPush: true, noFilled: true, zeroFilled: true, noPrice: true, bookLag: 15 * time.Second})
+			b.wait(8)
+			b.wantTold(1, "as far as the books show")
+			b.kill()
+			b.wait(down)
+			b.boot()
+			b.wait(20)
+			b.wantHeld(call, 65)
+			b.wantAlarm(AlarmNoStop)
+		})
+	}
+}
+
+// The end of the program names a limit entry that may have filled more than it knows.
+func TestAnOrderSaysThatMoreMayHaveFilled(t *testing.T) {
+	b := newBench(t)
+	b.server.noFlatRows = true
+	b.openLimit(fate{parts: []float64{0.5}, noPush: true, noFilled: true, zeroFilled: true, noPrice: true, bookLag: 100 * time.Second})
+	b.wait(8)
+	if o := b.snapshot().Orders[0]; o.State != OrderCancelled || !o.Filled.Valid || !o.MayGrow {
+		b.fail("the order is %+v", o)
+	}
+	b.wait(60)
+	if o := b.snapshot().Orders[0]; o.MayGrow {
+		b.fail("after a minute the order is %+v", o)
+	}
+	b = newBench(t)
+	b.openLimit(fate{parts: []float64{0.5}})
+	b.wait(4)
+	if o := b.snapshot().Orders[0]; o.State != OrderCancelled || !o.Filled.Decimal.Equal(dec("65")) || o.MayGrow {
+		b.fail("the order is %+v", o)
+	}
 }
