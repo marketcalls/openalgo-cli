@@ -33,8 +33,9 @@ type Needs struct {
 	Topics  Topic
 	// Strategy wants the runs and events of one strategy, or 0 for none.
 	Strategy int64
-	// Closely reads the position book every second instead of every three. Set it
-	// while a ticket is open or an order has no answer yet.
+	// Closely reads the position book every second instead of every three, and keeps big
+	// reads of the option chain away. Set it while a ticket is open or an order has no
+	// answer yet.
 	Closely bool
 }
 

@@ -290,6 +290,7 @@ func (c *core) take(asked calls) {
 	if asked.needs != nil {
 		if asked.needs.Closely && !c.needs.Closely {
 			c.soon(c.jobs.positions) // a ticket needs to know the mode of now
+			c.keepBack()
 		}
 		c.needs = *asked.needs
 		c.urgent = true

@@ -481,6 +481,7 @@ Rules that come from how the server and its brokers behave:
 - **A big chain never comes before an order.** The queue at the broker can be the one that a
   close waits in. So the whole chain is never asked for, and no read above 10 strikes begins
   while `Needs.Closely` is set: during a ticket, a review, and while an order has no answer.
+  One that still waits for its turn when that begins does not leave.
   With a setting above 10 that means no read at all, since 10 would take the others off the
   screen. The age in the foot becomes a warning after 2 minutes. When a big read fails,
   those near the money are read as before, and the big one is tried again after 5 minutes,

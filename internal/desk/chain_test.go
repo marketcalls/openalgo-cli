@@ -628,6 +628,46 @@ func TestTicketBeforeTheRest(t *testing.T) {
 	})
 }
 
+// A big read can still wait for its turn when the ticket opens. It must not leave then
+// either.
+func TestTicketWhileTheRestWaits(t *testing.T) {
+	for _, strikes := range []int{50, 10} {
+		var pace Pacer
+		onDeskOf(t, ladder(214, expiry29), func(s *fakeoa.Server, cfg *Config) { pace = cfg.Pace }, func(b *bench) {
+			need := &ChainNeed{Underlying: nifty, Strikes: strikes}
+			b.Watch(Needs{Chain: need})
+			if s := b.after(300 * time.Millisecond); s.Chain.Width != 10 {
+				t.Fatalf("%d: the first read has %d on each side", strikes, s.Chain.Width)
+			}
+			if strikes == 10 {
+				b.after(9 * time.Second) // until just before the next one
+			}
+			// Charts hold the two places for slow reads.
+			for range 2 {
+				go func() { _ = pace.Wait(b.Context(), LaneSlow) }()
+			}
+			b.after(2 * time.Second)
+			before := len(b.chainReads())
+			if before != 1 {
+				t.Fatalf("%d: %v has left already", strikes, numbers(b.chainReads()))
+			}
+			b.Watch(Needs{Chain: need, Closely: true})
+			b.after(100 * time.Millisecond)
+			pace.Done(LaneSlow, nil)
+			pace.Done(LaneSlow, nil)
+			b.after(5 * time.Second)
+			want := map[int][]string{50: nil, 10: {"10"}}[strikes] // those at the money go on
+			if got := numbers(b.chainReads()[before:]); !slices.Equal(got, want) {
+				t.Errorf("%d: during the ticket it asked for %v, want %v", strikes, got, want)
+			}
+			b.Watch(Needs{Chain: need})
+			if s := b.after(time.Second); s.Chain.Width != strikes || len(s.Chain.Rows) != 2*strikes+1 {
+				t.Errorf("%d: after the ticket there are %d on each side", strikes, s.Chain.Width)
+			}
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // All strikes
 // ---------------------------------------------------------------------------

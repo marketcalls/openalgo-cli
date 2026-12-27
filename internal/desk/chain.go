@@ -246,6 +246,14 @@ func (c *core) readChain() {
 	})
 }
 
+// keepBack stops a big read that still waits for its turn, because an order goes first.
+// readChain asks for it again when that is over.
+func (c *core) keepBack() {
+	if j := c.jobs.chain; j.trip != nil && j.trip.sent.Load() == 0 && c.chain.asking > chainNear {
+		c.drop(j)
+	}
+}
+
 func (c *core) readExpiries(underlying market.Ref) {
 	var dates []market.Date
 	c.ask(c.jobs.expiries, func(ctx context.Context) (err error) {
