@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/marketcalls/openalgo-cli/internal/desk"
 	"github.com/marketcalls/openalgo-cli/internal/stream"
 	"github.com/marketcalls/openalgo-cli/internal/ticket"
+	"github.com/marketcalls/openalgo-cli/internal/trade"
 	"github.com/shopspring/decimal"
 )
 
@@ -68,6 +70,42 @@ func (m *shell) View() (v tea.View) {
 	return v
 }
 
+// haltedAfter is the age of a snapshot that shows that nothing makes new ones any more.
+// The desk makes one at least every second.
+const haltedAfter = 3 * time.Second
+
+// halted reports whether the figures stand still because of a fault in this program. The
+// clock on the screen goes on then, so nothing else would show it.
+func halted(f Frame) bool { return f.Now.Sub(f.Desk.At) > haltedAfter }
+
+// aged makes the figures of a program that stands still look as old as they are: every
+// price is marked as old, no profit as live, and the mode is not named for longer than
+// an answer about it is believed.
+func aged(f Frame) Frame {
+	if !halted(f) {
+		return f
+	}
+	s := *f.Desk
+	s.Prices, s.Depth = maps.Clone(s.Prices), maps.Clone(s.Depth)
+	for ref, price := range s.Prices {
+		price.Stale = price.Last.IsPositive()
+		s.Prices[ref] = price
+	}
+	for ref, depth := range s.Depth {
+		depth.Stale = !depth.At.IsZero()
+		s.Depth[ref] = depth
+	}
+	s.Positions.Rows = slices.Clone(s.Positions.Rows)
+	for i := range s.Positions.Rows {
+		s.Positions.Rows[i].Live = false
+	}
+	if f.Now.Sub(s.Server.ModeAt) >= desk.UnreachableAfter {
+		s.Server.Mode = trade.ModeUnknown
+	}
+	f.Desk = &s
+	return f
+}
+
 // draw returns the whole screen, one string for each line, each as wide as the
 // window, and tells the desk what is on it.
 func (m *shell) draw() []string {
@@ -77,6 +115,7 @@ func (m *shell) draw() []string {
 	m.applyTheme()
 	f := m.drawn()
 	m.endForms(f.Desk.Server, f.Tickets.Switch) // before any of it is drawn under the new mode
+	f = aged(f)
 	if m.tooSmall() {
 		m.watch(f, desk.Needs{})
 		return m.plain(m.smallPage(f))
@@ -328,6 +367,8 @@ func (m *shell) statusLine(f Frame) string {
 		add(0, t.Alarm.Render(strings.TrimRight(" refused: "+Flat(server.Message), ": ")+" "))
 	}
 	switch feed := f.Desk.Feed; {
+	case halted(f):
+		add(0, t.Alarm.Render(" the figures have stopped, "+Age(f.Now.Sub(f.Desk.At))+" old "))
 	case feed.Status == stream.Connected && !feed.Silent:
 		add(3, "prices live")
 	case feed.Status == stream.Connected:
@@ -340,7 +381,11 @@ func (m *shell) statusLine(f Frame) string {
 	if server.SlowedUntil.After(f.Now) {
 		add(2, t.Warn.Render("slowed, figures are older"))
 	}
-	add(1, profitLine(f))
+	profit := profitLine(f)
+	if halted(f) {
+		profit += t.Warn.Render(" old")
+	}
+	add(1, profit)
 	if f.Private {
 		add(3, t.Key.Render("figures hidden"))
 	}

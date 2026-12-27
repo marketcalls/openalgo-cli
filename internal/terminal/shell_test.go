@@ -124,9 +124,13 @@ func (r *rig) deliver() {
 func (r *rig) wait(d time.Duration) {
 	for end := time.Now().Add(d); time.Now().Before(end); {
 		named := r.host != nil && time.Since(r.host.frame.Desk.Server.ModeAt) < time.Second
+		going := r.host != nil && time.Since(r.host.frame.Desk.At) < time.Second
 		time.Sleep(min(20*time.Millisecond, time.Until(end)))
 		if named {
 			r.host.frame.Desk.Server.ModeAt = time.Now().Round(0)
+		}
+		if going {
+			r.host.frame.Desk.At = time.Now().Round(0)
 		}
 		r.deliver()
 		r.send(heartbeatMsg{})
