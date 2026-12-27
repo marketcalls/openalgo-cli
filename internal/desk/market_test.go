@@ -64,6 +64,48 @@ func TestLivePrices(t *testing.T) {
 	})
 }
 
+// Who waits for a new high of the day must not look at an old one until the next quote.
+func TestHighAndLowFollowThePrice(t *testing.T) {
+	day := func(high, low string) fakeoa.Day {
+		return fakeoa.Day{Open: dec("100"), High: dec(high), Low: dec(low), Close: dec("100")}
+	}
+	unknown := fakeoa.Put
+	onDesk(t, func(s *fakeoa.Server, _ *Config) {
+		s.Behave(func(b *fakeoa.Behavior) { b.Sessions = hoursOf(9*time.Hour, 15*time.Hour) })
+		s.SetDay(fakeoa.Call, day("130", "85"))
+		s.SetDay(unknown, fakeoa.Day{}) // some brokers do not send them
+		time.Sleep(9*time.Hour - 30*time.Second)
+	}, func(b *bench) {
+		b.Watch(prices(fakeoa.Call, unknown, fakeoa.Stock))
+		b.after(20 * time.Second)
+		want := func(last, high, low string) {
+			t.Helper()
+			b.server.Move(fakeoa.Call, last)
+			got := b.after(200 * time.Millisecond).Prices[fakeoa.Call]
+			if !got.Last.Equal(dec(last)) || !got.High.Equal(dec(high)) || !got.Low.Equal(dec(low)) {
+				t.Errorf("%s: last %v, high %v, low %v at %v, want high %s and low %s", last, got.Last, got.High, got.Low, got.At.UTC(), high, low)
+			}
+		}
+		want("140", "130", "85") // before the open that is still the day before
+		b.server.SetDay(fakeoa.Call, day("101", "99"))
+		for i := range 15 { // the connection works
+			b.server.Move(fakeoa.Stock, decimal.NewFromInt(int64(1500+i)).String())
+			b.after(time.Second)
+		}
+		want("100", "101", "99") // the first quote of the day does not wait for its turn
+		want("142", "142", "99")
+		want("120", "142", "99")
+		want("80", "142", "80")
+		b.server.SetDay(fakeoa.Call, day("143", "79"))
+		b.after(FullQuotesEvery)
+		want("120", "143", "79") // the server knows better
+		b.server.Move(unknown, "7")
+		if got := b.after(200 * time.Millisecond).Prices[unknown]; !got.High.IsZero() || !got.Low.IsZero() {
+			t.Errorf("a high that nobody told is %v, the low %v", got.High, got.Low)
+		}
+	})
+}
+
 // A quiet instrument is not stale while others move, and is asked for only now
 // and then.
 func TestQuietInstrument(t *testing.T) {

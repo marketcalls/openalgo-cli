@@ -39,7 +39,7 @@ type tape struct {
 type price struct {
 	Price             // Stale and Problem are worked out for each snapshot
 	bookAt  time.Time // when Bid and Ask arrived
-	dayAt   time.Time // when the prices of the day arrived
+	dayAt   time.Time // when the prices of the day were asked for
 	askedAt time.Time // when a quote was last asked for
 	misses  int       // quotes in a row that had nothing for it
 }
@@ -187,10 +187,32 @@ func (c *core) tick(t stream.Tick) {
 	}
 	if t.Last.IsPositive() {
 		p.Last, p.Source, p.At = t.Last, SourceLive, at
+		c.widen(t.Ref, p)
 		c.tellPrice(t.Ref, t.Last, at)
 		c.chartTick(t, at)
 	}
 	c.dirty = true
+}
+
+// widen moves the high and the low of the day with a live price. They are read only every
+// few minutes, and a trader who waits for a new high must not see an old one. One that
+// is not known stays so.
+func (c *core) widen(ref market.Ref, p *price) {
+	if c.marketOf(ref.Exchange) == market.MarketClosed || p.dayAt.Before(c.openedAt(ref.Exchange)) {
+		return // these are the prices of the session before
+	}
+	if p.High.IsPositive() {
+		p.High = decimal.Max(p.High, p.Last)
+	}
+	if p.Low.IsPositive() {
+		p.Low = decimal.Min(p.Low, p.Last)
+	}
+}
+
+// openedAt returns when the last session of an exchange began, or zero when that is not
+// known.
+func (c *core) openedAt(exchange string) time.Time {
+	return market.LastOpen(c.library.sessions, exchange, c.now)
 }
 
 func (c *core) tellPrice(ref market.Ref, last decimal.Decimal, at time.Time) {
@@ -273,8 +295,8 @@ func (c *core) quoteAfter(ref market.Ref, p *price) time.Duration {
 		return min(QuotesEvery<<min(p.misses, 10), QuietEvery) // the server may never have one
 	case c.marketOf(ref.Exchange) != market.MarketClosed && !c.carried(ref):
 		return QuotesEvery
-	case p.dayAt.IsZero():
-		return QuotesEvery
+	case p.dayAt.IsZero(), p.dayAt.Before(c.openedAt(ref.Exchange)):
+		return QuotesEvery // what is known of the day is about the one before
 	case c.marketOf(ref.Exchange) != market.MarketClosed && c.now.Sub(p.At) >= QuietEvery:
 		return QuietEvery
 	}
@@ -354,7 +376,7 @@ func (c *core) gotQuote(ref market.Ref, found map[market.Ref]trade.FullQuote, se
 		p.misses++
 		return
 	}
-	p.misses, p.dayAt = 0, c.now
+	p.misses, p.dayAt = 0, sent
 	p.Open, p.High, p.Low, p.Close = q.Open, q.High, q.Low, q.Close
 	if q.OpenInterest.Valid {
 		p.OpenInterest = q.OpenInterest
@@ -363,6 +385,7 @@ func (c *core) gotQuote(ref market.Ref, found map[market.Ref]trade.FullQuote, se
 		p.Bid, p.Ask, p.bookAt = q.Bid, q.Ask, c.now
 	}
 	if !q.Last.IsPositive() || p.Source == SourceLive && p.At.After(sent) {
+		c.widen(ref, p)
 		return // the live price is newer
 	}
 	p.Last, p.Source, p.At = q.Last, SourceQuote, c.now
