@@ -591,7 +591,7 @@ func TestCloseAllOnAServer(t *testing.T) {
 // OpenAlgo is out of reach right after it has taken the cancel of the stop. The desk does not
 // know its mode after some seconds, and the position is closed all the same.
 func TestCloseAllDuringAnOutageOnAServer(t *testing.T) {
-	for _, outage := range []time.Duration{3 * time.Second, 5 * time.Second, 7 * time.Second, 8 * time.Second} {
+	for _, outage := range []time.Duration{3 * time.Second, 5 * time.Second, 7 * time.Second, 9 * time.Second, 12 * time.Second, 20 * time.Second} {
 		t.Run(fmt.Sprint(outage), func(t *testing.T) {
 			onServer(t, 120, 40, func(l *live) {
 				l.resting(0)
