@@ -1157,7 +1157,8 @@ func (c *core) gotOrders(book trade.OrderBook, sent time.Time) {
 			continue // the read is older than the order
 		}
 		index := slices.IndexFunc(book.Orders, func(row trade.Order) bool {
-			return c.matches(o, book.Mode, row) && (o.phase != phaseEnded && !o.full() || !c.claimed(o, book.Mode, row))
+			return c.matches(o, book.Mode, row) && (o.phase != phaseEnded && !o.full() || !c.claimed(o, book.Mode, row)) &&
+				(o.limited() || !c.ofLimitEntry(book.Mode, row))
 		})
 		if index < 0 {
 			index = c.boughtCoins(o, book)
@@ -1196,6 +1197,19 @@ func (c *core) gotOrders(book trade.OrderBook, sent time.Time) {
 	for _, row := range book.Orders {
 		c.noteOrder(book.Mode, row)
 	}
+}
+
+// ofLimitEntry reports whether a row with a limit can be that of a limit entry that is looked
+// for, in this mode or because the server had changed. A market order comes after it: only
+// some brokers make a limit order of that.
+func (c *core) ofLimitEntry(mode trade.Mode, row trade.Order) bool {
+	if row.PriceType != trade.PriceLimit {
+		return false
+	}
+	urgent, patient := c.lost()
+	return slices.ContainsFunc(slices.Concat(urgent, patient, c.astray()), func(o *order) bool {
+		return o.limited() && c.matches(o, mode, row)
+	})
 }
 
 // boughtCoins returns the index of the row of an entry that was sent before

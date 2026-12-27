@@ -547,6 +547,33 @@ func TestLimitEntryWhileTheRequestBeforeItHangs(t *testing.T) {
 	b.wantHeld(call, 130)
 }
 
+// A market order of live mode was lost. A limit order for sandbox mode reaches live mode,
+// because the server has changed, and its row shows up before its answer. A row with a
+// limit is that of the limit order. Seed 1005422 of the random sessions found this.
+func TestStrayLimitEntryBesideALostMarketOrder(t *testing.T) {
+	b := newBench(t)
+	b.turnOn()
+	b.next(fate{unknown: true, notPlaced: true})
+	b.buy()
+	b.wait(5)
+	b.server.mode = trade.ModeSandbox
+	b.wait(8)
+	b.limits("2%")
+	b.turnOn()
+	b.next(fate{wrongMode: true, reply: 4 * time.Second, parts: []float64{}, noPush: true})
+	b.buy()
+	b.wait(0.2)
+	b.server.mode = trade.ModeLive
+	b.wait(12)
+	orders := b.server.account().orders
+	if len(orders) != 1 || orders[0].Status != trade.OrderCancelled {
+		b.fail("the orders in live mode are %+v", orders)
+	}
+	if o := b.core.history[0]; o.orderID != "" {
+		b.fail("the market order has the id %s", o.orderID)
+	}
+}
+
 func TestLimitEntryWithOddAnswers(t *testing.T) {
 	for name, f := range map[string]fate{
 		"an id that means nothing": {parts: []float64{0.5}, junkID: "x"},
