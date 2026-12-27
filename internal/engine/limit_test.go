@@ -285,6 +285,34 @@ func TestUnknownLimitEntryThatLooksLikeAnotherOrder(t *testing.T) {
 	b.wantSent(limitBuy)
 }
 
+// The trader ends the wait before the order book shows such a row, so he cannot know of it.
+// When the question has named it, he has said that it is not his. Seed 507441 of the random
+// sessions found this.
+func TestLimitEntryThatWasGivenUpLooksLikeAnOpenOrder(t *testing.T) {
+	for name, told := range map[string]bool{"not told": false, "told": true} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.server.blankBook = true // so nobody knows which orders were there before
+			b.wait(45)
+			b.openLimit(fate{parts: []float64{}, unknown: true, noPush: true, placeAfter: 5 * time.Second})
+			if told {
+				b.server.blankBook = false
+				b.until("the row is seen", func() bool { return b.core.history[0].unsure })
+			}
+			b.giveUp()
+			b.server.blankBook = false
+			b.wait(12)
+			if b.hasAlarm(AlarmNotCancelled) == told {
+				b.fail("told %v, and the alarms are %+v", told, b.snapshot().Alarms)
+			}
+			b.server.account().orders[0].Status = trade.OrderCancelled // by the trader, at the broker
+			b.wait(8)
+			b.wantNoAlarm()
+			b.wantSent(limitBuy)
+		})
+	}
+}
+
 // The alarm about a cancel that did not work stays when nobody finds the order any more.
 // Seed 64744 of the random switches found this.
 func TestLimitEntryNotCancelledThatIsNotFoundAnyMore(t *testing.T) {

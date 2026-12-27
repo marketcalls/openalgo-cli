@@ -97,6 +97,13 @@ func (c *core) alarms() []Alarm {
 	for _, a := range c.contracts {
 		c.contractAlarms(a, raise)
 	}
+	for _, o := range c.ghosts {
+		// The wait for it was ended before the order book showed one like it.
+		if o.limited() && o.alikeOpen && !o.denied && o.mode == c.mode && !c.suspect && !c.watching() {
+			raise(AlarmNotCancelled, o.mode, o.key, mayBeOpen, oneAlike,
+				o.side, c.name(o.key.Ref()), reach(o), c.instrument(o.key.Ref()).FormatPrice(o.limit), c.find(o.mode, o.key).coverage())
+		}
+	}
 	c.strays = slices.DeleteFunc(c.strays, func(o *order) bool {
 		if o.phase != phaseEnded || c.mode != o.mode || c.suspect || c.now.Sub(o.endedAt) <= strayShown {
 			return false
@@ -136,6 +143,20 @@ func (c *core) alarms() []Alarm {
 	return out
 }
 
+// An order that another program may have placed is never cancelled on a guess.
+const (
+	mayBeOpen = "A LIMIT ORDER MAY BE OPEN AT YOUR BROKER"
+	oneAlike  = "There is no telling whether the %s order of %s was placed. The order book has an open one like it, which can be of another program, so it is not cancelled from here. If it is yours, it can fill %s %s. %s Look at your broker and cancel it there."
+)
+
+// coverage says what happens to what a limit entry still fills.
+func (a *contract) coverage() string {
+	if a != nil && (a.stop != nil || a.want != nil) {
+		return "A stop here covers what fills."
+	}
+	return "What fills has NO stop."
+}
+
 type raiser func(kind AlarmKind, mode trade.Mode, key market.Key, title, format string, args ...any)
 
 func (c *core) contractAlarms(a *contract, raise raiser) {
@@ -164,10 +185,7 @@ func (c *core) contractAlarms(a *contract, raise raiser) {
 		return
 	}
 
-	x, covers := a.exit, "What fills has NO stop."
-	if a.stop != nil || a.want != nil {
-		covers = "A stop here covers what fills."
-	}
+	x, covers := a.exit, a.coverage()
 	for _, o := range a.flying() {
 		switch {
 		case o.phase == phaseQueued && o.reduces():
@@ -191,17 +209,13 @@ func (c *core) contractAlarms(a *contract, raise raiser) {
 			case o.restored:
 				since = o.repliedAt // when this program started
 			}
-			// Nor can one be cancelled that another program may have placed.
-			const title = "A LIMIT ORDER MAY BE OPEN AT YOUR BROKER"
 			switch {
 			case c.now.Sub(later(since, looked)) >= unseenFor:
-				raise(AlarmNotCancelled, a.mode, a.key, title,
+				raise(AlarmNotCancelled, a.mode, a.key, mayBeOpen,
 					"There is no telling whether the %s order%s of %s is open there: the order book does not say. If it is, it can fill %s %s. %s It is cancelled when it is found. Look for it at your broker and cancel it there.",
 					o.side, named(o), name, reach(o), a.in.FormatPrice(o.limit), covers)
 			case o.alikeOpen && c.now.Sub(since) >= unseenFor:
-				raise(AlarmNotCancelled, a.mode, a.key, title,
-					"There is no telling whether the %s order of %s was placed. The order book has an open one like it, which can be of another program, so it is not cancelled from here. If it is yours, it can fill %s %s. %s Look at your broker and cancel it there.",
-					o.side, name, reach(o), a.in.FormatPrice(o.limit), covers)
+				raise(AlarmNotCancelled, a.mode, a.key, mayBeOpen, oneAlike, o.side, name, reach(o), a.in.FormatPrice(o.limit), covers)
 			}
 		case o.limited():
 			// One of the last session can be from an earlier day, which the server does not know.

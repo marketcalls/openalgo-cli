@@ -122,6 +122,7 @@ type order struct {
 	blind     bool      // the orders of its own mode had not been read by then, so an old one could be taken for it
 	unsure    bool      // the order book has a row that can be this order or another one
 	alikeOpen bool      // and such a row is still open
+	denied    bool      // the trader was told of such a row and ended the wait
 	everSeen  bool      // the orders of the other mode had been read by then
 	looks     int       // good reads of the order book that did not show it
 	lookedAt  time.Time // when the newest of them was sent
@@ -1362,6 +1363,7 @@ func (c *core) opens(a *contract, o *order) {
 // giveUp ends the search for an order. If it appears after all it is recognized.
 func (c *core) giveUp(a *contract, o *order) {
 	c.warn("%s %s was not placed%s", o.side, c.name(a.ref()), because(o.reason))
+	o.denied = o.unsure
 	c.ghosts = append(c.ghosts, o)
 	c.finish(a, o, OrderNotPlaced, zeroFill)
 }
