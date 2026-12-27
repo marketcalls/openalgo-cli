@@ -2,7 +2,7 @@
 
 All notable changes to the OpenAlgo CLI. This is a 0.x version: commands, flags and output can change between releases, and this file names each change.
 
-## Unreleased
+## v0.2.0 - 2026-12-28
 
 ### Added
 
