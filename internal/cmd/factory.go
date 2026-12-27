@@ -156,6 +156,17 @@ var opChecks = map[string]func(cmd *cobra.Command) error{
 var opNotes = map[string]func(cmd *cobra.Command) string{
 	"PlaceGTTOrder":  noteMarketGTT,
 	"ModifyGTTOrder": noteMarketGTT,
+	"ModifyOrder":    noteDisclosedQuantity,
+}
+
+// noteDisclosedQuantity: the server wants a disclosed quantity with every change of an
+// order and does not say in the order book what it was, so nothing better than 0 can
+// be sent for it.
+func noteDisclosedQuantity(cmd *cobra.Command) string {
+	if cmd.Flags().Changed("disclosed-quantity") {
+		return ""
+	}
+	return "disclosed quantity 0 is sent with this change. If the order shows only a part of its quantity to the market, give --disclosed-quantity, or all of it can become visible."
 }
 
 // noteMarketGTT: a standing order at MARKET is the natural way to write a stop, but

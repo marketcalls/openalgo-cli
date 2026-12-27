@@ -670,6 +670,31 @@ func TestMarketGTTNote(t *testing.T) {
 	}
 }
 
+// A change of the price alone also sends disclosed quantity 0, which can show the
+// whole order to the market.
+func TestDisclosedQuantityNote(t *testing.T) {
+	modify := []string{"order", "modify", "--orderid", "1", "--symbol", "SBIN", "--exchange", "NSE", "--action", "BUY", "--product", "CNC", "--quantity", "5000", "--pricetype", "LIMIT", "--price", "780"}
+	for _, tt := range []struct {
+		more []string
+		want bool
+	}{
+		{nil, true},
+		{[]string{"--dry-run"}, true},
+		{[]string{"--quiet"}, false},
+		{[]string{"--disclosed-quantity", "500"}, false},
+		{[]string{"--disclosed-quantity", "0"}, false},
+	} {
+		setupMockClients(t, 200, `{"status":"success","orderid":"1"}`)
+		_, stderr, err := runRootStderr(t, append(append([]string{}, modify...), tt.more...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(stderr, "disclosed quantity 0 is sent"); got != tt.want || !tt.want && stderr != "" {
+			t.Errorf("%v: stderr = %q, want the note: %v", tt.more, stderr, tt.want)
+		}
+	}
+}
+
 func TestLimitPriceRule(t *testing.T) {
 	place := []string{"order", "place", "--symbol", "SBIN", "--exchange", "NSE", "--action", "BUY", "--quantity", "1", "--product", "CNC"}
 	modify := []string{"order", "modify", "--orderid", "1", "--symbol", "SBIN", "--exchange", "NSE", "--action", "BUY", "--product", "CNC", "--quantity", "1"}
