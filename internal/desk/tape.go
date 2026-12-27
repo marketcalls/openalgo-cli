@@ -55,6 +55,15 @@ type price struct {
 	misses  int       // quotes in a row that had nothing for it
 }
 
+// heardAt is when the newest of what is shown arrived: the last price, or the bid and the
+// ask of a contract that has none.
+func (p *price) heardAt() time.Time {
+	if p.Last.IsPositive() {
+		return p.At
+	}
+	return p.bookAt
+}
+
 // depth is one order book.
 type depth struct {
 	Depth
@@ -219,12 +228,13 @@ func (c *core) stale(ref market.Ref, at time.Time) bool {
 // neither a tick nor a quote has said since that it still holds. The prices of a chain are
 // kept while their rows are off the screen: one that comes back can be minutes old.
 func (c *core) unconfirmed(ref market.Ref, p *price) bool {
-	return c.refs[ref] && p.At.Before(p.since) && c.now.Sub(p.At) > StaleAfter && c.marketOf(ref.Exchange) != market.MarketClosed
+	at := p.heardAt()
+	return c.refs[ref] && at.Before(p.since) && c.now.Sub(at) > StaleAfter && c.marketOf(ref.Exchange) != market.MarketClosed
 }
 
-// old reports whether the last price must not be shown or used as a live one.
+// old reports whether a price must not be shown or used as a live one.
 func (c *core) old(ref market.Ref, p *price) bool {
-	return c.stale(ref, p.At) || c.unconfirmed(ref, p)
+	return c.stale(ref, p.heardAt()) || c.unconfirmed(ref, p)
 }
 
 // wantedNow reports whether an instrument is on screen or held at this moment, and does
@@ -315,7 +325,8 @@ func (c *core) pricesNow() map[market.Ref]Price {
 		if p.At.Sub(p.bookAt) > StaleAfter {
 			shown.Bid, shown.Ask = decimal.Zero, decimal.Zero // the last price moved on without them
 		}
-		shown.Stale = shown.Last.IsPositive() && c.old(ref, p)
+		shown.At = p.heardAt()
+		shown.Stale = !shown.At.IsZero() && c.old(ref, p)
 		shown.Problem = c.priceProblem(ref, p)
 		if shown.Last.IsPositive() || shown.Bid.IsPositive() || shown.Ask.IsPositive() || shown.Close.IsPositive() || shown.Problem != "" {
 			out[ref] = shown

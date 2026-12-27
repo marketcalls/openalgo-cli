@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/marketcalls/openalgo-cli/internal/alert"
 	"github.com/marketcalls/openalgo-cli/internal/desk"
 	"github.com/marketcalls/openalgo-cli/internal/market"
 	"github.com/marketcalls/openalgo-cli/internal/prefs"
@@ -778,6 +779,42 @@ func TestChainFar(t *testing.T) {
 	}
 	if got := h.panel.(*chainPanel).Selected(h.f); got != last {
 		t.Errorf("b would be about %v", got)
+	}
+}
+
+// An old bid and ask are dim and have their age, also of a contract that has no last price.
+// Where only the last price is shown there is nothing to be old. A watchlist also has the
+// bid and the ask.
+func TestChainOldBidAndAsk(t *testing.T) {
+	f := sampleFrame(110, 17, false)
+	farChain(&f)
+	last := option(19000+50*213, market.Call)
+	f.Desk.Prices[last] = desk.Price{Bid: dec("1.10"), Ask: dec("1.20"), Stale: true, At: sampleTime.Add(-3 * time.Minute)}
+	h := newHand(t, &chainPanel{right: market.Put}, f)
+	h.keys("end")
+	drawn := strings.Split(h.panel.View(h.drawing()), "\n")[lineOf(h.view(), "29,650")]
+	if before, _, _ := strings.Cut(drawn, "|"); !strings.Contains(ansi.Strip(before), "1.10") || before != h.f.Theme.Dim.Render(ansi.Strip(before)) {
+		t.Errorf("the old bid is not dim: %q", drawn)
+	}
+	h.keys("left")
+	wants(t, h.view(), "bid 1.10  ask 1.20  from 3m ago")
+
+	h.f.Prefs.Watchlists = []prefs.Watchlist{{Name: "Far", Symbols: []market.Ref{last}}}
+	h.f.Alerts.Alerts = []alert.Alert{{ID: "a1", Ref: last, Direction: alert.Crosses, Level: dec("2"), State: alert.Waiting}}
+	h.f.Desk.Positions.Rows = []desk.Position{{Position: trade.Position{Ref: last, Product: market.ProductNRML, Quantity: null("65")}}}
+	h.f.Symbol = last
+	for _, id := range []PanelID{PanelAlerts, PanelPositions, PanelAlert} {
+		view := newHand(t, panelOf(t, id), h.f).view()
+		wants(t, view, last.Symbol, Unknown)
+		lacks(t, view, "3m")
+	}
+	wants(t, newHand(t, panelOf(t, PanelWatchlist), h.f).view(), "-- 3m", "1.10  1.20")
+
+	// Nor do they look new when this program stands still.
+	f.Desk.Prices[last] = desk.Price{Bid: dec("1.10"), Ask: dec("1.20"), At: sampleTime}
+	f.Now = sampleTime.Add(time.Minute)
+	if got := aged(f).Desk.Prices[last]; !got.Stale {
+		t.Errorf("a minute after the last snapshot the price is %+v", got)
 	}
 }
 

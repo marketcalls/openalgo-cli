@@ -147,10 +147,11 @@ type Price struct {
 	OpenInterest decimal.NullDecimal
 	InterestAt   time.Time // when that was asked for
 	Source       Source
-	// At is when Last arrived here. For one that only came with an option chain it is
+	// At is when Last arrived here, or Bid and Ask when there is no Last, as for some
+	// options far from the money. For a price that only came with an option chain it is
 	// when that read started, since it can take half a minute.
 	At time.Time
-	// Stale is true when Last is older than StaleAfter, its market is not known to be
+	// Stale is true when At is longer ago than StaleAfter, its market is not known to be
 	// closed, and the price connection does not work or does not carry this
 	// instrument, or has only just begun to: a price from before the instrument came on
 	// screen is stale until a tick or a quote confirms it. Show it dimmed, and never as if

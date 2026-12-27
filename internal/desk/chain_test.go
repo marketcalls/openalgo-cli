@@ -169,6 +169,62 @@ func TestOldPriceIsNotLive(t *testing.T) {
 	})
 }
 
+// Far from the money a contract can have a bid and an ask and no last price. A click on the
+// ask fills it into a ticket, so it must not look like one of now either.
+func TestOldBidAndAskAreNotLive(t *testing.T) {
+	need := &ChainNeed{Underlying: nifty, Strikes: 5}
+	far := step(expiry29, 112, market.Call)
+	onDeskOf(t, ladder(214, expiry29), func(s *fakeoa.Server, _ *Config) {
+		quietStart(s, nil)
+		s.SetPrice(far, fakeoa.Price{Bid: dec("200"), Ask: dec("240")})
+	}, func(b *bench) {
+		shows := func(when, ask string, stale bool, age time.Duration) {
+			b.Helper()
+			s := b.Snapshot()
+			got := s.Prices[far]
+			if got.Last.IsPositive() || !got.Ask.Equal(dec(ask)) || got.Stale != stale || s.At.Sub(got.At).Truncate(time.Minute) != age {
+				b.Errorf("%s it is %+v at %v", when, got, s.At)
+			}
+		}
+		b.Watch(Needs{Chain: need, Prices: []market.Ref{far}})
+		b.pass(4)
+		shows("on screen", "240", false, 0)
+		b.pass(20)
+		shows("while it is quiet", "240", false, 0)
+
+		b.server.SetChainPrices(false) // so that only the row on screen has a price of now
+		b.Watch(Needs{Chain: need})
+		b.pass(180)
+		b.server.Refuse("/multiquotes", http.StatusInternalServerError, "no")
+		b.Watch(Needs{Chain: need, Prices: []market.Ref{far}})
+		b.after(50 * time.Millisecond)
+		shows("back on screen", "240", true, 3*time.Minute)
+		b.pass(3)
+		shows("three seconds later", "240", true, 3*time.Minute)
+
+		b.server.SetPrice(far, fakeoa.Price{Bid: dec("210"), Ask: dec("250")}) // a tick
+		b.after(200 * time.Millisecond)
+		shows("after a tick", "250", false, 0)
+		b.pass(30)
+		shows("after a while without another", "250", false, 0)
+
+		b.Watch(Needs{Chain: need})
+		b.pass(180)
+		b.server.Refuse("/multiquotes", 0, "")
+		b.Watch(Needs{Chain: need, Prices: []market.Ref{far}})
+		b.after(50 * time.Millisecond)
+		shows("back once more", "250", true, 3*time.Minute)
+		b.pass(4)
+		shows("after a quote", "250", false, 0)
+
+		// The price connection has it no more, and quotes fail.
+		b.server.Refuse("/multiquotes", http.StatusInternalServerError, "no")
+		b.server.Behave(func(b *fakeoa.Behavior) { b.Feed.Silent = true })
+		b.after(90 * time.Second)
+		shows("without a price connection", "250", true, time.Minute)
+	})
+}
+
 // While the trader scrolls, most rows are gone again before their price could be here.
 func TestScrollAsksForWhatIsLeft(t *testing.T) {
 	need := &ChainNeed{Underlying: nifty, Strikes: 50}

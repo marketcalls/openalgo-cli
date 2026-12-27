@@ -69,7 +69,7 @@ func positionsCells(f Frame, row desk.Position) []sheetCell {
 	switch {
 	case live.Last.IsZero() && row.LastPrice.IsPositive():
 		last = sheetCell{positionsRounded(in, row.LastPrice), &f.Theme.Dim} // as old as the book
-	case live.Stale:
+	case live.Stale && live.Last.IsPositive():
 		last = sheetCell{last.text + " " + Age(f.Now.Sub(live.At)), &f.Theme.Dim}
 	}
 

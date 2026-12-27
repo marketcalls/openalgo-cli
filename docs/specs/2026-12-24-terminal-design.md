@@ -487,7 +487,8 @@ Rules that come from how the server and its brokers behave:
   or when the trader changes the number. Another number is read once it has stood for a
   second.
 - **A row that comes back on screen** can have a price from minutes ago. That price is dimmed,
-  has its age, and makes a review warn, until a tick or a quote has confirmed it. Rows of the
+  has its age, and makes a review warn, until a tick or a quote has confirmed it. The same
+  holds for the bid and the ask of a contract that has no last price. Rows of the
   chain are subscribed together once they have stood still for 250 ms, or after a second
   while they keep moving, and never late when they are in a ticket, have an alert, a chart
   or an order book, or are held. Quotes are asked for only for what is on screen at that

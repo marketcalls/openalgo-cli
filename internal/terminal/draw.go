@@ -89,7 +89,7 @@ func aged(f Frame) Frame {
 	s := *f.Desk
 	s.Prices, s.Depth = maps.Clone(s.Prices), maps.Clone(s.Depth)
 	for ref, price := range s.Prices {
-		price.Stale = price.Last.IsPositive()
+		price.Stale = !price.At.IsZero()
 		s.Prices[ref] = price
 	}
 	for ref, depth := range s.Depth {
