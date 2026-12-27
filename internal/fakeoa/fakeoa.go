@@ -69,7 +69,8 @@ type Server struct {
 	queued   int
 	plans    []Plan
 
-	books    books // everything of the calls in records.go
+	books    books     // everything of the calls in records.go
+	queueEnd time.Time // when the broker has done all that waits in its queue
 	faults   map[string][]Fault
 	requests []Request
 	clients  map[*feedClient]bool
@@ -104,6 +105,10 @@ type Behavior struct {
 	// Unreachable refuses every new connection, and drops requests that come in on
 	// an open one. A WebSocket that is open stays so until DropFeed.
 	Unreachable bool
+	// Queue is how long the broker takes for one contract, one book or one order. It does
+	// one after the other, whoever asks, and goes on for a client that has gone. 0 is no
+	// time.
+	Queue time.Duration
 	// SearchMost is how many instruments one search finds at most, or 0 for the 500 of a
 	// real server.
 	SearchMost int

@@ -12,6 +12,7 @@ import (
 
 	"github.com/marketcalls/openalgo-cli/internal/fakeoa"
 	"github.com/marketcalls/openalgo-cli/internal/market"
+	"github.com/marketcalls/openalgo-cli/internal/trade"
 	"github.com/shopspring/decimal"
 )
 
@@ -543,6 +544,108 @@ func TestManyPressesOneRead(t *testing.T) {
 			t.Errorf("asked for %v", got)
 		}
 	})
+}
+
+// The broker does one contract after the other, and an order waits in that queue too. A
+// request that is given up here is finished there all the same. So a trader who goes through
+// numbers and expiries must not fill it with big reads.
+func TestOneBigReadAtATime(t *testing.T) {
+	expiries := []market.Date{expiry29, expiry05, expiry05.AddDays(7), expiry05.AddDays(14), expiry05.AddDays(21)}
+	strikes := func(n int) ChainNeed { return ChainNeed{Underlying: nifty, Expiry: expiry29, Strikes: n} }
+	fifty := func(i int) ChainNeed { return ChainNeed{Underlying: nifty, Expiry: expiries[i], Strikes: 50} }
+	for name, test := range map[string]struct {
+		first ChainNeed
+		every time.Duration
+		then  []ChainNeed
+	}{
+		"fewer strikes":      {strikes(50), 2 * time.Second, []ChainNeed{strikes(45), strikes(40), strikes(35), strikes(30), strikes(25)}},
+		"more strikes":       {strikes(10), 2 * time.Second, []ChainNeed{strikes(15), strikes(20), strikes(25), strikes(30), strikes(35), strikes(40)}},
+		"there and back":     {strikes(40), 2 * time.Second, []ChainNeed{strikes(45), strikes(40), strikes(45), strikes(40), strikes(45), strikes(40)}},
+		"other expiries":     {fifty(0), 6 * time.Second, []ChainNeed{fifty(1), fifty(2), fifty(3), fifty(4), fifty(0)}},
+		"off and on screen":  {fifty(0), 6 * time.Second, []ChainNeed{fifty(1), {}, fifty(1), {}, fifty(1)}},
+		"and all and expiry": {strikes(45), 6 * time.Second, []ChainNeed{*every, fifty(1), strikes(45), fifty(2), *every}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onDeskOf(t, ladder(120, expiries...), nil, func(b *bench) {
+				watch := func(need ChainNeed) {
+					if need == (ChainNeed{}) {
+						b.Watch(Needs{})
+						return
+					}
+					b.Watch(Needs{Chain: &need})
+				}
+				watch(test.first)
+				b.after(3 * time.Second)
+				before := len(b.server.Requests("/optionchain"))
+				b.server.Behave(func(b *fakeoa.Behavior) { b.Queue = 100 * time.Millisecond })
+				for _, need := range test.then {
+					watch(need)
+					b.after(test.every)
+				}
+				began := time.Now()
+				b.client.CloseFull(b.Context(), trade.FullClose{Ref: fakeoa.Call, Product: market.ProductNRML, Side: trade.Sell, Mode: trade.ModeLive})
+				waited := time.Since(began)
+				b.after(2 * time.Minute)
+
+				big := func(r fakeoa.Request) bool { return r.Body["strike_count"].(json.Number).String() != "10" }
+				reads, most := b.server.Requests("/optionchain")[before:], 0
+				for i, r := range reads {
+					open := 0
+					for _, other := range reads[:i+1] {
+						if big(other) && (other.Answered.IsZero() || other.Answered.After(r.At)) {
+							open++
+						}
+					}
+					most = max(most, open)
+				}
+				asked := numbers(b.chainReads()[before:])
+				b.Logf("%s: %v, %d big ones at once, a close took %v", name, asked, most, waited)
+				if most > 1 || waited > 26*time.Second { // a big one of 20 s, and one near the money
+					b.Errorf("%s: the broker has %d big reads at once, and a close took %v", name, most, waited)
+				}
+				last, s := test.then[len(test.then)-1], b.Snapshot()
+				if s.Chain == nil || s.Chain.Width != last.Strikes || s.Chain.Expiry != last.Expiry && !last.All || s.At.Sub(s.Chain.At) > 2*time.Minute {
+					b.Errorf("%s: in the end it shows %+v", name, s.Chain)
+				}
+			})
+		})
+	}
+}
+
+// A press while a big read is on its way changes nothing about that read. What it brings is
+// shown when more is wanted than there is, and never when the trader has gone back.
+func TestAnotherNumberDuringARead(t *testing.T) {
+	run := func(name string, answer fakeoa.Fault, then int, rows []int, asks []string) {
+		t.Run(name, func(t *testing.T) {
+			onDeskOf(t, ladder(214, expiry29), func(s *fakeoa.Server, _ *Config) {
+				s.Inject("/optionchain", fakeoa.Fault{}, answer, fakeoa.Slow(3*time.Second))
+			}, func(b *bench) {
+				watch := func(strikes int) { b.Watch(Needs{Chain: &ChainNeed{Underlying: nifty, Strikes: strikes}}) }
+				watch(30)
+				b.after(4 * time.Second)
+				watch(then)
+				var seen []int
+				for range 200 {
+					if n := len(b.after(100 * time.Millisecond).Chain.Rows); len(seen) == 0 || seen[len(seen)-1] != n {
+						seen = append(seen, n)
+					}
+				}
+				if got := numbers(b.chainReads()); !slices.Equal(seen, rows) || len(got) < len(asks) || !slices.Equal(got[:len(asks)], asks) {
+					t.Errorf("it shows %v and asked for %v, want %v and %v", seen, got, rows, asks)
+				}
+				if s := b.Snapshot(); s.Chain.Width != then || s.Chain.Problem != "" {
+					t.Errorf("in the end there are %d on each side, problem %q", s.Chain.Width, s.Chain.Problem)
+				}
+			})
+		})
+	}
+	slow, fails := fakeoa.Slow(10*time.Second), fakeoa.Fault{Hold: 10 * time.Second, Status: http.StatusInternalServerError, Body: `{"status":"error","message":"no"}`, Ignore: true}
+	run("more", slow, 50, []int{21, 61, 101}, []string{"10", "30", "50"})
+	run("fewer", slow, 15, []int{21, 61, 31}, []string{"10", "30", "15"})
+	run("back to what is there", slow, 10, []int{21}, []string{"10", "30", "10"})
+	// The pause after a failure is about the number that failed.
+	run("more, and it fails", fails, 50, []int{21, 101}, []string{"10", "30", "50"})
+	run("back, and it fails", fails, 10, []int{21}, []string{"10", "30", "10"})
 }
 
 // What is far away must not make the figures at the money old.

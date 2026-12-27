@@ -146,11 +146,13 @@ func (c *core) showChain(need ChainNeed) {
 	}
 }
 
-// otherWidth reads another number of strikes, once the trader has stopped changing it.
+// otherWidth reads another number of strikes, once the trader has stopped changing it. The
+// server finishes a read that is given up here, and a close can wait behind it. So one that
+// has left goes on, and the newest number is read after it: never two at the same time.
 func (c *core) otherWidth() {
 	c.chain.rests, c.chain.wideAt = c.now.Add(chainRest), time.Time{}
 	j, asks := c.jobs.chain, c.asks()
-	if j.trip != nil && c.chain.asking == asks {
+	if j.trip != nil && (c.chain.asking == asks || j.trip.sent.Load() != 0) {
 		return
 	}
 	c.drop(j) // the next one is due now
@@ -227,7 +229,10 @@ func (c *core) readChain() {
 		first := !c.chain.tried
 		c.chain.tried = true
 		if err != nil {
-			if asks > chainNear && (c.chain.Width <= chainNear || c.chain.Listed > 0) {
+			switch {
+			case c.asks() != asks:
+				j.again = true // the trader wants another number by now
+			case asks > chainNear && (c.chain.Width <= chainNear || c.chain.Listed > 0):
 				// The figures at the money must not grow old because of those far away.
 				c.chain.wideAt, j.light = c.now.Add(chainWideAgain), true
 			}
@@ -235,6 +240,9 @@ func (c *core) readChain() {
 				c.layRows() // the strikes are of use without the rest
 			}
 			return false
+		}
+		if newest := c.asks(); newest != asks && newest == c.chain.Width {
+			return false // the trader has gone back to what is on screen
 		}
 		c.gotChain(chain, sent)
 		c.chain.Width = asks

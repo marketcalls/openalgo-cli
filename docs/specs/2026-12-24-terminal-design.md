@@ -486,7 +486,8 @@ Rules that come from how the server and its brokers behave:
   screen. The age in the foot becomes a warning after 2 minutes. When a big read fails,
   those near the money are read as before, and the big one is tried again after 5 minutes,
   or when the trader changes the number. Another number is read once it has stood for a
-  second.
+  second, and after a read that is on its way: the server would finish that one too when it
+  is given up, and a close could wait behind both.
 - **A row that comes back on screen** can have a price from minutes ago. That price is dimmed,
   has its age, and makes a review warn, until a tick or a quote has confirmed it. The same
   holds for the bid and the ask of a contract that has no last price. Rows of the

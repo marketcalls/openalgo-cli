@@ -1,6 +1,7 @@
 package fakeoa
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -34,6 +35,38 @@ func buy(quantity string) trade.MarketOrder {
 }
 
 var closeCall = trade.FullClose{Ref: Call, Product: market.ProductNRML, Side: trade.Sell, Mode: trade.ModeLive}
+
+// The broker does one after the other. What a client gave up is done all the same.
+func TestQueue(t *testing.T) {
+	bubble(t, func(t *testing.T, s *Server, g *trade.Client) {
+		s.Behave(func(b *Behavior) { *b = Behavior{Queue: 100 * time.Millisecond} })
+		took := func(what func()) time.Duration {
+			began := time.Now()
+			what()
+			return time.Since(began)
+		}
+		near := trade.ChainRequest{Underlying: "NIFTY", Exchange: "NFO", Expiry: market.Date{Year: 2026, Month: time.December, Day: 29}, Strikes: 10}
+		if d := took(func() { _, _ = g.GreekChain(t.Context(), near) }); d != 4300*time.Millisecond { // 21 strikes, and the index
+			t.Errorf("a chain takes %v", d)
+		}
+		if d := took(func() { g.PlaceMarket(t.Context(), buy("65")) }); d != 100*time.Millisecond {
+			t.Errorf("an order takes %v", d)
+		}
+		short, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		_, _ = g.GreekChain(short, near)
+		if d := took(func() { g.PlaceMarket(t.Context(), buy("65")) }); d != 3400*time.Millisecond {
+			t.Errorf("an order after a chain that was given up takes %v", d)
+		}
+		if d := took(func() { _, _ = g.Search(t.Context(), "NIFTY", "NFO") }); d != 0 {
+			t.Errorf("a search takes %v", d)
+		}
+		time.Sleep(time.Minute)
+		if reads := s.Requests("/optionchain"); len(reads) != 2 || reads[1].Answered.Sub(reads[1].At) != 4300*time.Millisecond {
+			t.Errorf("got %+v", reads)
+		}
+	})
+}
 
 func holds(t *testing.T, s *Server, mode trade.Mode, want string) {
 	t.Helper()
