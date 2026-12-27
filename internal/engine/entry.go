@@ -138,7 +138,7 @@ func (c *core) setEntryCap(limit market.Offset) {
 		c.say("entries are market orders now")
 	}
 	c.entryCap, c.capUnread = limit, false
-	c.remember(func(s *store.Settings) { s.EntryCap = limit })
+	c.remember(func(s *store.Settings) { s.EntryCap, s.CapUnread = limit, false })
 }
 
 // entryLimit works out the limit of an entry from the newest price on the other side of

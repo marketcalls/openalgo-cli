@@ -928,6 +928,8 @@ func TestSettingsWithACap(t *testing.T) {
 		"a good cap":            {`{"lots":7,"entry_cap":"0.5%"}`, 7, "0.5%", false},
 		"points":                {`{"lots":7,"entry_cap":"5"}`, 7, "", true},
 		"too much":              {`{"lots":7,"entry_cap":"50%"}`, 7, "", true},
+		"below zero":            {`{"lots":7,"entry_cap":"-2%"}`, 7, "", true},
+		"nothing":               {`{"lots":7,"entry_cap":"0%"}`, 7, "", true},
 		"not a cap":             {`{"lots":7,"entry_cap":"two"}`, 7, "", true},
 		"another kind of value": {`{"lots":7,"entry_cap":{"percent":2}}`, 7, "", true},
 		"a file cut off":        {`{"lots":7,"entry_cap":"2`, 0, "", true},
@@ -940,12 +942,37 @@ func TestSettingsWithACap(t *testing.T) {
 			t.Errorf("%s: settings %+v", name, got)
 		}
 	}
-	// What is written next is whole again, and says nothing of the damage.
-	if err := s.UpdateSettings(func(s *Settings) { s.Lots = 3 }); err != nil {
-		t.Fatal(err)
-	}
-	if got := s.Settings(); got.Lots != 3 || got.CapUnread {
-		t.Errorf("settings %+v", got)
+}
+
+// The program saves other settings at every start. The mark must outlast that, or nothing
+// would say at the next start that the entries are market orders now. It ends when the
+// trader chooses.
+func TestAnUnreadCapStaysUnreadUntilTheTraderChooses(t *testing.T) {
+	for name, content := range map[string]string{
+		"a cap that is not valid": `{"lots":7,"entry_cap":"50%"}`,
+		"a damaged file":          `{"lots":7,"entry_cap":"2`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "acct-settings.json"), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s := open(t, dir, "acct")
+			for lots := 1; lots <= 2; lots++ {
+				if err := s.UpdateSettings(func(s *Settings) { s.Lots = lots }); err != nil {
+					t.Fatal(err)
+				}
+				if got := s.Settings(); got.Lots != lots || got.EntryCap.IsSet() || !got.CapUnread {
+					t.Errorf("after %d changes: %+v", lots, got)
+				}
+			}
+			if err := s.UpdateSettings(func(s *Settings) { s.CapUnread = false }); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.Settings(); got.Lots != 2 || got.CapUnread {
+				t.Errorf("after the trader has chosen: %+v", got)
+			}
+		})
 	}
 }
 

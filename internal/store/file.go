@@ -254,7 +254,7 @@ func (s *fileStore) Settings() Settings {
 		settings.CapUnread = true
 		return settings
 	}
-	settings.EntryCap = limit
+	settings.EntryCap, settings.CapUnread = limit, settings.CapUnread && !limit.IsSet()
 	return settings
 }
 

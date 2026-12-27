@@ -328,8 +328,13 @@ func TestACapThatCannotBeRead(t *testing.T) {
 	if s := b.snapshot(); s.EntryCap.IsSet() || !s.EntryCapUnread || s.Setup.Lots != 2 {
 		b.fail("the cap is %q, unread %v, lots %d", s.EntryCap, s.EntryCapUnread, s.Setup.Lots)
 	}
+	b.kill() // the start before has saved other settings, and nobody has chosen yet
+	b.boot()
+	b.wait(2)
+	b.wantTold(2, "the saved cap could not be read")
 	b.send(SetEntryCap{})
-	if b.snapshot().EntryCapUnread {
+	b.wait(0.1)
+	if b.snapshot().EntryCapUnread || b.disk.settings.CapUnread {
 		b.fail("the trader has chosen, and it still says that the cap could not be read")
 	}
 }

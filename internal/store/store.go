@@ -237,8 +237,9 @@ type Settings struct {
 	// market orders when it is not set.
 	EntryCap market.Offset `json:"entry_cap"`
 	// CapUnread is true when a cap may have been saved, but the file or the cap in it
-	// could not be read. EntryCap is not set then.
-	CapUnread bool `json:"-"`
+	// could not be read. EntryCap is not set then. It stays true, also when something else
+	// is saved, until whoever takes in the choice of the trader sets it to false.
+	CapUnread bool `json:"cap_unread,omitempty"`
 	// Interval is the code of the chart interval.
 	Interval string `json:"interval"`
 }
