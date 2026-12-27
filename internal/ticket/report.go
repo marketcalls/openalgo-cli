@@ -56,6 +56,7 @@ type SweepLine struct {
 	End      SweepEnd
 	// Stop is about the stops among the orders of a position that is not closed. For SweepKept
 	// all of them still work, for SweepUnknown one may be gone, and otherwise it was cancelled.
+	// With SweepSending the close is still tried then, but gets no connection.
 	Stop bool
 	// Reason says more about End, without a full stop. Private is true when it is a text
 	// of the server.

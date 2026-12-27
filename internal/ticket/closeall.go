@@ -644,13 +644,16 @@ func (c *closeLine) asRow() SweepPosition {
 // tried says what became of the closes on the same exchange and product before a line. Only
 // they can show that the market does not take one any more, such as after a square-off time.
 // refused names one that was refused, and wait is how long to wait for the last one while
-// none has filled yet.
+// none has filled yet, or for one that gets no connection.
 func (s *sweep) tried(c *closeLine, now time.Time) (refused string, wait time.Duration) {
 	filled := false
 	for _, before := range s.closes {
 		r := before.request
 		if before == c {
 			break
+		}
+		if r != nil && r.State == Sending && !r.missedAt.IsZero() {
+			return "", sweepEvery // the next one would be without its stop as well
 		}
 		if r == nil || before.key().Exchange != c.key().Exchange || before.key().Product != c.key().Product {
 			continue
@@ -1229,7 +1232,12 @@ func (c *closeLine) end(now time.Time, last bool, whole Report) SweepLine {
 	}
 	switch r.State {
 	case Sending:
-		return is(SweepSending, "", false)
+		if r.missedAt.IsZero() {
+			return is(SweepSending, "", false)
+		}
+		line := is(SweepSending, "OpenAlgo takes no connection, so its close is tried again every second, for 30 seconds at most", false)
+		line.Stop = stopGone
+		return line
 	case WrongMode:
 		reason := "its close was placed " + otherMode(whole.Mode, r.Result.Mode)
 		if stopGone {
@@ -1347,10 +1355,14 @@ func (r Report) sumUpCloses(of func(ends ...SweepEnd) []SweepLine) []string {
 		return stops, others
 	}
 	stops, others := split(of(SweepBare))
+	missed, _ := split(of(SweepSending))
 	risky, unknown := split(of(SweepUnknown))
 	wrong := "answered " + otherMode(r.Mode, r.Result.Mode)
 	alarm(of(SweepWrongMode), wrong, wrong)
-	alarm(stops, "IS OPEN WITHOUT ITS STOP", "ARE OPEN WITHOUT THEIR STOPS")
+	alarm(append(missed, stops...), "IS OPEN WITHOUT ITS STOP", "ARE OPEN WITHOUT THEIR STOPS")
+	if len(missed) > 0 {
+		parts = append(parts, "OpenAlgo takes no connection, so the close is tried again.")
+	}
 	add(others, "IS STILL OPEN, and its orders were cancelled", "ARE STILL OPEN, and their orders were cancelled")
 	alarm(risky, "MAY BE OPEN WITHOUT ITS STOP", "MAY BE OPEN WITHOUT THEIR STOPS")
 	add(unknown, "UNKNOWN", "UNKNOWN")

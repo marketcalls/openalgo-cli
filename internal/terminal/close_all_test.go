@@ -552,6 +552,12 @@ func TestCloseAllGolden(t *testing.T) {
 // closeAll opens the review of the live account, reads it and presses Enter.
 func (l *live) closeAll(question string) {
 	l.t.Helper()
+	l.closeAllWhile(question, func() {})
+}
+
+// closeAllWhile does something directly before Enter.
+func (l *live) closeAllWhile(question string, before func()) {
+	l.t.Helper()
 	l.do(func() { l.m.Show(PanelPositions) })
 	l.wait(longSilence)
 	l.tap("C")
@@ -564,6 +570,7 @@ func (l *live) closeAll(question string) {
 		l.t.Fatalf("%d requests before Enter", n)
 	}
 	l.wait(longSilence)
+	before()
 	l.send(keyMsg("enter"))
 }
 
@@ -623,6 +630,94 @@ func TestCloseAllDuringAnOutageOnAServer(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A part of the stop has filled, and the position book takes longer than one look at it waits.
+// Nothing but that book says what is left, so its late answer has to count.
+func TestCloseAllWithASlowPositionBookOnAServer(t *testing.T) {
+	for _, takes := range []time.Duration{3 * time.Second, 5500 * time.Millisecond, 6 * time.Second, 7 * time.Second, 8 * time.Second} {
+		t.Run(fmt.Sprint(takes), func(t *testing.T) {
+			onServer(t, 120, 40, func(l *live) {
+				l.resting(0)
+				l.closeAllWhile("Close the ONE open position at the market?", func() {
+					orders := l.server.Orders(trade.ModeLive)
+					l.server.FillPart(trade.ModeLive, orders[len(orders)-1].ID, "65")
+					l.server.Inject("/positionbook", slices.Repeat([]fakeoa.Fault{fakeoa.Slow(takes)}, 200)...)
+				})
+				l.wait(40 * time.Second)
+				l.held(fakeoa.Call, market.ProductNRML, "0")
+				if closes := len(l.server.Requests("/placesmartorder")); closes != 1 {
+					t.Errorf("%d closes", closes)
+				}
+			})
+		})
+	}
+}
+
+// OpenAlgo starts again in the other mode while the close gets no connection. That close was
+// for a position of the first mode and must never reach the other account.
+func TestCloseAllDoesNotCloseInTheOtherModeAfterAnOutage(t *testing.T) {
+	for _, outage := range []time.Duration{time.Second, 2 * time.Second, 3 * time.Second, 5 * time.Second} {
+		for moment := time.Duration(0); moment < time.Second; moment += 100 * time.Millisecond {
+			t.Run(fmt.Sprintf("%s after %s", outage, moment), func(t *testing.T) {
+				onServer(t, 120, 40, func(l *live) {
+					l.resting(0)
+					l.server.Inject("/cancelorder", fakeoa.Slow(200*time.Millisecond))
+					l.closeAllWhile("Close the ONE open position at the market?", func() {
+						l.server.Inject("/orderbook", slices.Repeat([]fakeoa.Fault{fakeoa.Slow(300 * time.Millisecond)}, 60)...)
+					})
+					for range 200 {
+						if len(l.server.Requests("/cancelorder")) > 0 {
+							break
+						}
+						l.wait(10 * time.Millisecond)
+					}
+					l.wait(moment)
+					l.server.Behave(func(b *fakeoa.Behavior) { b.Unreachable = true })
+					l.wait(outage / 2)
+					l.server.SetMode(trade.ModeSandbox)
+					l.server.TradeElsewhere(trade.ModeSandbox, fakeoa.Call, market.ProductNRML, trade.Buy, "130")
+					l.wait(outage / 2)
+					l.server.Behave(func(b *fakeoa.Behavior) { b.Unreachable = false })
+					l.wait(time.Minute)
+					if got := l.server.Position(trade.ModeSandbox, fakeoa.Call, market.ProductNRML).Quantity; !got.Equal(dec("130")) {
+						t.Errorf("the other account holds %s", got)
+					}
+				})
+			})
+		}
+	}
+}
+
+// OpenAlgo goes away between the cancel and the close, and stays away for a while. The alarm is
+// there from the first attempt on, and goes when the position is closed after all.
+func TestTheAlarmWhileTheCloseGetsNoConnection(t *testing.T) {
+	onServer(t, 80, 24, func(l *live) {
+		l.resting(0)
+		l.server.Inject("/cancelorder", fakeoa.Slow(200*time.Millisecond))
+		l.closeAllWhile("Close the ONE open position at the market?", func() {
+			l.server.Inject("/orderbook", slices.Repeat([]fakeoa.Fault{fakeoa.Slow(300 * time.Millisecond)}, 60)...)
+		})
+		for range 200 {
+			if len(l.server.Requests("/cancelorder")) > 0 {
+				break
+			}
+			l.wait(10 * time.Millisecond)
+		}
+		l.wait(400 * time.Millisecond)
+		l.server.Behave(func(b *fakeoa.Behavior) { b.Unreachable = true })
+		l.wait(3 * time.Second)
+		l.has("LIVE 1 IS OPEN WITHOUT ITS STOP: " + fakeoa.Call.Symbol)
+		l.do(func() { l.m.Show(PanelReports) })
+		l.wait(time.Second)
+		l.has("NFO  NRML  OPEN WITHOUT ITS STOP: OpenAlgo", "tried again every second")
+		l.server.Behave(func(b *fakeoa.Behavior) { b.Unreachable = false })
+		l.wait(20 * time.Second)
+		l.held(fakeoa.Call, market.ProductNRML, "0")
+		if strings.Contains(l.screen(), "WITHOUT ITS STOP") {
+			t.Errorf("the alarm stays:\n%s", l.screen())
+		}
+	})
 }
 
 // The broker takes the cancel and refuses the close, and the trader cannot overlook it.

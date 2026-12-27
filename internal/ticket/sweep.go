@@ -7,6 +7,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/marketcalls/openalgo-cli/internal/desk"
@@ -619,6 +620,12 @@ func (s *sweep) answered(r *sentRequest) {
 	s.poke()
 }
 
+// missed is called when the close of a position that has lost its orders got no connection.
+func (s *sweep) missed() {
+	s.sum(false)
+	s.poke()
+}
+
 // leaves takes note of a request that is about to leave.
 func (s *sweep) leaves(request Request, now time.Time) {
 	s.leftAt = now
@@ -715,15 +722,35 @@ func (e *engine) settled(s *sweep) (done bool) {
 // readOrders reads the order book now. When the program ends it does not wait long.
 func (e *engine) readOrders(s *sweep) { e.readNow(s, orderBook, probeWait) }
 
-// readNow reads a book. A read that hangs may never get an answer although OpenAlgo gives one
-// to the next, so patience is always shorter than what the book is needed for.
+// readNow reads a book and waits for it. A read that hangs may never get an answer although
+// OpenAlgo gives one to the next, so patience is always shorter than what the book is needed
+// for. The read goes on after that, since a slow broker can take longer: a late answer counts too.
 func (e *engine) readNow(s *sweep, name bookName, patience time.Duration) {
-	ctx, cancel := context.WithTimeout(context.Background(), patience)
-	defer cancel()
-	stop := context.AfterFunc(s.life, func() { time.AfterFunc(quitFor, cancel) })
-	defer stop()
-	if err := e.readBook(ctx, name); err != nil {
-		e.log.Info("a book could not be read for a cancel all or close all", "error", err)
+	done := make(chan struct{})
+	var late atomic.Bool
+	e.work.Go(func() {
+		defer close(done)
+		defer func() {
+			if fault := recover(); fault != nil {
+				e.log.Error("taking in a book failed", "reason", fmt.Sprint(fault), "stack", string(debug.Stack()))
+			}
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), max(patience, endFor))
+		defer cancel()
+		stop := context.AfterFunc(s.life, func() { time.AfterFunc(quitFor, cancel) })
+		defer stop()
+		if err := e.readBook(ctx, name); err != nil {
+			e.log.Info("a book could not be read for a cancel all or close all", "error", err)
+			return
+		}
+		if late.Load() {
+			s.poke() // nobody waits for it any more, but something may wait for what it says
+		}
+	})
+	select {
+	case <-done:
+	case <-time.After(patience):
+		late.Store(true)
 	}
 }
 

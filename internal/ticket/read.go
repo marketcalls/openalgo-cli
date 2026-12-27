@@ -122,6 +122,9 @@ func (e *engine) book(name bookName) (read func(ctx context.Context) error, use 
 		var b trade.PositionBook
 		read = func(ctx context.Context) error { b = e.cfg.Server.Positions(ctx); return b.Err }
 		use = func() {
+			if b.SentAt.Before(e.booksOf.positions.SentAt) {
+				return // two reads can be under way
+			}
 			e.booksOf.positions = b
 			for _, o := range e.orders() {
 				o.settle(b)
@@ -136,6 +139,9 @@ func (e *engine) book(name bookName) (read func(ctx context.Context) error, use 
 		var b trade.TradeRows
 		read = func(ctx context.Context) error { b = records.TradeRows(ctx); return b.Err }
 		use = func() {
+			if b.SentAt.Before(e.booksOf.trades.SentAt) {
+				return
+			}
 			e.booksOf.trades = b
 			for _, r := range e.sent {
 				if r.sweep != nil {

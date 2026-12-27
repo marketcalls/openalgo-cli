@@ -1,11 +1,13 @@
 package ticket
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -683,6 +685,149 @@ func TestCloseAllWhenTheCloseIsRefusedAConnection(t *testing.T) {
 		}
 		b.wait(LookFor)
 		b.requests("/placesmartorder", 0)
+	})
+}
+
+// The computer sleeps, or its clock is set, while a close gets no connection. Whichever clock
+// says that more time has passed is right: an hour later the close must not leave any more.
+func TestABareCloseDoesNotLeaveAfterASleep(t *testing.T) {
+	now := time.Now()
+	for name, tt := range map[string]struct {
+		until  time.Time
+		leaves bool
+	}{
+		"in time":                        {now.Add(20 * time.Second), true},
+		"too late":                       {now.Add(-time.Second), false},
+		"the computer slept for an hour": {setClock(t, now.Add(20*time.Second), -time.Hour), false},
+		"the clock was set back":         {setClock(t, now.Add(20*time.Second), time.Hour), true},
+		"set back, and too late":         {setClock(t, now.Add(-time.Second), time.Hour), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			window := &fakeDesk{now: &desk.Snapshot{Server: desk.Server{Reach: desk.Up, Mode: trade.ModeLive, ModeAt: now.Round(0)}}}
+			e := &engine{cfg: Config{Desk: window}}
+			r := &sentRequest{Report: Report{Request: Close{}, Mode: trade.ModeLive}, parent: &sentRequest{}, bare: true, until: tt.until}
+			if why := e.lastLook(r); (why == "") != tt.leaves {
+				t.Errorf("got %q", why)
+			}
+			if again := time.Until(tt.until) > sweepEvery && left(now, tt.until) > sweepEvery; again != tt.leaves {
+				t.Errorf("another attempt is %t", again)
+			}
+		})
+	}
+}
+
+// While a cancel takes its time the order book is read about once a second, and not without a
+// pause. A server answers only so many requests, and the orders need them.
+func TestCloseAllReadsTheBooksOnceASecond(t *testing.T) {
+	onBench(t, options{noOrders: true}, func(b *bench) {
+		b.hold(longCall)
+		b.leave(callStop)
+		b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 8 * time.Second })
+		id := b.readyToClose()
+		before := len(b.server.Requests("/orderbook"))
+		b.confirm(id)
+		b.wait(7 * time.Second)
+		if n := len(b.server.Requests("/orderbook")) - before; n < 4 || n > 9 {
+			t.Errorf("%d reads in 7 seconds", n)
+		}
+		b.over(id, time.Minute)
+		b.holds(contract, market.ProductNRML, "0")
+	})
+}
+
+// While the close gets no connection the position is open without its stop. The trader has to
+// know that at once, and not when the attempts are over.
+func TestCloseAllTellsOfTheStopWhileTheCloseGetsNoConnection(t *testing.T) {
+	const ms = time.Millisecond
+	onBench(t, options{}, func(b *bench) {
+		b.hold(longCall)
+		b.leave(callStop)
+		id := b.readyToClose()
+		b.server.Inject("/orderbook", slices.Repeat([]fakeoa.Fault{fakeoa.Slow(300 * ms)}, 60)...)
+		b.confirm(id)
+		var gone time.Time // since when OpenAlgo is away
+		alarm := func() bool {
+			r := b.report(id)
+			l := b.line(r, contract)
+			return l.End == SweepSending && l.Stop && strings.Contains(l.Reason, "OpenAlgo takes no connection") &&
+				strings.Contains(r.Text, "1 IS OPEN WITHOUT ITS STOP: "+contract.Symbol+". OpenAlgo takes no connection, so the close is tried again.") && r.State == Sending
+		}
+		for range 100 {
+			if len(b.cancels()) > 0 {
+				break
+			}
+			b.wait(10 * ms)
+		}
+		b.wait(400 * ms)
+		b.server.Behave(func(h *fakeoa.Behavior) { h.Unreachable = true })
+		gone = time.Now()
+		for !alarm() && time.Since(gone) < 20*time.Second {
+			b.wait(100 * ms)
+		}
+		if took := time.Since(gone); took > 3*time.Second {
+			t.Fatalf("no word about the stop after %s: %+v", took, b.report(id))
+		}
+		b.wait(4 * time.Second)
+		b.server.Behave(func(h *fakeoa.Behavior) { h.Unreachable = false })
+		r := b.over(id, time.Minute)
+		if l := b.line(r, contract); l.End != SweepClosed || l.Stop || strings.Contains(r.Text, "WITHOUT") {
+			t.Errorf("%s: %q", told(l), r.Text)
+		}
+		b.requests("/placesmartorder", 1)
+	})
+}
+
+// lostCloses gives no close a connection until some moment, and says when the others came.
+type lostCloses struct {
+	trade.Tickets
+	mu       sync.Mutex
+	until    time.Time
+	tries    []time.Time
+	attempts map[string]int
+}
+
+func (l *lostCloses) ClosePosition(ctx context.Context, o trade.FullClose) trade.SentResult {
+	l.mu.Lock()
+	now := time.Now()
+	l.tries = append(l.tries, now)
+	l.attempts[o.Ref.Symbol]++
+	lost := now.Before(l.until)
+	l.mu.Unlock()
+	if lost {
+		return trade.SentResult{OrderResult: trade.OrderResult{Outcome: trade.OutcomeNotSent, Message: "no connection", SentAt: now, EndedAt: now}, Unreached: true}
+	}
+	return l.Tickets.ClosePosition(ctx, o)
+}
+
+// Closes get no connection and everything else does. No other position gives up its stop until
+// that is over, and the attempts keep the time between two closes.
+func TestCloseAllGivesUpNoStopWhileACloseGetsNoConnection(t *testing.T) {
+	server := &lostCloses{attempts: map[string]int{}}
+	onTwoExchanges(t, options{wrap: func(t trade.Tickets) trade.Tickets { server.Tickets = t; return server }}, func(b *bench) {
+		b.hold(longCall, shortPut, longShare)
+		b.leave(callStop, putStop)
+		id := b.readyToClose()
+		server.mu.Lock()
+		server.until = time.Now().Add(12 * time.Second)
+		server.mu.Unlock()
+		b.confirm(id)
+		b.wait(11 * time.Second)
+		if n := len(b.cancels()); n != 1 {
+			t.Errorf("%d stops are cancelled while no close gets through", n)
+		}
+		r := b.over(id, 2*time.Minute)
+		for _, l := range r.Lines {
+			if l.End != SweepClosed && l.Position.Ref != stock {
+				t.Error(told(l))
+			}
+		}
+		server.mu.Lock()
+		defer server.mu.Unlock()
+		for i := 1; i < len(server.tries); i++ {
+			if gap := server.tries[i].Sub(server.tries[i-1]); gap < closeGap {
+				t.Errorf("attempt %d came %s after the one before", i+1, gap)
+			}
+		}
 	})
 }
 

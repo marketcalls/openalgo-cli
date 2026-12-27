@@ -214,7 +214,7 @@ func runName(r ticket.Report) string {
 
 // withoutStop reports whether a position is open without its stop, or may be.
 func withoutStop(l ticket.SweepLine) bool {
-	return l.Stop && (l.End == ticket.SweepBare || l.End == ticket.SweepUnknown)
+	return l.Stop && (l.End == ticket.SweepBare || l.End == ticket.SweepUnknown || l.End == ticket.SweepSending)
 }
 
 // runStates are the words for the states of a report about many orders.
@@ -293,6 +293,8 @@ func toldAs(l ticket.SweepLine, closes bool) runEnd {
 		end.few = false
 	case l.End == ticket.SweepBare && l.Stop:
 		end.word = "OPEN WITHOUT ITS STOP"
+	case l.End == ticket.SweepSending && l.Stop:
+		end = runEnd{word: "OPEN WITHOUT ITS STOP", level: ticket.LevelMustAccept, alone: true}
 	case withoutStop(l):
 		end.word += ", it may be open without its stop"
 	case l.End == ticket.SweepKept && l.Stop:

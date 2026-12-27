@@ -717,9 +717,13 @@ and one notice, nothing after a restart. What is different:
   were cancelled does not go by this count: it waits until the server names its mode, for at most
   30 seconds after the last cancel, and leaves when that is still the mode of the run. In the other
   mode it is never sent. The books of that position are waited for just as long, so that what they
-  say after the outage still decides. No single read may take more than 5 seconds, because one
-  that hangs may never be answered although the next one is. When the close itself gets no
-  connection, nothing has reached OpenAlgo, so it leaves again every second within the same time.
+  say after the outage still decides. No single read is waited for longer than 5 seconds, because
+  one that hangs may never be answered although the next one is. It goes on for 10 seconds, and a
+  late answer still counts: a slow broker is no outage. When the close itself gets no
+  connection, nothing has reached OpenAlgo, so it leaves again every second within the same time,
+  600 ms or more after any other close. OpenAlgo can have started again in the other mode
+  meanwhile, so before each of these attempts it has to name its mode anew. The alarm about the
+  stop is there from the first attempt on, and no other position gives up its stop until then.
   When it got a connection and no answer, it may have arrived: it is not repeated, and the line is
   UNKNOWN. Positions that have not begun are not sent after such an
   outage.

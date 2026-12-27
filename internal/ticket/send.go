@@ -37,13 +37,14 @@ func (e *engine) deliver(r *sentRequest) {
 	var a answer
 	for leaves := true; leaves; {
 		e.cfg.Pace.Order()
-		if problem == "" {
-			problem = e.lastLook(r)
+		for wait := tick; problem == "" && wait > 0; {
+			if problem = e.lastLook(r); problem == "" {
+				if wait = e.takeTurn(r); wait > 0 {
+					time.Sleep(wait) // and look again
+				}
+			}
 		}
 		if problem == "" {
-			if r.parent != nil {
-				e.hold(func() { r.parent.sweep.leaves(r.Request, time.Now()) })
-			}
 			a = e.send(r.Request, r.Mode)
 		} else if a.EndedAt.IsZero() {
 			a = answer{OrderResult: trade.OrderResult{Outcome: trade.OutcomeNotSent, Message: problem, SentAt: time.Now(), EndedAt: time.Now()}}
@@ -52,8 +53,14 @@ func (e *engine) deliver(r *sentRequest) {
 		}
 		// Only the close of a position that has lost its stop is worth another attempt, and
 		// only when no connection was made: then nothing has reached OpenAlgo.
-		if leaves = problem == "" && a.unreached && r.bare && time.Until(r.until) > sweepEvery; leaves {
+		if leaves = problem == "" && a.unreached && r.bare && left(time.Now(), r.until) > sweepEvery; leaves {
+			e.hold(func() {
+				r.missedAt = time.Now()
+				r.parent.sweep.missed()
+				e.publish()
+			})
 			time.Sleep(sweepEvery)
+			e.cfg.Desk.Refresh(desk.TopicPositions) // which tells the mode as well
 		}
 	}
 
@@ -79,6 +86,24 @@ func (e *engine) deliver(r *sentRequest) {
 	}
 	_ = e.save()
 	e.poke()
+}
+
+// takeTurn notes that a request of a CancelAll or a CloseAll leaves now, or returns how long a
+// close has to wait until the one before is long enough ago.
+func (e *engine) takeTurn(r *sentRequest) (wait time.Duration) {
+	if r.parent == nil {
+		return 0
+	}
+	e.hold(func() {
+		s, now := r.parent.sweep, time.Now()
+		if _, closes := r.Request.(Close); closes {
+			wait = s.closedAt.Add(closeGap).Sub(now)
+		}
+		if wait <= 0 {
+			s.leaves(r.Request, now)
+		}
+	})
+	return wait
 }
 
 // writeDown puts a confirmed request in the journal. It returns why the request must not
@@ -129,7 +154,7 @@ func (e *engine) lastLook(r *sentRequest) string {
 	if err := e.otherModeFor(r); err != nil {
 		return err.Error()
 	}
-	if now := time.Now(); r.bare && now.After(r.until) || !r.bare && passed(now, r.Result.SentAt) > leaveTime {
+	if now := time.Now(); r.bare && left(now, r.until) < 0 || !r.bare && passed(now, r.Result.SentAt) > leaveTime {
 		return "it could not leave within a few seconds, and the market may be somewhere else by now; review it again"
 	}
 	return ""
@@ -138,7 +163,8 @@ func (e *engine) lastLook(r *sentRequest) string {
 // otherModeFor returns why the mode of the server speaks against a confirmed request, or nil.
 // The close of a position whose orders were cancelled has nothing to do with what was reviewed
 // under which mode any more: it leaves as long as the server is in the mode of the run, and
-// waits when nobody knows that at this moment.
+// waits when nobody knows that at this moment. After an attempt without a connection OpenAlgo
+// may have started again in the other mode, so only what it has said since then counts.
 func (e *engine) otherModeFor(r *sentRequest) (err error) {
 	if r.parent == nil {
 		return otherModeNow(e.cfg.Desk.Snapshot().Server, r.changes)
@@ -148,7 +174,11 @@ func (e *engine) otherModeFor(r *sentRequest) (err error) {
 		return err
 	}
 	for {
-		if err = sameMode(e.cfg.Desk.Snapshot().Server, r.Mode); err == nil || errors.Is(err, ErrModeChanged) || !time.Now().Before(r.until) {
+		server := e.cfg.Desk.Snapshot().Server
+		if err = sameMode(server, r.Mode); err == nil && !r.missedAt.IsZero() && passed(time.Now(), server.ModeAt) >= time.Since(r.missedAt) {
+			err = ErrModeUnknown
+		}
+		if err == nil || errors.Is(err, ErrModeChanged) || left(time.Now(), r.until) <= 0 {
 			return err
 		}
 		time.Sleep(tick)
@@ -169,6 +199,9 @@ func sameMode(server desk.Server, mode trade.Mode) error {
 func passed(now, since time.Time) time.Duration {
 	return max(now.Round(0).Sub(since.Round(0)), now.Sub(since))
 }
+
+// left is how much time there is until a moment, by the clock that says less.
+func left(now, until time.Time) time.Duration { return -passed(now, until) }
 
 // stillFits reads the position directly before it is closed in pieces. These are plain
 // orders for a fixed quantity, so on another position they would open a new one.
