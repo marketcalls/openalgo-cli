@@ -706,7 +706,11 @@ func randomSweep(t *testing.T, seed uint64) {
 		var faults []fakeoa.Fault
 		for range 12 {
 			faults = append(faults, []fakeoa.Fault{
-				{}, {}, {}, {}, fakeoa.LostReply(), fakeoa.LostRequest(), fakeoa.ErrorAfter(), fakeoa.ErrorBefore(), fakeoa.RateLimited(),
+				{},
+				{},
+				{},
+				{},
+				fakeoa.LostReply(), fakeoa.LostRequest(), fakeoa.ErrorAfter(), fakeoa.ErrorBefore(), fakeoa.RateLimited(),
 				fakeoa.Slow(5 * time.Second), fakeoa.Late(6 * time.Second), fakeoa.Unanswered(),
 			}[r.IntN(12)])
 		}

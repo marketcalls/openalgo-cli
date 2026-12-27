@@ -40,7 +40,7 @@ func (b *searchBox) press(m *model, key, text string, repeat bool) (tea.Cmd, boo
 		if !repeat && m.confirmed() {
 			b.open(m, rows)
 		}
-	case key == keyBack, key == "ctrl+h":
+	case key == keyBack, key == keyBackH:
 		if b.text != "" {
 			return b.set(b.text[:len(b.text)-1]), true
 		}

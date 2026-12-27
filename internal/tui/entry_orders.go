@@ -44,7 +44,7 @@ func (f *entryOrders) press(m *model, key, text string, repeat bool) (tea.Cmd, b
 	case keyUp, keyDown:
 		f.limit, f.typed, f.problem = key == keyDown, false, ""
 	case keyLeft, keyRight, keyTab:
-	case keyBack, "ctrl+h":
+	case keyBack, keyBackH:
 		f.limit, f.typed, f.cap, f.problem = true, true, erase(f.cap), ""
 	case keyEnter:
 		if !repeat && m.confirmed() {

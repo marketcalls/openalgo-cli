@@ -226,7 +226,7 @@ func (p *positionsPanel) Actions() []Action {
 				switch {
 				case slices.ContainsFunc(f.Desk.Positions.Rows, positionsOpen):
 					return true, ""
-				case f.Desk.Positions.Read.At.IsZero():
+				case f.Desk.Positions.At.IsZero():
 					return false, "the position book was not read yet"
 				}
 				return false, "there is no open position"

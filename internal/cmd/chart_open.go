@@ -26,7 +26,7 @@ URL is still printed and the command succeeds.`,
 	Example: `  openalgo chart open --symbol SBIN --exchange NSE
   openalgo chart open --symbol NIFTY --exchange NSE_INDEX --no-browser`,
 	Args:        cobra.NoArgs,
-	Annotations: map[string]string{"no-auth": "true"},
+	Annotations: map[string]string{"no-auth": boolTrue},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := requireFlags(cmd, api.GetQuotesOp); err != nil {
 			return err

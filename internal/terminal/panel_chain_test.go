@@ -108,7 +108,7 @@ func TestChainSelection(t *testing.T) {
 	h.view()
 	at(market.Ref{})
 	for _, key := range []string{"l", "L", "enter"} {
-		if why := h.press(key); why != "choose a contract first" {
+		if why := h.press(key); why != whyChoose {
 			t.Errorf("%s: %q", key, why)
 		}
 	}
@@ -867,7 +867,7 @@ func TestChainEmptySide(t *testing.T) {
 	if got := p.Selected(h.drawing()); got != (market.Ref{}) {
 		t.Errorf("the call that is not there is %v", got)
 	}
-	if why := h.press("l"); why != "choose a contract first" {
+	if why := h.press("l"); why != whyChoose {
 		t.Errorf("a leg without a contract: %q", why)
 	}
 	wants(t, h.view(), "Nothing is selected")

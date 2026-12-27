@@ -11,6 +11,7 @@ linters:
       # "cancelled" is a literal OpenAlgo order status value.
       ignore-rules:
         - cancelled
+        - cancelling
   exclusions:
     generated: lax
     presets:

@@ -670,10 +670,14 @@ func TestWriteFailuresPinned(t *testing.T) {
 		{"504 with error body", 504, envelope, "outcome unknown: no answer", orderHint},
 		{"connection lost", 0, "", "outcome unknown: ", orderHint},
 		// What OpenAlgo itself refuses before it contacts the broker stays a failure.
-		{"position not read", 500, `{"status":"error","message":"OpenAlgo could not read your open position from broker1, so no order was sent. Check your positions and try again."}`,
-			"OpenAlgo could not read your open position from broker1, so no order was sent. Check your positions and try again.", busyHint},
-		{"approval not read", 503, `{"status":"error","message":"OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment."}`,
-			"OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment.", busyHint},
+		{
+			"position not read", 500, `{"status":"error","message":"OpenAlgo could not read your open position from broker1, so no order was sent. Check your positions and try again."}`,
+			"OpenAlgo could not read your open position from broker1, so no order was sent. Check your positions and try again.", busyHint,
+		},
+		{
+			"approval not read", 503, `{"status":"error","message":"OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment."}`,
+			"OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment.", busyHint,
+		},
 		{"no standing orders", 501, `{"status":"error","message":"GTT orders are not supported for broker 'broker1' yet"}`, "GTT orders are not supported for broker 'broker1' yet", ""},
 		// The same words under another status, or not from OpenAlgo, prove nothing.
 		{"the text under another status", 502, `{"status":"error","message":"GTT orders are not supported for broker 'broker1' yet"}`, "outcome unknown: GTT orders are not supported for broker 'broker1' yet", orderHint},

@@ -112,7 +112,7 @@ func (p *ordersPanel) Actions() []Action {
 			switch {
 			case anyOpen(f.Desk.Orders.Rows):
 				return true, ""
-			case f.Desk.Orders.Read.At.IsZero():
+			case f.Desk.Orders.At.IsZero():
 				return false, "the order book was not read yet"
 			}
 			return false, "there are no open orders"

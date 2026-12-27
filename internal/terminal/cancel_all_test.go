@@ -293,11 +293,17 @@ func TestReportOfCancelAll(t *testing.T) {
 			"3 NIFTY29DEC2624500PE NFO NRML cancelling, no answer yet",
 			"4, 5 not begun", "1 NIFTY29DEC2624500CE NFO NRML cancelled: 65 of 130 was filled before", "2 cancelled",
 		}, []string{"SENDING"}},
-		{"while the order book is read", ranAll(ticket.Looking, "1 cancelled. 1 being checked in the order book.",
-			ended(rows[0], ticket.SweepCancelled, "", false), ended(rows[1], ticket.SweepChecking, "", false)),
-			[]string{"CHECKING 1 cancelled.", "2 NIFTY29DEC2620050CE NFO NRML looked up in the order book"}, []string{"Press x", "UNKNOWN"}},
-		{"done", ranAll(ticket.Accepted, "All 12 are cancelled.", twelve(ticket.SweepCancelled, "")...),
-			[]string{"DONE All 12 are cancelled."}, []string{"ACCEPTED", "Press x", "1-12"}},
+		{
+			"while the order book is read", ranAll(ticket.Looking, "1 cancelled. 1 being checked in the order book.",
+				ended(rows[0], ticket.SweepCancelled, "", false), ended(rows[1], ticket.SweepChecking, "", false)),
+			[]string{"CHECKING 1 cancelled.", "2 NIFTY29DEC2620050CE NFO NRML looked up in the order book"},
+			[]string{"Press x", "UNKNOWN"},
+		},
+		{
+			"done", ranAll(ticket.Accepted, "All 12 are cancelled.", twelve(ticket.SweepCancelled, "")...),
+			[]string{"DONE All 12 are cancelled."},
+			[]string{"ACCEPTED", "Press x", "1-12"},
+		},
 		{"done in part", inPart(), []string{
 			"PARTLY DONE 1 STILL OPEN: NIFTY29DEC2624500PE.",
 			"3 NIFTY29DEC2624500PE NFO NRML STILL OPEN: the market is busy at 130. Order 7003.",
@@ -311,8 +317,11 @@ func TestReportOfCancelAll(t *testing.T) {
 		{"unknown", ranAll(ticket.Unknown, "1 UNKNOWN: NIFTY29DEC2620000CE.", ended(rows[0], ticket.SweepUnknown, "the order book could not be read. Look at the order book of your broker", false)), []string{
 			"UNKNOWN 1 UNKNOWN: NIFTY29DEC2620000CE.", "1 NIFTY29DEC2620000CE NFO NRML UNKNOWN: the order book could not be read. Look at the order book of your broker. Order 8000.",
 		}, []string{"failed"}},
-		{"most went well", ranAll(ticket.Partly, "1 not sent: stopped by you. 12 cancelled.", append(twelve(ticket.SweepCancelled, ""), ended(rows[0], ticket.SweepNotSent, "stopped by you", false))...),
-			[]string{"13 NIFTY29DEC2620000CE NFO NRML not sent: stopped by you.", "1-12 cancelled"}, nil},
+		{
+			"most went well", ranAll(ticket.Partly, "1 not sent: stopped by you. 12 cancelled.", append(twelve(ticket.SweepCancelled, ""), ended(rows[0], ticket.SweepNotSent, "stopped by you", false))...),
+			[]string{"13 NIFTY29DEC2620000CE NFO NRML not sent: stopped by you.", "1-12 cancelled"},
+			nil,
+		},
 		{"in the other mode", ranAll(ticket.WrongMode, "1 cancelled in SANDBOX: NIFTY29DEC2620000CE.", ended(rows[0], ticket.SweepWrongMode, "the cancel was taken in SANDBOX", false)), []string{
 			"WRONG MODE 1 cancelled in SANDBOX", "1 NIFTY29DEC2620000CE NFO NRML WRONG MODE: the cancel was taken in SANDBOX",
 		}, []string{"placed"}},

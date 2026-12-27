@@ -22,8 +22,14 @@ import (
 
 const exitAPIError = 1
 
-// boolFalse is the string form of a false boolean flag or env value.
-const boolFalse = "false"
+// boolFalse and boolTrue are the string forms of a boolean flag or env value.
+const (
+	boolFalse = "false"
+	boolTrue  = "true"
+)
+
+// statusSuccess is the status of a good reply of OpenAlgo.
+const statusSuccess = "success"
 
 var (
 	version        = "dev"
@@ -325,11 +331,11 @@ func addGroup(parent *cobra.Command, groupID string, cmds ...*cobra.Command) {
 // command opts out, with everything below it, by setting the annotation
 // "no-auth" to "true".
 func needsAuth(cmd *cobra.Command) bool {
-	if f := cmd.Flags().Lookup("dry-run"); f != nil && f.Changed && f.Value.String() == "true" {
+	if f := cmd.Flags().Lookup("dry-run"); f != nil && f.Changed && f.Value.String() == boolTrue {
 		return false
 	}
 	for c := cmd; c != nil; c = c.Parent() {
-		if c.Annotations["no-auth"] == "true" {
+		if c.Annotations["no-auth"] == boolTrue {
 			return false
 		}
 		// Shell completion (__complete) only lists flag values; it must work

@@ -219,8 +219,10 @@ func (m *model) bar() string {
 		}
 		text, rest := "", ""
 		for _, try := range [][2]string{ // what goes first when it gets tight; the kind never does
-			{" KEYBOARD SCALPING ON   " + mode + real, "       "}, {" SCALPING ON   " + mode + real, "       "},
-			{" SCALPING ON   " + mode + real, "  "}, {" SCALPING ON   " + mode, "  "},
+			{" KEYBOARD SCALPING ON   " + mode + real, "       "},
+			{" SCALPING ON   " + mode + real, "       "},
+			{" SCALPING ON   " + mode + real, "  "},
+			{" SCALPING ON   " + mode, "  "},
 		} {
 			if text, rest = try[0], "  "+kind+lots+try[1]+"Esc = off "; lipgloss.Width(text+rest) <= m.width {
 				break

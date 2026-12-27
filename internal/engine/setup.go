@@ -494,7 +494,7 @@ func (c *core) readInstruments() {
 	for ref, l := range c.lookups {
 		if l.reading {
 			reading++
-		} else if l.wanted && !c.now.Before(l.next) && !(l.known && c.inFlight(ref)) {
+		} else if l.wanted && !c.now.Before(l.next) && (!l.known || !c.inFlight(ref)) {
 			wanted = append(wanted, ref)
 		}
 	}

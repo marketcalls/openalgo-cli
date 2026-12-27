@@ -1905,8 +1905,10 @@ func TestTheLimitInTheOrderBook(t *testing.T) {
 		{"100", trade.OrderComplete, untold, true}, //
 		{"100", trade.OrderCancelled, none, true},  // some mean by 0 that they do not know
 	} {
-		row := trade.Order{ID: "7", Ref: call, Product: market.ProductNRML, Side: trade.Buy, Quantity: dec("130"), PriceType: trade.PriceLimit,
-			Status: tt.status, Filled: tt.filled, Limit: dec(tt.price)}
+		row := trade.Order{
+			ID: "7", Ref: call, Product: market.ProductNRML, Side: trade.Buy, Quantity: dec("130"), PriceType: trade.PriceLimit,
+			Status: tt.status, Filled: tt.filled, Limit: dec(tt.price),
+		}
 		if got := b.core.matches(o, trade.ModeLive, row); got != tt.want {
 			t.Errorf("a %v order at %s with %v filled fits: %v, want %v", tt.status, tt.price, tt.filled, got, tt.want)
 		}

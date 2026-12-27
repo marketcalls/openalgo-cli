@@ -57,7 +57,7 @@ replaces ~/.claude. A skill that was edited by hand, or that openalgo did not
 write, is never replaced without --force. Nothing is written through a
 symbolic link.`,
 	GroupID:     "util",
-	Annotations: map[string]string{"no-auth": "true"},
+	Annotations: map[string]string{"no-auth": boolTrue},
 }
 
 var skillInstallCmd = &cobra.Command{

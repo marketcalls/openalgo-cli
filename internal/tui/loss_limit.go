@@ -166,7 +166,7 @@ func (w *lossWindow) press(m *model, key, text string, repeat bool) (tea.Cmd, bo
 			w.yes = true
 			w.news++
 		}
-	case key == keyBack || key == "ctrl+h":
+	case key == keyBack || key == keyBackH:
 		w.take(erase(w.amount), "")
 	case key == keyPaste:
 		w.take(w.paste(text))
@@ -474,7 +474,7 @@ func lostText(l engine.Limit) string {
 // limitNow is the limit in the window.
 func (t theme) limitNow(l engine.Limit) string {
 	if l.State == engine.LimitOff {
-		return "none"
+		return none
 	}
 	text := amountText(l, l.Amount) + " " + flat(l.Currency) + " a day"
 	switch {

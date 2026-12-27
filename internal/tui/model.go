@@ -74,7 +74,8 @@ const (
 	keyEsc   = "esc"
 	keyTab   = "tab"
 	keyBack  = "backspace"
-	keyPaste = "paste" // no key: a window gets pasted text under this name
+	keyBackH = "ctrl+h" // the same key in some terminals
+	keyPaste = "paste"  // no key: a window gets pasted text under this name
 )
 
 // Messages of the screen to itself.

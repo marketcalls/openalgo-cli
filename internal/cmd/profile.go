@@ -197,7 +197,7 @@ func validateCredentials(host, key string) (string, error) {
 		}
 		return "", fmt.Errorf("unexpected response from %s: HTTP %d: %s\nHint: check that --host points at the OpenAlgo server", host, resp.StatusCode, msg)
 	}
-	if pong.Status != "success" {
+	if pong.Status != statusSuccess {
 		return "", fmt.Errorf("%s did not answer like an OpenAlgo server\nHint: check that --host points at the OpenAlgo server, e.g. %s", host, config.DefaultHost)
 	}
 	return output.Printable(pong.Data.Broker), nil

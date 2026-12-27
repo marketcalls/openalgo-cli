@@ -18,7 +18,10 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-const smartOrderPath = "/placesmartorder"
+const (
+	smartOrderPath = "/placesmartorder"
+	cancelPath     = "/cancelorder"
+)
 
 // Fault is what goes wrong with one request.
 type Fault struct {
@@ -104,7 +107,7 @@ func (s *Server) turns(path string, body object) int {
 	case "/multiquotes":
 		asked, _ := body["symbols"].([]any)
 		return len(asked)
-	case "/quotes", "/depth", "/history", "/positionbook", "/orderbook", "/tradebook", "/holdings", "/funds", "/placeorder", smartOrderPath, "/modifyorder", "/cancelorder":
+	case "/quotes", "/depth", "/history", "/positionbook", "/orderbook", "/tradebook", "/holdings", "/funds", "/placeorder", smartOrderPath, "/modifyorder", cancelPath:
 		return 1
 	}
 	return 0
@@ -265,7 +268,7 @@ func (s *Server) handle(path, key string, body object) reply {
 		return reply{http.StatusNotFound, object{"status": statusError, "message": "Not found", "path": "/api/v1" + path}}
 	}
 	if message := fields.check(body); message != "" {
-		if path == smartOrderPath || path == "/cancelorder" {
+		if path == smartOrderPath || path == cancelPath {
 			return failure(http.StatusBadRequest, message).in(s.mode)
 		}
 		return failure(http.StatusBadRequest, message)
@@ -285,7 +288,7 @@ func (s *Server) handle(path, key string, body object) reply {
 			return success(object{"message": "Order queued for approval in Action Center", "mode": "semi_auto", "pending_order_id": s.queued})
 		}
 		return s.placeOrder(path, body)
-	case "/cancelorder":
+	case cancelPath:
 		return s.cancelOrder(a, text(body, "orderid"))
 	case "/orderstatus":
 		return s.orderStatus(a, text(body, "orderid"))
@@ -552,7 +555,7 @@ var schemas = map[string]schema{
 	"/ping": {}, "/analyzer": {}, "/orderbook": {}, "/positionbook": {}, "/intervals": {},
 	TogglePath:     required("mode"),
 	"/orderstatus": required("strategy", "orderid"),
-	"/cancelorder": required("strategy", "orderid"),
+	cancelPath:     required("strategy", "orderid"),
 	"/placeorder": orderSchema(field{name: "quantity", required: true, number: true, check: func(d decimal.Decimal) string {
 		if !d.IsPositive() {
 			return "Quantity must be a positive number."

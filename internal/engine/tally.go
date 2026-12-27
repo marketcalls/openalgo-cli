@@ -108,7 +108,7 @@ func (r *tallyRow) ref() market.Ref { return r.key.Ref() }
 
 // paid adds up what was paid and received. known is false while a quantity has no price.
 func (r *tallyRow) paid() (cash decimal.Decimal, rough, known bool) {
-	cash, rough, known = r.cash, r.rough || !r.away.quantity.IsZero(), true
+	cash, rough = r.cash, r.rough || !r.away.quantity.IsZero()
 	for _, b := range r.bookings {
 		price, near := r.at(b)
 		if !price.IsPositive() {

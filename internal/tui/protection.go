@@ -95,7 +95,7 @@ func (f *protectionForm) press(m *model, key, text string, repeat bool) (tea.Cmd
 	case keyLeft, keyRight:
 	case keyTab:
 		f.next(m.snap)
-	case keyBack, "ctrl+h":
+	case keyBack, keyBackH:
 		f.fields[f.at], f.typed, f.problem = erase(f.fields[f.at]), true, ""
 	case keyEnter:
 		if !repeat && m.confirmed() {

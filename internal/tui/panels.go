@@ -178,7 +178,7 @@ const sizeFrom = 30
 func (m *model) freshness(p engine.Price) string {
 	switch {
 	case p.Stale && p.At.IsZero():
-		return m.theme.warn.Render("none")
+		return m.theme.warn.Render(none)
 	case p.Stale:
 		return m.theme.warn.Render("old " + age(m.snap.At.Sub(p.At)))
 	case p.Source == engine.PriceQuote:

@@ -17,6 +17,8 @@ import (
 )
 
 const (
+	modeChanged = "OpenAlgo changed its mode"
+
 	// sweepFor is how long after Confirm another cancel may leave, by the clock on the
 	// wall. The trader who reviewed the list may have changed the orders by then.
 	sweepFor = 90 * time.Second
@@ -479,13 +481,13 @@ func (s *sweep) ends(server desk.Server, now time.Time) (why string, private boo
 	case s.queued != "":
 		return "the close of " + s.queued + " waits for approval in OpenAlgo, so expect the same for these", false
 	case s.strayed:
-		return "OpenAlgo changed its mode", false
+		return modeChanged, false
 	case errors.Is(mode, ErrModeUnknown):
 		return "it is not known any more whether OpenAlgo is in live or sandbox mode", false
 	case errors.Is(mode, ErrModeLost):
 		return "it was not known for a while whether OpenAlgo is in live or sandbox mode", false
 	case mode != nil:
-		return "OpenAlgo changed its mode", false
+		return modeChanged, false
 	case s.refused >= maxRefused:
 		return s.refusal, true
 	case !s.silent.IsZero() && now.Sub(s.silent) >= ModeTime && !recent(server.ModeAt, now):

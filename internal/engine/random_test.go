@@ -728,7 +728,7 @@ func (p *player) checkLimits(account *simAccount) {
 		}
 		b.core.now = b.now
 		if !slices.ContainsFunc(b.core.alarms(), func(a Alarm) bool { return a.Key.Ref() == o.Ref || a.Kind == AlarmFault }) {
-			b.breaks("the limit order %s of %s is open for %v and no alarm says so", o.ID, o.Ref.Symbol, b.now.Sub(since.open))
+			b.breaks("the limit order %s of %s is open for %v and no alarm says so", o.ID, o.Symbol, b.now.Sub(since.open))
 			p.forget()
 			return
 		}

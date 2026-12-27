@@ -450,17 +450,42 @@ func TestTheWarningsOfCloseAll(t *testing.T) {
 		level Level
 		want  string // what its text begins with, or "" for none of the kind
 	}{
-		"a stop of its own": {trade.ModeLive, []trade.NewOrder{longCall}, []trade.NewOrder{callStop}, nil, WarnGap, LevelWarning,
-			"1 position has open orders of its own. They are cancelled first, so for a few seconds it has no stop. If its close then fails, it stays open without one."},
-		"two with stops": {trade.ModeLive, []trade.NewOrder{longCall, longShare}, []trade.NewOrder{callStop, shareStop, callGoal}, nil, WarnGap, LevelWarning,
-			"2 positions have open orders of their own. They are cancelled first, so for a few seconds they have no stop."},
-		"an order that is no stop": {trade.ModeLive, []trade.NewOrder{longCall}, []trade.NewOrder{callGoal}, nil, WarnGap, LevelWarning,
-			"1 position has open orders of its own. They are cancelled first."},
+		"a stop of its own": {
+			trade.ModeLive,
+			[]trade.NewOrder{longCall},
+			[]trade.NewOrder{callStop},
+			nil, WarnGap, LevelWarning,
+			"1 position has open orders of its own. They are cancelled first, so for a few seconds it has no stop. If its close then fails, it stays open without one.",
+		},
+		"two with stops": {
+			trade.ModeLive,
+			[]trade.NewOrder{longCall, longShare},
+			[]trade.NewOrder{callStop, shareStop, callGoal},
+			nil, WarnGap, LevelWarning,
+			"2 positions have open orders of their own. They are cancelled first, so for a few seconds they have no stop.",
+		},
+		"an order that is no stop": {
+			trade.ModeLive,
+			[]trade.NewOrder{longCall},
+			[]trade.NewOrder{callGoal},
+			nil, WarnGap, LevelWarning,
+			"1 position has open orders of its own. They are cancelled first.",
+		},
 		"no orders": {trade.ModeLive, []trade.NewOrder{longCall}, nil, nil, WarnGap, 0, ""},
-		"an order on another contract": {trade.ModeLive, []trade.NewOrder{longCall}, []trade.NewOrder{shareStop, putStop}, nil, WarnOthersOpen, LevelWarning,
-			"2 open orders on other contracts or products stay, and can open a new position. Cancel them afterwards."},
-		"an order on the same contract with another product": {trade.ModeLive, []trade.NewOrder{longCall}, []trade.NewOrder{buying(selling, on(contract, market.ProductMIS, "130"), priced(trade.PriceStopMarket, "0", "80"))}, nil, WarnOthersOpen, LevelWarning,
-			"1 open order on another contract or product stays, and can open a new position. Cancel it afterwards."},
+		"an order on another contract": {
+			trade.ModeLive,
+			[]trade.NewOrder{longCall},
+			[]trade.NewOrder{shareStop, putStop},
+			nil, WarnOthersOpen, LevelWarning,
+			"2 open orders on other contracts or products stay, and can open a new position. Cancel them afterwards.",
+		},
+		"an order on the same contract with another product": {
+			trade.ModeLive,
+			[]trade.NewOrder{longCall},
+			[]trade.NewOrder{buying(selling, on(contract, market.ProductMIS, "130"), priced(trade.PriceStopMarket, "0", "80"))},
+			nil, WarnOthersOpen, LevelWarning,
+			"1 open order on another contract or product stays, and can open a new position. Cancel it afterwards.",
+		},
 		"an empty order book": {trade.ModeLive, nil, nil, func(b *bench) {
 			b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = true })
 			b.hold(longCall)

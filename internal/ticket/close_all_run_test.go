@@ -198,18 +198,28 @@ func TestCloseAllWhenAFillIsNotTold(t *testing.T) {
 		"a part long before":           {before: "65", end: SweepClosed, left: "0", from: settleTime, to: quick},
 		"a part now":                   {during: "65", late: 3 * time.Second, end: SweepClosed, left: "0", from: 3 * time.Second, to: 6 * time.Second},
 		"a part before and a part now": {before: "30", during: "35", late: 3 * time.Second, end: SweepClosed, left: "0", from: 3 * time.Second, to: 6 * time.Second},
-		"nothing, without a trade book": {setUp: func(b *bench) { b.server.Refuse("/tradebook", 500, "no") },
-			end: SweepClosed, left: "0", from: 2 * settleTime, to: 2*settleTime + time.Second},
-		"a part now, without a trade book": {during: "65", late: 1800 * time.Millisecond, setUp: func(b *bench) { b.server.Refuse("/tradebook", 500, "no") },
-			end: SweepClosed, left: "0", from: 2 * settleTime, to: 5 * time.Second},
+		"nothing, without a trade book": {
+			setUp: func(b *bench) { b.server.Refuse("/tradebook", 500, "no") },
+			end:   SweepClosed, left: "0", from: 2 * settleTime, to: 2*settleTime + time.Second,
+		},
+		"a part now, without a trade book": {
+			during: "65", late: 1800 * time.Millisecond, setUp: func(b *bench) { b.server.Refuse("/tradebook", 500, "no") },
+			end: SweepClosed, left: "0", from: 2 * settleTime, to: 5 * time.Second,
+		},
 		// The trade book of the list is missing, so nobody knows that this part is an old one.
-		"a part long before, and no trade book for the list": {before: "65", setUp: func(b *bench) { b.server.Inject("/tradebook", fakeoa.ErrorBefore()) },
-			end: SweepClosed, left: "0", from: 2 * settleTime, to: 2*settleTime + time.Second},
-		"nothing, and the trade book fails once": {setUp: func(b *bench) { b.server.Inject("/tradebook", fakeoa.Fault{}, fakeoa.ErrorBefore()) },
-			end: SweepClosed, left: "0", from: settleTime, to: quick},
+		"a part long before, and no trade book for the list": {
+			before: "65", setUp: func(b *bench) { b.server.Inject("/tradebook", fakeoa.ErrorBefore()) },
+			end: SweepClosed, left: "0", from: 2 * settleTime, to: 2*settleTime + time.Second,
+		},
+		"nothing, and the trade book fails once": {
+			setUp: func(b *bench) { b.server.Inject("/tradebook", fakeoa.Fault{}, fakeoa.ErrorBefore()) },
+			end:   SweepClosed, left: "0", from: settleTime, to: quick,
+		},
 		// Nothing shows this fill in time. The close is too large then, and nobody calls it closed.
-		"a part now, and nothing shows it": {during: "65", late: 5 * time.Second, setUp: func(b *bench) { b.server.Refuse("/tradebook", 500, "no") },
-			end: SweepBare, reason: "its close was filled, and the position book shows -65", left: "-65", from: 2 * settleTime, to: 5 * time.Second},
+		"a part now, and nothing shows it": {
+			during: "65", late: 5 * time.Second, setUp: func(b *bench) { b.server.Refuse("/tradebook", 500, "no") },
+			end: SweepBare, reason: "its close was filled, and the position book shows -65", left: "-65", from: 2 * settleTime, to: 5 * time.Second,
+		},
 		// An empty book is what many brokers answer when they could not read it.
 		"nothing, and the trade book is empty": {setUp: func(b *bench) {
 			b.server.Inject("/tradebook", slices.Repeat([]fakeoa.Fault{{Status: 200, Body: `{"status":"success","mode":"live","data":[]}`}}, 20)...)
@@ -355,8 +365,10 @@ func TestCloseAllKeepsWhatCannotBeCancelled(t *testing.T) {
 			b.server.Behave(func(h *fakeoa.Behavior) { h.IgnoreCancels = true })
 			time.AfterFunc(8*time.Second, func() { b.server.Behave(func(h *fakeoa.Behavior) { h.Shapes.BlankOrders = true }) })
 		}, "OpenAlgo accepted the cancel of its order, and it may still arrive. Look at the order", SweepUnknown, true},
-		"the request is lost": {func(b *bench) { b.server.Inject("/cancelorder", fakeoa.LostRequest()) },
-			"it is not known whether the cancel of its order arrives, and it may still do so. Look at the order", SweepKept, true},
+		"the request is lost": {
+			func(b *bench) { b.server.Inject("/cancelorder", fakeoa.LostRequest()) },
+			"it is not known whether the cancel of its order arrives, and it may still do so. Look at the order", SweepKept, true,
+		},
 		"nothing is known at all": {func(b *bench) {
 			b.server.Inject("/cancelorder", fakeoa.LostReply())
 			b.server.Refuse("/orderbook", 500, "no")
@@ -463,16 +475,20 @@ func TestCloseAllCancelsTheStopLast(t *testing.T) {
 		reason  string
 		cancels int
 	}{
-		"the cancel of the target is lost": {func(b *bench) { b.server.Inject("/cancelorder", fakeoa.LostRequest()) },
-			"it is not known whether the cancel of its order arrives, and it may still do so. Look at the order", 1},
+		"the cancel of the target is lost": {
+			func(b *bench) { b.server.Inject("/cancelorder", fakeoa.LostRequest()) },
+			"it is not known whether the cancel of its order arrives, and it may still do so. Look at the order", 1,
+		},
 		"the cancel of the target is ignored": {func(b *bench) {
 			b.server.Behave(func(h *fakeoa.Behavior) { h.IgnoreCancels = true })
 		}, "OpenAlgo accepted the cancel of its order, " + arrive, 1},
 		"the cancel of the target takes long": {func(b *bench) {
 			b.server.Behave(func(h *fakeoa.Behavior) { h.CancelDelay = 15 * time.Second })
 		}, "OpenAlgo accepted the cancel of its order, " + arrive, 1},
-		"the order book cannot be read": {func(b *bench) { b.server.Refuse("/orderbook", 500, "no") },
-			"no order book has shown whether the cancel of its order worked. Look at the order", 1},
+		"the order book cannot be read": {
+			func(b *bench) { b.server.Refuse("/orderbook", 500, "no") },
+			"no order book has shown whether the cancel of its order worked. Look at the order", 1,
+		},
 		"nothing is known at all": {func(b *bench) {
 			b.server.Inject("/cancelorder", fakeoa.LostReply())
 			b.server.Refuse("/orderbook", 500, "no")
@@ -790,7 +806,7 @@ func (l *lostCloses) ClosePosition(ctx context.Context, o trade.FullClose) trade
 	l.mu.Lock()
 	now := time.Now()
 	l.tries = append(l.tries, now)
-	l.attempts[o.Ref.Symbol]++
+	l.attempts[o.Symbol]++
 	lost := now.Before(l.until)
 	l.mu.Unlock()
 	if lost {
@@ -1222,12 +1238,18 @@ func TestCloseAllChecksThePositionBook(t *testing.T) {
 		"the book does not list it any more":  {before: func(b *bench) { b.server.Behave(func(h *fakeoa.Behavior) { h.HideFlatRows = true }) }, end: SweepClosed, text: "It is closed.", left: "0"},
 		"the book is far too late":            {late: 20 * time.Second, end: SweepUnknown, reason: "its close was filled, and the position book still shows 130. Look at the position", text: "1 UNKNOWN: ", left: "0"},
 		"the book is far too late for a stop": {late: 20 * time.Second, stop: true, end: SweepUnknown, reason: "its close was filled, and the position book still shows 130. Look at the position", text: "1 MAY BE OPEN WITHOUT ITS STOP: ", left: "0"},
-		"another program bought more": {late: 2 * time.Second, before: elsewhere(trade.Buy, "65"), end: SweepUnknown,
-			reason: "its close was filled, and the position book still shows 65. Look at the position", text: "1 UNKNOWN: ", left: "65"},
-		"another program bought much more": {late: 2 * time.Second, stop: true, before: elsewhere(trade.Buy, "195"), end: SweepBare,
-			reason: "its close was filled, and the position book shows 195", text: "1 IS OPEN WITHOUT ITS STOP: ", left: "195"},
-		"another program closed a part": {late: 2 * time.Second, before: elsewhere(trade.Sell, "65"), end: SweepStillOpen,
-			reason: "its close was filled, and the position book shows -65", text: "1 STILL OPEN: ", left: "-65"},
+		"another program bought more": {
+			late: 2 * time.Second, before: elsewhere(trade.Buy, "65"), end: SweepUnknown,
+			reason: "its close was filled, and the position book still shows 65. Look at the position", text: "1 UNKNOWN: ", left: "65",
+		},
+		"another program bought much more": {
+			late: 2 * time.Second, stop: true, before: elsewhere(trade.Buy, "195"), end: SweepBare,
+			reason: "its close was filled, and the position book shows 195", text: "1 IS OPEN WITHOUT ITS STOP: ", left: "195",
+		},
+		"another program closed a part": {
+			late: 2 * time.Second, before: elsewhere(trade.Sell, "65"), end: SweepStillOpen,
+			reason: "its close was filled, and the position book shows -65", text: "1 STILL OPEN: ", left: "-65",
+		},
 		// It is empty for a second, and that is not the truth.
 		"another program bought more, and the book is empty at first": {before: func(b *bench) {
 			b.server.CacheBook() // OpenAlgo still knows the old size
@@ -1350,8 +1372,10 @@ func TestCloseAllWithTwoStops(t *testing.T) {
 		reason string
 		text   string
 	}{
-		"the second cancel is refused": {func(b *bench) { b.server.Inject("/cancelorder", fakeoa.Fault{}, fakeoa.RateLimited()) },
-			SweepKept, false, "only a part of its stops is left: ", "1 not closed: "},
+		"the second cancel is refused": {
+			func(b *bench) { b.server.Inject("/cancelorder", fakeoa.Fault{}, fakeoa.RateLimited()) },
+			SweepKept, false, "only a part of its stops is left: ", "1 not closed: ",
+		},
 		"nobody knows about the first": {func(b *bench) {
 			b.server.Inject("/cancelorder", fakeoa.LostReply())
 			b.server.Refuse("/orderbook", 500, "no")
@@ -1978,8 +2002,10 @@ func TestTheEndOfTheProgramDuringACloseAll(t *testing.T) {
 		left  int // in the journal
 	}{
 		"it is closed": {func(*bench) {}, SweepClosed, Partly, "1 not sent: the program ended. 1 closed.", "0", 0},
-		"its close may be refused": {func(b *bench) { b.server.Inject("/placesmartorder", refusedBy("no", false)) },
-			SweepUnknown, Unknown, "1 MAY BE OPEN WITHOUT ITS STOP: " + put.Symbol + ". 1 not sent: the program ended.", "-65", 1},
+		"its close may be refused": {
+			func(b *bench) { b.server.Inject("/placesmartorder", refusedBy("no", false)) },
+			SweepUnknown, Unknown, "1 MAY BE OPEN WITHOUT ITS STOP: " + put.Symbol + ". 1 not sent: the program ended.", "-65", 1,
+		},
 		"its close is refused": {func(b *bench) { b.server.Inject("/placesmartorder", fakeoa.RateLimited()) }, SweepBare, NotSent, "1 IS OPEN WITHOUT ITS STOP: " + put.Symbol + ". 1 not sent: the program ended.", "-65", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -2220,8 +2246,12 @@ func randomCloses(t *testing.T, seed uint64) {
 		against string // the same for a short one
 	}
 	all := []held{
-		{contract, market.ProductNRML, 130, "60", "190"}, {put, market.ProductNRML, 130, "60", "190"}, {contract, market.ProductMIS, 65, "60", "190"},
-		{stock, market.ProductMIS, 40, "1400", "1600"}, {twin, market.ProductMIS, 10, "1400", "1600"}, {stock, market.ProductCNC, 5, "1400", "1600"},
+		{contract, market.ProductNRML, 130, "60", "190"},
+		{put, market.ProductNRML, 130, "60", "190"},
+		{contract, market.ProductMIS, 65, "60", "190"},
+		{stock, market.ProductMIS, 40, "1400", "1600"},
+		{twin, market.ProductMIS, 10, "1400", "1600"},
+		{stock, market.ProductCNC, 5, "1400", "1600"},
 	}
 	r.Shuffle(len(all), func(i, j int) { all[i], all[j] = all[j], all[i] })
 	all = all[:1+r.IntN(len(all))]
@@ -2294,7 +2324,13 @@ func randomCloses(t *testing.T, seed uint64) {
 		faults := func() (list []fakeoa.Fault) {
 			for range 12 {
 				list = append(list, []fakeoa.Fault{
-					{}, {}, {}, {}, {}, {}, fakeoa.LostReply(), fakeoa.LostRequest(), fakeoa.ErrorAfter(), fakeoa.ErrorBefore(), fakeoa.RateLimited(),
+					{},
+					{},
+					{},
+					{},
+					{},
+					{},
+					fakeoa.LostReply(), fakeoa.LostRequest(), fakeoa.ErrorAfter(), fakeoa.ErrorBefore(), fakeoa.RateLimited(),
 					fakeoa.Slow(5 * time.Second), fakeoa.Late(6 * time.Second), fakeoa.Unanswered(),
 				}[r.IntN(14)])
 			}

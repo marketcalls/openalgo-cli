@@ -185,7 +185,7 @@ func (ch *charting) tick(t stream.Tick, p *prices, at time.Time) {
 	if ch.builder == nil || t.Ref != ch.ref || t.Last.IsZero() || !p.last.value.Equal(t.Last) {
 		return // a price that is held back is not drawn either
 	}
-	if ch.core.marketOf(t.Ref.Exchange) == market.MarketClosed {
+	if ch.core.marketOf(t.Exchange) == market.MarketClosed {
 		return // it would start a candle that never existed
 	}
 	// The server's clock decides the candle, unless it is wrong.

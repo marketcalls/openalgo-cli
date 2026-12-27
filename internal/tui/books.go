@@ -158,7 +158,7 @@ func (m *model) positionTexts(p engine.Position, columns []column) []string {
 	case p.Stop.State == engine.StopWatching:
 		stop = unknown // the other terminal knows
 	case p.Stop.StopPrice.IsZero():
-		stop = "none"
+		stop = none
 	}
 	if columns[3].width > 0 {
 		last = price(p.Instrument, p.Price.Last)

@@ -147,8 +147,10 @@ func TestPriceOfAClose(t *testing.T) {
 	}{
 		{name: "pushed", want: "130"},
 		{name: "only in the trade book, with a limit", fate: fate{noPush: true}, limited: true, want: "130"},
-		{name: "only from the status call, with a limit", fate: fate{noPush: true}, limited: true, want: "~130",
-			change: func(b *bench) { b.server.badTrades = true }},
+		{
+			name: "only from the status call, with a limit", fate: fate{noPush: true}, limited: true, want: "~130",
+			change: func(b *bench) { b.server.badTrades = true },
+		},
 		{name: "only from the status call, without a limit", fate: fate{noPush: true}, want: "~130"},
 		{name: "never", fate: fate{noPrice: true}, limited: true, want: "~130"},
 		{name: "never, and the price has moved", fate: fate{noPrice: true, noPush: true}, limited: true, quote: "95", want: "~325"},

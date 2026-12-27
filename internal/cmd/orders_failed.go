@@ -49,7 +49,7 @@ func failedOrders(data any) error {
 	var failed []string
 	count := func(result orderResult, name string) {
 		total++
-		if result.Status != "success" {
+		if result.Status != statusSuccess {
 			failed = append(failed, name+": "+wire.Line(string(result.Message)))
 		}
 	}

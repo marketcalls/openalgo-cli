@@ -381,10 +381,12 @@ func chainDays(from, to market.Date) string {
 	return fmt.Sprintf("%d days", days)
 }
 
+const whyChoose = "choose a contract first"
+
 func (p *chainPanel) Actions() []Action {
 	contract := func(f Frame) (bool, string) {
 		if p.picked(f) == nil {
-			return false, "choose a contract first"
+			return false, whyChoose
 		}
 		return true, ""
 	}
