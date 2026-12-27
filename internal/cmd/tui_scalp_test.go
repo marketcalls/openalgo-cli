@@ -230,7 +230,7 @@ func TestWhatIsSaidOfAnEntryAtTheEnd(t *testing.T) {
 			"BUY 7531 " + place + " was cancelled a moment ago, and the books can still show that more of it filled. Look at your positions: that part has no stop.",
 			"BUY " + place + " was cancelled a moment ago, and the books can still show that more of it filled. Look at your positions: that part has no stop.",
 		},
-		"nothing filled": {engine.Order{Purpose: store.PurposeEntry, Side: trade.Buy, State: engine.OrderCancelled, Limit: limit, Filled: filled(0)}, "", ""},
+		"nothing filled":    {engine.Order{Purpose: store.PurposeEntry, Side: trade.Buy, State: engine.OrderCancelled, Limit: limit, Filled: filled(0)}, "", ""},
 		"a cancelled close": {engine.Order{Purpose: store.PurposeClose, Side: trade.Sell, State: engine.OrderCancelled}, "", ""},
 	} {
 		test.order.Instrument, test.order.Mode, test.order.Quantity = market.Instrument{Ref: market.Ref{Exchange: "NFO", Symbol: "D"}}, trade.ModeLive, quantity
