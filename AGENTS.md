@@ -1,6 +1,6 @@
 # OpenAlgo CLI
 
-A single-binary CLI for the API of a self-hosted OpenAlgo server: orders, positions, market data, options, strategies, backtests and notifications from the command line, and two full-screen programs for a person: the trading terminal (`openalgo tui`), where every order is reviewed, and the keyboard scalper (`openalgo scalp`), where one key sends a market order. It needs Go 1.26 or newer to build.
+A single-binary CLI for the API of a self-hosted OpenAlgo server: orders, positions, market data, options, strategies, backtests and notifications from the command line, and two full-screen programs for a person: the trading terminal (`openalgo tui`), where every order is reviewed, and the keyboard scalper (`openalgo scalp`), where one key sends an order without a question. It needs Go 1.26 or newer to build.
 
 ## Core Principle: Generate Everything
 
@@ -96,7 +96,7 @@ The design is in [docs/specs/2026-12-24-terminal-design.md](docs/specs/2026-12-2
 
 ## The keyboard scalper (`openalgo scalp`)
 
-The design is in [docs/specs/2026-12-24-scalper-design.md](docs/specs/2026-12-24-scalper-design.md). It places real orders and runs stops by itself, so a mistake here costs someone money.
+The design is in [docs/specs/2026-12-24-scalper-design.md](docs/specs/2026-12-24-scalper-design.md). It places real orders and runs stops by itself, so a mistake here costs someone money. Entries are market orders, or limit orders with a cap when the trader chose that with `n`: [docs/specs/2026-12-27-limit-entry-design.md](docs/specs/2026-12-27-limit-entry-design.md). The trader can set a loss limit of the day with `l`: [docs/specs/2026-12-27-loss-limit-design.md](docs/specs/2026-12-27-loss-limit-design.md).
 
 | Package | What it holds |
 |---|---|
@@ -118,6 +118,9 @@ Rules:
 
 - **The property that must always hold:** the account never ends up with a position the trader did not ask for, and an open protected position always has a working stop or an alarm on the screen. The random tests check it against the true ledger of the fake server.
 - **Never send an order again when its outcome is unknown.** Only a full close may be repeated, because the server works out its size, and by itself only while no row of the order book can be the first one. It is always the smart order with quantity 0 and position size 0.
+- **Of what the keys and the stops send, only an entry can be a limit order**, and MARKET is the default. Closing, halving, stops, targets, F6 and an arrow against the position go to the market. The only thing that may delay a close for a limit entry is its cancel: until that has any answer, 500 ms at most.
+- **The screen says MARKET or LIMIT in its second line in every state in which an entry key works**, and a limit is worked out from a fresh bid or ask or the press is refused. Nothing falls back to MARKET without a word.
+- **The loss limit stops entries and nothing else.** Whatever opens a position asks `limitWhy` first; what closes one never does. It closes nothing by itself. Every change of a position goes through the count in `tally.go`, and the net of each row is always `contract.here`.
 - **Prices and quantities are decimals**, never `float64`.
 - **All decisions are in `core`, which one goroutine runs** and which does no I/O. Time comes in from outside, so tests use a simulated clock and never sleep.
 - **A failure found by the random test becomes a named test** before it is fixed. Run more sessions with `ENGINE_SESSIONS=20000 go test ./internal/engine -run Random`, and repeat one with `ENGINE_SEED=<seed> ENGINE_SESSIONS=1`.

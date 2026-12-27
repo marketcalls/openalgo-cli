@@ -126,6 +126,45 @@ func (o *Offset) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// The smallest and the largest cap of a limit entry, in percent of the best price.
+var minCap, maxCap = decimal.New(1, -1), decimal.NewFromInt(20)
+
+// ErrCap says what a cap can be.
+var ErrCap = fmt.Errorf("the cap must be from %s%% to %s%% of the best price", minCap, maxCap)
+
+// ValidateCap returns nil when the offset can be how far a limit entry may go beyond
+// the best price. It is a percentage: the same number of points is little for one
+// contract and more than the whole price of another.
+func (o Offset) ValidateCap() error {
+	if !o.Percent || o.Value.LessThan(minCap) || o.Value.GreaterThan(maxCap) {
+		return ErrCap
+	}
+	return nil
+}
+
+// LimitFrom works out the limit of an entry that may be at most a cap worse than the
+// best price on the other side of the book: the ask for a buy and the bid for a sell. It
+// is rounded to a tick towards the best price, so that the cap is never exceeded.
+func (in Instrument) LimitFrom(best decimal.Decimal, limit Offset, buy bool) (decimal.Decimal, error) {
+	switch {
+	case !in.TickSize.IsPositive():
+		return decimal.Zero, errors.New("its tick size is not known, so no limit can be worked out")
+	case !best.IsPositive():
+		return decimal.Zero, errors.New("there is no price to work out a limit from")
+	}
+	if err := limit.ValidateCap(); err != nil {
+		return decimal.Zero, err
+	}
+	price := in.RoundPrice(best.Add(limit.Points(best)), RoundDown)
+	if !buy {
+		price = in.RoundPrice(best.Sub(limit.Points(best)), RoundUp)
+	}
+	if !price.IsPositive() {
+		return decimal.Zero, errors.New("the price is too low to work out a limit")
+	}
+	return price, nil
+}
+
 // Protection is how far the stop, the target and the trailing stop are from the
 // entry price, as the trader set them. Each one may be off: one that is not set
 // does not exist, and is never replaced by the entry price.

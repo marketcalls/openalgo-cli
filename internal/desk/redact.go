@@ -34,7 +34,7 @@ func (s *Snapshot) Redacted() *Snapshot {
 			o.StatusText = hidden(o.StatusText) // no word this program knows
 		}
 		o.ID, o.Reason = "", hidden(o.Reason)
-		o.Quantity, o.Filled, o.AveragePrice = decimal.Zero, none, decimal.Zero
+		o.Quantity, o.Filled, o.AveragePrice, o.Limit = decimal.Zero, none, decimal.Zero, decimal.Zero
 	})
 	out.Trades.Read = s.Trades.redacted()
 	out.Trades.Rows = redactedRows(s.Trades.Rows, func(t *trade.TradeRow) {

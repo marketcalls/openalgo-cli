@@ -11,6 +11,9 @@ All notable changes to the OpenAlgo CLI. This is a 0.x version: commands, flags 
 - **A position is only called closed when the position book shows it.** Until then the line is being checked, and what is still open after its close is named with its size.
 - **A position that is left without its stop is an alarm.** If the orders on a position were cancelled and its close then fails, or nobody knows whether the stop is still there, the first notice on the screen names it until you dismiss it. An outage of OpenAlgo right after the cancel does not keep the close back: it leaves when the server answers again in the same mode, for at most 30 seconds.
 - **"Sent from here" says what became of each order and each position:** cancelled, closed, filled before, still open, not sent or unknown. `x` there sends nothing more. After a restart nothing goes on by itself.
+- **The scalper can enter with limit orders that have a cap.** Press `n` while scalping is off and choose `0.1%` to `20%`: a buy then fills at most that much above the ask, and a sell at most that much below the bid. What has not filled after 2 seconds is cancelled. The second line of the screen always says `MARKET` or `LIMIT`, and each arrow key shows how far it can fill. Market orders stay the default, and exits are always market orders. Coins of a spot market have no limit entries yet: they are refused, and no market order goes out in their place. If the program is killed in the 2 seconds before the cancel, the order stays at the broker and can fill without a stop; the next start cancels it.
+- **The scalper has a loss limit of the day.** Press `l` and type an amount. When you have lost that much in the scalper, scalping turns off and no position is opened until the next trading day of the exchange. It closes nothing: your stops, `x`, `h`, F6 and F7 go on working. Live and sandbox mode have a limit each. Raising it needs scalping off and a wait of 60 seconds. An older version of the program drops the limit when it saves.
+- **New alarms in the scalper:** a limit order that could not be cancelled, one that may be open at your broker, and `COINS MAY HAVE NO STOP` when the wallet has more of a coin than your orders here explain.
 
 ### Changed
 
@@ -54,6 +57,10 @@ All notable changes to the OpenAlgo CLI. This is a 0.x version: commands, flags 
 
 ### Fixed in the scalper
 
+- **Coins of an order that is found late are not counted twice,** which could sell coins you had before, and coins of an order that the broker reports as cancelled with nothing filled are not forgotten when they did fill.
+- **After a restart** an entry of the last session gets its stop also when there had been no price for one yet, a position in doubt can still be recognized as your own, and the first press is not refused for a contract with nothing open.
+- **Pressing `x` again no longer sends another piece** when the position shows that the last one was sold.
+- **An order whose reply comes after its position was closed** is followed again and gets its stop, and an alarm says when an order may be open in the other mode.
 - **No entry that is late.** When the computer sleeps or stands still while an entry is being saved, the entry is dropped and the scalper says to press again. Exits and stops are not held back.
 - **A paste whose end gets lost no longer leaves the scalper deaf.** After one second without text, Esc, Ctrl+C or F6 works again, and nothing of the paste is used.
 - **A pasted value can no longer remove a stop,** and a stop distance larger than the price no longer replaces a stop that works. The old one stays, and the scalper says why.

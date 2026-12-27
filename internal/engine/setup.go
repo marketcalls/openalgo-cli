@@ -173,7 +173,7 @@ const (
 // changed.
 func (c *core) renumber() {
 	s := &c.setup
-	parts := []string{c.broker, string(c.mode), string(s.product), fmt.Sprint(s.kind, s.lots, s.loading)}
+	parts := []string{c.broker, string(c.mode), string(s.product), fmt.Sprint(s.kind, s.lots, s.loading), c.entryCap.String()}
 	for _, ref := range s.panels() {
 		parts = append(parts, ref.Name(), c.instrument(ref).LotSize.String())
 	}

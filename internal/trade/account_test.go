@@ -251,11 +251,11 @@ func TestOrderStatus(t *testing.T) {
 func sameOrder(t *testing.T, got, want Order) {
 	t.Helper()
 	sameFilled := got.Filled.Valid == want.Filled.Valid && got.Filled.Decimal.Equal(want.Filled.Decimal)
-	if !sameFilled || !got.Quantity.Equal(want.Quantity) || !got.AveragePrice.Equal(want.AveragePrice) || !got.Trigger.Equal(want.Trigger) {
+	if !sameFilled || !got.Quantity.Equal(want.Quantity) || !got.AveragePrice.Equal(want.AveragePrice) || !got.Limit.Equal(want.Limit) || !got.Trigger.Equal(want.Trigger) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
 	}
 	for _, order := range []*Order{&got, &want} {
-		order.Filled, order.Quantity, order.AveragePrice, order.Trigger = decimal.NullDecimal{}, decimal.Decimal{}, decimal.Decimal{}, decimal.Decimal{}
+		order.Filled, order.Quantity, order.AveragePrice, order.Limit, order.Trigger = decimal.NullDecimal{}, decimal.Decimal{}, decimal.Decimal{}, decimal.Decimal{}, decimal.Decimal{}
 	}
 	if got != want {
 		t.Errorf("got  %+v\nwant %+v", got, want)
@@ -264,7 +264,7 @@ func sameOrder(t *testing.T, got, want Order) {
 
 func TestOrderBook(t *testing.T) {
 	c, _ := newStub(t, only("/orderbook", says(200, `{"data":{"orders":[
-		{"orderid":1100000000012345678,"symbol":"NIFTY29DEC2624500CE","exchange":"NFO","action":"SELL","quantity":65,"price":0,"trigger_price":90.5,"pricetype":"SL-M","product":"NRML","order_status":"open","timestamp":"09:20:01"},
+		{"orderid":1100000000012345678,"symbol":"NIFTY29DEC2624500CE","exchange":"NFO","action":"SELL","quantity":65,"price":90.25,"trigger_price":90.5,"pricetype":"SL","product":"NRML","order_status":"open","timestamp":"09:20:01"},
 		{"orderid":"","symbol":"X","exchange":"NSE","order_status":"rejected"}
 	],"statistics":{"total_buy_orders":0}},"status":"success"}`)))
 	book := c.OrderBook(t.Context())
@@ -272,7 +272,7 @@ func TestOrderBook(t *testing.T) {
 		t.Fatalf("got %+v", book)
 	}
 	read := book.Find(ModeLive, "1100000000012345678")
-	if read.Reading != Reported || !read.Order.Status.Resting() || read.Order.Side != Sell || !read.Order.Trigger.Equal(dec("90.5")) || read.Order.Filled.Valid {
+	if read.Reading != Reported || !read.Order.Status.Resting() || read.Order.Side != Sell || !read.Order.Trigger.Equal(dec("90.5")) || !read.Order.Limit.Equal(dec("90.25")) || read.Order.Filled.Valid {
 		t.Errorf("got %+v", read)
 	}
 

@@ -1,0 +1,24 @@
+ broker1 │ [1;7m LIVE [m │ [1mNIFTY[m NFO 24,512.40 │ 29DEC26 │ NRML │ feed ok   day +1,840 
+[1;7m SCALPING ON   LIVE, real orders         LIMIT 2%  lots 2 (130)       Esc = off [m
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃                                                                              ┃
+┃[1;7m                                    ALARM                                     [m┃
+┃[1;7m                     A LIMIT ORDER COULD NOT BE CANCELLED                     [m┃
+┃                                                                              ┃
+┃    [1mThe BUY order 1234 of NIFTY29DEC2624500CE can still fill up to 114.60.[m    ┃
+┃    [1mIt is cancelled again every 2 seconds. A stop here covers what fills.[m     ┃
+┃    [1mCancel it at your broker.[m                                                 ┃
+┃                                                                              ┃
+┃    since 11:02:24, 7s ago                                                    ┃
+┃                                                                              ┃
+┣━[1m POSITION [m━━━━━━━━━ QTY ━━━ ENTRY ━━━━━━━ P&L ━━━━ STOP ━━ TARGET ━━━━━━━━━━━┫
+┃   no open position                                                           ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━[1m F6 close all   Enter I have read this [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛

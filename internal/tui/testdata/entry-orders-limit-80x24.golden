@@ -1,0 +1,24 @@
+ broker1 │ [1m SANDBOX [m │ [1mNIFTY[m NFO 24,512.40 │ 29DEC26 │ NRML │ feed ok    day -- 
+[1m KEYBOARD SCALPING OFF[m   turned off by you  LIMIT 2%  lots 2 (130)[1m       a = on [m
+┌─[1m CALL 24500 (chart) [m───┬─[1m STRIKES [m─ at the money ───┬─[1m PUT 24500 [m────────────┐
+│ last [1m    112.35[m        │    172.10  24400     58.20 │ last [1m     98.60[m        │
+│ bid      112.30        │    140.25  24450     76.40 │ bid       98.55        │
+│ ask   [1;7m[m┏━[1m ENTRY ORDERS [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓[1;7m[m       │
+│ Up    ┃                                                              ┃       │
+│ Down  ┃   MARKET  fills at once, at whatever price there is          ┃       │
+├─[1m POSIT[m┃ [1m> [mLIMIT   at most [[1;7m2%[m         ] worse than the best price    ┃[1m[m───────┤
+│   no o┃                                                              ┃       │
+│       ┃ Call now  buy up to 114.60, sell down to 110.10              ┃       │
+│       ┃ Put now   buy up to 100.60, sell down to 96.60               ┃       │
+│       ┃                                                              ┃       │
+├─[1m LAST [m┃ What has not filled after 2 seconds is cancelled, so you can ┃[1m[m─ TOOK ┤
+│ no ord┃ get a part or nothing. The cap counts from the ask for a buy ┃       │
+│       ┃ and the bid for a sell: it does not limit the spread itself. ┃       │
+│       ┃ x, h, F6, stops and targets stay market orders.              ┃       │
+│       ┗━[1m Enter save   Esc cancel [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛       │
+├─ MESSAGES ───────────────────────────────────────────────────────────────────┤
+│ 11:02:11  Keyboard scalping is off.                                          │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ [1m[ ][m strike  [1m+ -[m lots  [1mx[m close  [1mh[m half  [1mr[m reverse  [1mF6[m close all  [1mF7[m cancel      
+ [1mTab[m next  [1ms[m stops  [1m/[m symbol  [1me[m expiry  [1mp[m product  [1mc[m chart  [1m?[m help  [1mq[m quit      

@@ -37,6 +37,7 @@ type field struct {
 
 	at    time.Time // when a price was last accepted
 	alive time.Time // when it last changed or was read by REST: a feed can repeat an old price
+	asked time.Time // when the REST request for this price was sent, zero for one of the live connection
 	since time.Time // since when prices have arrived without a pause
 
 	fed   time.Time // when the live connection last delivered a price
@@ -51,7 +52,7 @@ func (f *field) accept(price decimal.Decimal, now time.Time, proven bool) {
 	if proven || !price.Equal(f.value) {
 		f.alive = now
 	}
-	f.value, f.held, f.at = price, decimal.Zero, now
+	f.value, f.held, f.at, f.asked = price, decimal.Zero, now, time.Time{}
 }
 
 // streamed takes a price from the live connection and reports whether it was
@@ -69,12 +70,16 @@ func (f *field) streamed(price decimal.Decimal, level stream.Level, now time.Tim
 }
 
 // quoted takes a price from a REST quote, which can also confirm or refute one
-// that is held back.
-func (f *field) quoted(price decimal.Decimal, now time.Time) bool {
+// that is held back. The request for it was sent at asked.
+func (f *field) quoted(price decimal.Decimal, asked, now time.Time) bool {
 	if price.IsPositive() && f.held.IsPositive() && price.Sub(f.held).Abs().LessThanOrEqual(f.held.Shift(-1)) {
 		f.value = f.held
 	}
-	return f.offer(price, byREST, now)
+	if !f.offer(price, byREST, now) {
+		return false
+	}
+	f.asked = asked
+	return true
 }
 
 func (f *field) offer(price decimal.Decimal, level stream.Level, now time.Time) bool {
@@ -135,11 +140,12 @@ func (p *prices) stream(t stream.Tick, now time.Time) bool {
 	return last || bid || ask
 }
 
-// quote takes in a REST quote and reports whether any price in it was accepted.
-func (p *prices) quote(q trade.Quote, now time.Time) bool {
-	last := p.last.quoted(q.Last, now)
-	bid := p.bid.quoted(q.Bid, now)
-	ask := p.ask.quoted(q.Ask, now)
+// quote takes in a REST quote that was asked for then, and reports whether any price in it
+// was accepted.
+func (p *prices) quote(q trade.Quote, asked, now time.Time) bool {
+	last := p.last.quoted(q.Last, asked, now)
+	bid := p.bid.quoted(q.Bid, asked, now)
+	ask := p.ask.quoted(q.Ask, asked, now)
 	if last || bid || ask {
 		p.source = PriceQuote
 	}

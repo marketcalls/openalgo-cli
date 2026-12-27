@@ -38,6 +38,7 @@ type exit struct {
 	force     time.Time // the trader pressed again although the outcome is not known
 	sold      bool      // the sale of a coin has filled, and nothing was bought since it was sent
 	bought    time.Time // when more of the coin was last known to be bought, or zero
+	empty     bool      // nothing was held when it began, only a limit entry was open, and nothing has shown since
 	why       string    // what went wrong last
 	reverse   *press    // the entry to send once the position is flat
 }
@@ -46,6 +47,7 @@ type exit struct {
 // that it lets a close with an unknown outcome be sent again.
 func (c *core) startExit(a *contract, purpose store.Purpose, pressedAt time.Time, shown decimal.Decimal) {
 	c.discard(a, "the position is being closed")
+	c.callOff(a) // before any close leaves, see inTheWay
 	if x := a.exit; x != nil {
 		c.pressedAgain(a, x)
 		return
@@ -53,7 +55,7 @@ func (c *core) startExit(a *contract, purpose store.Purpose, pressedAt time.Time
 	if purpose == store.PurposeClose {
 		c.trust(a)
 	}
-	a.exit = &exit{purpose: purpose, pressedAt: pressedAt, shown: shown, started: c.now}
+	a.exit = &exit{purpose: purpose, pressedAt: pressedAt, shown: shown, started: c.now, empty: a.limitOpen() != nil && a.held().IsZero()}
 	c.save(a.mode)
 	c.pursue(a)
 }
@@ -121,7 +123,7 @@ func (c *core) closePosition(cmd ClosePosition) {
 	a := c.selectedContract(cmd.Key, "close")
 	switch {
 	case a == nil:
-	case a.here.IsZero() && !a.unclaimed && a.exit == nil && len(a.flying()) == 0:
+	case a.here.IsZero() && !a.unclaimed && a.exit == nil && len(a.orders) == 0:
 		c.askCloseElsewhere(a, c.pressedAt(cmd.PressedAt))
 	default:
 		c.startExit(a, store.PurposeClose, c.pressedAt(cmd.PressedAt), decimal.Zero)
@@ -136,7 +138,7 @@ func (c *core) closeAll(cmd CloseAll) {
 	}
 	count := 0
 	for _, a := range slices.Clone(c.contracts) {
-		ours := !a.here.IsZero() || len(a.flying()) > 0
+		ours := !a.here.IsZero() || len(a.orders) > 0
 		if a.mode == c.mode && ours {
 			c.startExit(a, store.PurposeClose, c.pressedAt(cmd.PressedAt), decimal.Zero)
 			count++
@@ -154,8 +156,14 @@ func (c *core) pursue(a *contract) {
 	if x == nil || c.frozen(a) || !a.hold.IsZero() || pending(a.in) {
 		return
 	}
-	if x.reverse != nil && c.now.Sub(x.pressedAt) > exitPatience {
-		c.dropReverse(a, "the close took longer than 3 seconds")
+	if r := x.reverse; r != nil {
+		since := x.pressedAt
+		if r.clearing {
+			since = x.started // the press waited for the end of a limit order, and its new limit is from then
+		}
+		if c.now.Sub(since) > exitPatience {
+			c.dropReverse(a, "the close took longer than 3 seconds")
+		}
 	}
 	if a.atBroker != nil {
 		c.releaseBroker(a) // the broker's stop could fire beside our close
@@ -169,7 +177,9 @@ func (c *core) pursue(a *contract) {
 	if slices.ContainsFunc(flying, (*order).inherited) {
 		return // an order of the last session has to be looked for first
 	}
+	c.callOff(a)
 	held := a.held()
+	x.empty = x.empty && held.IsZero()
 	switch {
 	case a.reduced, held.IsZero(), slices.ContainsFunc(flying, a.against):
 		// Either the position does not show an earlier close yet, or it is flat.
@@ -184,7 +194,18 @@ func (c *core) pursue(a *contract) {
 	case a.readsFlat() && !a.behind(), c.now.Before(x.next), !a.spot() && (c.now.Before(a.closeAfter) || c.overstated(a, held)):
 		return
 	}
+	if slices.ContainsFunc(flying, c.inTheWay) {
+		return
+	}
 	c.sendClose(a, x, held, flying)
+}
+
+// inTheWay reports whether a close has to wait a moment for a limit entry. What is left
+// of that entry rests at a price better than any other, so the close would trade with it
+// and the position would stay. Its cancel leaves first. Any answer to that will do, and
+// no answer is not waited for either.
+func (c *core) inTheWay(o *order) bool {
+	return o.limited() && o.phase == phaseAccepted && !o.answered && c.now.Sub(o.cancelled) < cancelFirst
 }
 
 // overstated reports whether the position book shows the other side, or an old
@@ -232,6 +253,8 @@ func (c *core) sendClose(a *contract, x *exit, held decimal.Decimal, flying []*o
 		case ok:
 		case (x.sold || !x.bought.IsZero()) && c.now.Sub(a.touched) < bookLate:
 			return // the wallet may be behind
+		case len(flying) > 0:
+			return // what is open can still buy, so the position is not closed before it has ended
 		case x.sold && a.missing.IsZero():
 			c.say("%s: what is left is too little to sell", c.name(a.ref()))
 			c.settle(a, decimal.Zero, c.now)
@@ -283,6 +306,12 @@ func (c *core) watchClose(a *contract, x *exit, o *order) {
 		looked := o.lookedAt.After(x.force) && a.same.last.After(x.force)
 		if looked || c.now.Sub(x.force) >= forceWait {
 			x.force = time.Time{}
+			if sold := o.side.Signed(a.same.size.Sub(a.point())); x.pieces && !o.full() && a.same.reported && a.same.last.After(o.repliedAt) && sold.IsPositive() {
+				// Only the position shows that it has worked. Another piece could sell more than
+				// is left, which a full close cannot, since the server works out its size.
+				c.finish(a, o, OrderUnknown, decimal.NewNullDecimal(sold))
+				return
+			}
 			c.giveUp(a, o)
 			x.next = c.now
 			c.pursue(a)
@@ -372,6 +401,8 @@ func (c *core) exited(a *contract, x *exit, completed bool) {
 		}
 	case x.reverse != nil:
 		c.warn("%s is closed, but not reversed: scalping is off", c.name(a.ref()))
+	case x.empty:
+		c.say("%s: nothing had filled, so there was nothing to close", c.name(a.ref()))
 	case x.nothing > 0:
 		c.say("%s was already closed", c.name(a.ref()))
 	default:
@@ -401,6 +432,9 @@ func (c *core) cancelWorking() {
 		c.discard(a, "all orders are being cancelled")
 		for _, o := range a.flying() {
 			switch {
+			case o.limited() && (o.phase == phaseSending || o.phase == phaseUnknown):
+				o.calledOff = true
+				c.say("%s: the %s order has no id yet, it is cancelled as soon as it has one", c.name(a.ref()), o.side)
 			case o.phase != phaseAccepted:
 				c.warn("%s: the %s order has no id yet, so it cannot be cancelled", c.name(a.ref()), o.side)
 			case o.reduces() && a.exit != nil:
@@ -524,7 +558,11 @@ func (c *core) fire(a *contract, reached hit) {
 		purpose, name, level = store.PurposeTarget, "target", a.stop.TargetPrice
 	}
 	price := c.reference(a, a.stop.Long)
-	c.warn("%s: %s %s reached at %s, closing", c.name(a.ref()), name, a.in.FormatPrice(level), a.in.FormatPrice(price))
+	if a.held().IsZero() && slices.ContainsFunc(a.flying(), (*order).limited) {
+		c.warn("%s: the price reached the %s while the limit order was open: cancelling it and closing what it filled", c.name(a.ref()), name)
+	} else {
+		c.warn("%s: %s %s reached at %s, closing", c.name(a.ref()), name, a.in.FormatPrice(level), a.in.FormatPrice(price))
+	}
 	c.startExit(a, purpose, c.now, price)
 }
 
@@ -559,9 +597,8 @@ func (c *core) setProtection(cmd SetProtection) {
 // trail starts again from the current price, so that it cannot be reached at
 // once by a price from long ago.
 func (c *core) newStop(a *contract, p market.Protection) {
-	a.want = nil
 	if !p.IsSet() {
-		a.stop, a.verify, a.unclaimed = nil, false, false
+		a.stop, a.want, a.verify, a.unclaimed = nil, nil, false, false
 		c.say("%s has no stop now", c.name(a.ref()))
 		c.save(a.mode)
 		return
@@ -570,7 +607,7 @@ func (c *core) newStop(a *contract, p market.Protection) {
 	entry, provisional := a.entry, false
 	if entry.IsZero() {
 		filling := len(a.legs) > 0 && a.legs[len(a.legs)-1].order != nil
-		entry, provisional = price, filling || len(a.flying()) > 0
+		entry, provisional = price, filling || len(a.flying()) > 0 || a.limitOpen() != nil
 	}
 	if entry.IsZero() {
 		c.warn("%s: there is no price yet to work out a stop from", c.name(a.ref()))
@@ -592,7 +629,7 @@ func (c *core) newStop(a *contract, p market.Protection) {
 		}
 		next = moved
 	}
-	a.stop, a.anchor, a.verify = &next, entry, false
+	a.stop, a.anchor, a.want, a.verify = &next, entry, nil, false
 	c.sayShared(a, a.held())
 	c.save(a.mode)
 	c.judge(a)

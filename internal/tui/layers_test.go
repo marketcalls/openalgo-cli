@@ -224,9 +224,9 @@ func TestNothingRunsTogether(t *testing.T) {
 	off := edited(offScene(), func(s *engine.Snapshot) { s.Activation.OffText = "press a to turn it on" })
 	blocked := edited(offScene(), func(s *engine.Snapshot) { s.Activation.Blocked = "the mode of the server is not known yet" })
 	for want, snap := range map[string]engine.Snapshot{
-		"SCALPING ON SANDBOX, no real orders lots 1 (0.00001) Esc = off":         coin,
-		"KEYBOARD SCALPING OFF press a to turn it on lots 2 (130) a = on":        off,
-		"KEYBOARD SCALPING OFF Not now: the mode of the server is not known yet": blocked,
+		"SCALPING ON SANDBOX, no real orders MARKET lots 1 (0.00001) Esc = off": coin,
+		"KEYBOARD SCALPING OFF press a to turn it on MARKET a = on":             off,
+		"SCALPING OFF Not now: the mode of the server is not known yet MARKET":  blocked,
 	} {
 		if page := shown(snap, size{80, 24}, nil); !strings.Contains(page, want) {
 			t.Errorf("no %q in %s", want, page)

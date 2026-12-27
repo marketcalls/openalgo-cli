@@ -23,6 +23,16 @@ const (
 	cancelAgain  = 2 * time.Second
 	cancelWithin = 5 * time.Second // a cancel that is not confirmed by then raises an alarm
 
+	// restsFor is how long a limit entry may wait for its price. The server knows no
+	// order that ends by itself. seenFirst is how long it is left alone after it was
+	// accepted, so that one status call can show that it has filled.
+	restsFor  = 2 * time.Second
+	seenFirst = 500 * time.Millisecond
+	// cancelFirst is how long a close waits for the answer to the cancel of a limit entry.
+	// What is left of that entry can be the best price there is, and the close would trade
+	// with it.
+	cancelFirst = 500 * time.Millisecond
+
 	// hangsFor is how long a request stays open before its order is looked for.
 	hangsFor = 3 * time.Second
 	// lookFor is how long the program looks for an entry with an unknown outcome.
@@ -63,6 +73,7 @@ type order struct {
 	purpose  store.Purpose
 	side     trade.Side
 	quantity decimal.Decimal // zero for a full close, where the server decides
+	limit    decimal.Decimal // the worst price of an entry that is a limit order, or zero
 	product  market.Product
 	mode     trade.Mode
 	strayed  bool // it landed in the other mode
@@ -78,10 +89,13 @@ type order struct {
 	orderID string
 	status  trade.OrderStatus
 	filled  decimal.NullDecimal
+	least   decimal.Decimal // how much had filled for certain when it ended without saying how much
 	sold    decimal.Decimal // how much of filled was there when the coins were last sold
 	average decimal.Decimal // from an order update, or added up from the trades
-	rough   decimal.Decimal // from a status call, where it can be one trade of several
-	reason  string
+	// averageOf is how much the update said had filled, or zero.
+	averageOf decimal.Decimal
+	rough     decimal.Decimal // from a status call, where it can be one trade of several
+	reason    string
 
 	held       decimal.Decimal     // the position before it
 	shows      []decimal.Decimal   // the sizes the position book showed until it ended
@@ -101,14 +115,21 @@ type order struct {
 	canceling bool
 	cancelled time.Time // when it was first asked to be cancelled, or zero
 	cancelAt  time.Time // when it may be asked again
+	answered  bool      // one of these requests has had an answer, whatever it said
 
-	seenIDs  []string  // similar orders that existed before it, in both modes
-	blind    bool      // the orders of its own mode had not been read by then, so an old one could be taken for it
-	unsure   bool      // the order book has a row that can be this order or another one
-	everSeen bool      // the orders of the other mode had been read by then
-	looks    int       // good reads of the order book that did not show it
-	lookedAt time.Time // when the newest of them was sent
+	cancelBy  time.Time // when what has not filled of a limit entry is cancelled
+	calledOff bool      // a limit entry nobody wants any more: it is cancelled as soon as it has an id
 
+	seenIDs   []string  // similar orders that existed before it, in both modes
+	blind     bool      // the orders of its own mode had not been read by then, so an old one could be taken for it
+	unsure    bool      // the order book has a row that can be this order or another one
+	alikeOpen bool      // and such a row is still open
+	denied    bool      // the trader was told of such a row and ended the wait
+	everSeen  bool      // the orders of the other mode had been read by then
+	looks     int       // good reads of the order book that did not show it
+	lookedAt  time.Time // when the newest of them was sent
+
+	unsaid     bool // only the books show how much of a limit entry filled, and they can be late
 	untraded   bool // it ended without saying what it filled, and the trade book does not know it
 	priceTries int
 	priceAt    time.Time
@@ -120,6 +141,15 @@ func (o *order) full() bool { return o.quantity.IsZero() }
 // reduces reports whether the order makes a position smaller.
 func (o *order) reduces() bool {
 	return o.purpose != store.PurposeEntry && o.purpose != store.PurposeReentry
+}
+
+// limited reports whether the order is an entry that rests at its limit until it is
+// cancelled.
+func (o *order) limited() bool { return o.limit.IsPositive() && !o.reduces() }
+
+// overdue reports whether what is left of a limit entry has to be cancelled.
+func (o *order) overdue(now time.Time) bool {
+	return o.limited() && (o.calledOff || !now.Before(o.cancelBy))
 }
 
 // strayStop reports whether the order is a stop that landed in the other mode.
@@ -138,7 +168,7 @@ func (o *order) mayHaveTraded() bool { return o.orderID != "" && !o.untraded }
 
 func (o *order) signedFill() decimal.Decimal {
 	if !o.filled.Valid {
-		return decimal.Zero
+		return o.side.Signed(o.least)
 	}
 	return o.side.Signed(o.filled.Decimal)
 }
@@ -219,6 +249,40 @@ func (c *core) placeMarket(a *contract, o *order) {
 	c.place(a, o, func(ctx context.Context) trade.OrderResult { return c.gw.PlaceMarket(ctx, order) })
 }
 
+// placeEntry sends an entry: a limit order when it has a limit, else a market order.
+func (c *core) placeEntry(a *contract, o *order) {
+	if !o.limited() {
+		c.placeMarket(a, o)
+		return
+	}
+	order := trade.LimitOrder{Ref: a.ref(), Product: a.product, Side: o.side, Quantity: o.quantity, Limit: o.limit, Mode: a.mode}
+	c.place(a, o, func(ctx context.Context) trade.OrderResult { return c.gw.PlaceLimit(ctx, order) })
+}
+
+// callOff makes sure that no limit entry of a contract stays open: each is cancelled now,
+// or as soon as it has an id.
+func (c *core) callOff(a *contract) {
+	for _, o := range a.flying() {
+		if !o.limited() {
+			continue
+		}
+		o.calledOff = true
+		if !c.frozen(a) {
+			c.cancel(o)
+		}
+	}
+}
+
+// limitOpen returns a limit entry of which it is not known yet how much has filled in
+// all, or nil.
+func (a *contract) limitOpen() *order {
+	index := slices.IndexFunc(a.orders, (*order).limited)
+	if index < 0 {
+		return nil
+	}
+	return a.orders[index]
+}
+
 // replied takes in the answer to an order request.
 func (c *core) replied(a *contract, o *order, result trade.OrderResult) {
 	o.open = false
@@ -243,6 +307,9 @@ func (c *core) replied(a *contract, o *order, result trade.OrderResult) {
 				outcome = trade.OutcomeWrongMode
 			}
 		}
+	} else {
+		// Another order may have been taken for this one, and its position forgotten.
+		a = c.contract(o.mode, a.in, a.product)
 	}
 	if o.orderID != "" {
 		// The order book was faster. When the id is another one, the row there was
@@ -290,15 +357,29 @@ func (c *core) replied(a *contract, o *order, result trade.OrderResult) {
 var zeroFill = decimal.NewNullDecimal(decimal.Zero)
 
 // twin returns an order that was given up and that looks like this one, when a
-// late reply shows that the id found for this one was not its own.
+// late reply shows that the id found for this one was not its own. The two change places:
+// what was sent with a limit is followed as a limit entry, so that it is cancelled.
 func (c *core) twin(o *order, id string) *order {
-	index := slices.IndexFunc(c.ghosts, func(ghost *order) bool {
-		return ghost.mode == o.mode && ghost.key == o.key && ghost.side == o.side && ghost.quantity.Equal(o.quantity)
-	})
-	if index < 0 || id == "" || id == o.orderID {
+	if id == "" || id == o.orderID {
 		return nil
 	}
-	return c.ghosts[index]
+	var twin *order
+	for _, ghost := range c.ghosts {
+		if ghost.mode != o.mode || ghost.key != o.key || ghost.side != o.side || !ghost.quantity.Equal(o.quantity) {
+			continue
+		}
+		if twin == nil || ghost.limit.Equal(o.limit) && !twin.limit.Equal(o.limit) {
+			twin = ghost
+		}
+	}
+	switch {
+	case twin == nil:
+	case o.limited():
+		twin.limit = o.limit
+	default:
+		o.limit, twin.limit = twin.limit, o.limit
+	}
+	return twin
 }
 
 // other returns a new order to follow under the id of a late reply, when the row that
@@ -312,7 +393,8 @@ func (c *core) other(a *contract, found *order, id string) *order {
 	c.orderCount++
 	o := &order{
 		id: c.runID + "-" + decimal.NewFromInt(int64(c.orderCount)).String(), key: found.key, mode: found.mode, product: found.product,
-		purpose: found.purpose, side: found.side, quantity: found.quantity, protection: found.protection, shown: found.shown,
+		purpose: found.purpose, side: found.side, quantity: found.quantity, limit: found.limit, calledOff: found.calledOff,
+		protection: found.protection, shown: found.shown,
 		phase: phaseSending, pressedAt: found.pressedAt, sentAt: found.sentAt, repliedAt: found.repliedAt,
 		held: a.held(), wallet: found.wallet, walletAt: found.walletAt,
 		seenIDs: append(slices.Clone(found.seenIDs), found.orderID), blind: found.blind, everSeen: found.everSeen,
@@ -353,6 +435,13 @@ func (c *core) accepted(a *contract, o *order, id string) {
 	c.orderSeenAt[o.mode] = c.now
 	o.phase, o.orderID, o.acceptedAt = phaseAccepted, id, c.now
 	o.pollGap, o.pollAt = firstPoll, c.now.Add(firstPoll)
+	if o.limited() {
+		o.cancelBy = later(o.sentAt.Add(restsFor), c.now.Add(seenFirst))
+		o.calledOff = o.calledOff || !c.on || a.exit != nil
+		if c.ending {
+			c.cancel(o) // nobody will be there to do it later
+		}
+	}
 	if !o.reduces() {
 		a.want = &wanted{o.protection, o.side == trade.Buy}
 		c.protect(a)
@@ -371,6 +460,8 @@ func (c *core) update(u stream.OrderUpdate) {
 	if o := c.byID[orderKey{u.Mode, u.ID}]; o != nil {
 		if a := c.find(o.mode, o.key); a != nil {
 			c.learn(a, o, u.Order, true)
+		} else {
+			o.priced(u.Order, true) // its contract is forgotten, but its price still counts
 		}
 		return
 	}
@@ -391,17 +482,11 @@ func (c *core) learn(a *contract, o *order, row trade.Order, pushed bool) {
 	if row.Reason != "" {
 		o.reason = row.Reason
 	}
-	if row.AveragePrice.IsPositive() {
-		if pushed {
-			o.average = row.AveragePrice
-		} else {
-			o.rough = row.AveragePrice
-		}
-	}
-	filled := reportedFill(row, pushed, o.quantity)
+	o.priced(row, pushed)
+	filled := a.reportedFill(o, row, pushed)
 	if o.phase == phaseEnded {
 		if row.Status.Ended() && !o.filled.Valid && filled.Valid && slices.Contains(a.orders, o) {
-			o.filled = filled
+			o.filled = decimal.NewNullDecimal(decimal.Max(filled.Decimal, o.least))
 			c.count(a, o)
 		}
 		c.reprice(a, o)
@@ -430,12 +515,38 @@ func (c *core) learn(a *contract, o *order, row trade.Order, pushed bool) {
 	}
 }
 
+// priced notes the average that the server names. One in an order update is exact, but only
+// for what had filled by then: the updates after it can be lost. While the order works, one
+// that does not say how much that was is not taken for the whole.
+func (o *order) priced(row trade.Order, pushed bool) {
+	switch {
+	case !row.AveragePrice.IsPositive():
+	case pushed && row.Status.Ended():
+		o.average, o.averageOf = row.AveragePrice, decimal.Zero
+	case pushed && row.Filled.Decimal.IsPositive() && !o.beyond(row.Filled.Decimal):
+		o.average, o.averageOf = row.AveragePrice, row.Filled.Decimal
+	default:
+		o.rough = row.AveragePrice
+	}
+}
+
+// beyond reports whether more has filled than this, where zero means that nobody said.
+func (o *order) beyond(filled decimal.Decimal) bool {
+	return filled.IsPositive() && o.filled.Decimal.GreaterThan(filled)
+}
+
 // reportedFill reads the filled quantity. It is not Valid when the server did
 // not say, which must never be read as zero: brokers report a cancelled order
-// that filled in part as cancelled, and an update without the figure as 0.
-func reportedFill(row trade.Order, pushed bool, quantity decimal.Decimal) decimal.NullDecimal {
-	filled := row.Filled
-	if filled.Valid && filled.Decimal.IsZero() && (pushed || row.Status == trade.OrderComplete) {
+// that filled in part as cancelled, and an update without the figure as 0. At some
+// brokers the status of a cancelled order says 0 as well, whatever it filled. So a
+// 0 counts as not said for a live limit entry, which is cancelled all the time, and
+// for a coin that was bought, since no position would ever show it. The sandbox
+// knows it.
+func (a *contract) reportedFill(o *order, row trade.Order, pushed bool) decimal.NullDecimal {
+	filled, quantity := row.Filled, o.quantity
+	unsaid := pushed || row.Status == trade.OrderComplete ||
+		(o.limited() || a.spot() && !o.reduces()) && o.mode != trade.ModeSandbox && row.Status == trade.OrderCancelled
+	if filled.Valid && filled.Decimal.IsZero() && unsaid {
 		filled = decimal.NullDecimal{}
 	}
 	if !filled.Valid && row.Status == trade.OrderComplete {
@@ -459,7 +570,8 @@ func (c *core) finish(a *contract, o *order, final OrderState, filled decimal.Nu
 	o.phase, o.final, o.endedAt, o.looks = phaseEnded, final, c.now, 0
 	switch {
 	case !filled.Valid:
-		o.filled = decimal.NullDecimal{} // a part may be known to have filled, but not whether that was all
+		// A part may be known to have filled, but not whether that was all.
+		o.least, o.filled = o.filled.Decimal, decimal.NullDecimal{}
 	case !o.filled.Valid || filled.Decimal.GreaterThan(o.filled.Decimal):
 		o.filled = filled
 	}
@@ -496,11 +608,44 @@ func (c *core) finish(a *contract, o *order, final OrderState, filled decimal.Nu
 	}
 	if o.reduces() {
 		c.exitEnded(a, o)
+	} else if o.limited() && final == OrderCancelled {
+		if !o.filled.Valid {
+			c.warn("%s %s was cancelled. It is not known yet how much of it filled%s", o.side, c.name(a.ref()), stopStays(a))
+		}
 	} else if final == OrderRejected || final == OrderCancelled || final == OrderNotSent {
 		c.warn("%s %s %s %s%s", o.side, o.quantity, c.name(a.ref()), final, because(o.reason))
 	}
 	c.wantRead()
 	c.save(o.mode)
+}
+
+func stopStays(a *contract) string {
+	if a.stop == nil {
+		return ""
+	}
+	return ", its stop stays"
+}
+
+// sayFilled tells the trader once what a cancelled limit entry has filled.
+func (c *core) sayFilled(a *contract, o *order) {
+	if !o.limited() || o.final != OrderCancelled {
+		return
+	}
+	switch filled := o.filled.Decimal; {
+	case filled.GreaterThanOrEqual(o.quantity):
+		o.final = OrderFilled
+	case filled.IsPositive():
+		c.warn("%s %s: %s of %s filled, the rest was cancelled", o.side, c.name(a.ref()), filled, o.quantity)
+	default:
+		seen := ""
+		if o.unsaid {
+			seen = " as far as the books show"
+		}
+		c.warn("%s %s: nothing filled %s %s%s, the order was cancelled", o.side, c.name(a.ref()), reach(o), a.in.FormatPrice(o.limit), seen)
+		if o.purpose == store.PurposeReentry {
+			c.warn("%s is closed, but not reversed: nothing filled %s %s%s", c.name(a.ref()), reach(o), a.in.FormatPrice(o.limit), seen)
+		}
+	}
 }
 
 func because(reason string) string {
@@ -516,12 +661,23 @@ func (c *core) count(a *contract, o *order) {
 	c.firedAlone(a, o)
 	a.orders = slices.DeleteFunc(a.orders, func(other *order) bool { return other == o })
 	a.booked = append(a.booked, o)
+	o.inBook = false // the book may have shown a part of it only
+	if o.beyond(o.averageOf) {
+		o.rough, o.average, o.averageOf = o.average, decimal.Zero, decimal.Zero
+	}
+	c.sayFilled(a, o)
 	fill := o.signedFill()
 	a.fills = a.fills.Add(fill)
 	a.touched, a.same = c.now, sighting{}
 	if o.reduces() {
+		if a.spot() && !fill.IsZero() {
+			a.unseen = append(a.unseen, fill.Abs())
+		}
 		c.explainBy(a, o)
-		a.here = within(a.here.Add(fill), a.point())
+		before := a.here
+		a.here = within(before.Add(fill), a.point())
+		o.quote = c.reference(a, fill.IsNegative())
+		c.bookFill(a, o, a.here.Sub(before)) // the rest was opened elsewhere
 		if a.stop == nil && o.side.Signed(a.here).IsPositive() {
 			a.unclaimed = true // it closed nothing and has opened this, which no stop belongs to
 		}
@@ -533,6 +689,7 @@ func (c *core) count(a *contract, o *order) {
 			a.exit.sold, a.exit.bought = false, c.now // there is something new to sell
 		}
 		o.quote = c.reference(a, fill.IsNegative()) // a buy fills at the ask
+		c.bookFill(a, o, fill)
 		a.legs = append(a.legs, leg{order: o, quantity: o.filled.Decimal})
 		c.exists(a)
 		c.reprice(a, o)
@@ -544,12 +701,13 @@ func (c *core) count(a *contract, o *order) {
 }
 
 // explainBy uses what a close has filled to explain entries nobody could find: it
-// cannot have closed more than there was, so the rest must have come from them.
+// cannot have closed more than there was, so the rest must have come from them, unless
+// another entry may have filled unseen.
 func (c *core) explainBy(a *contract, closed *order) {
 	missing := closed.side.Signed(a.point())
-	for _, o := range a.flying() {
-		if !o.reduces() && o.phase != phaseUnknown {
-			missing = missing.Sub(o.rest().Abs()) // this one may have filled unseen
+	for _, o := range a.orders {
+		if !o.reduces() && o.phase != phaseUnknown && (o.phase != phaseEnded || !o.filled.Valid) {
+			missing = missing.Sub(o.rest().Abs())
 		}
 	}
 	for _, o := range a.flying() {
@@ -622,12 +780,17 @@ func (c *core) readTrades() {
 func (c *core) gotTrades(book trade.TradeBook) {
 	c.readingTrades = false
 	good := book.Err == nil && !book.At.IsZero() && book.Mode == c.mode
-	for _, o := range slices.Clone(c.pricing) {
+	// Orders with trades come first. What the wallet says about another one is only what
+	// these leave of it.
+	untraded := func(o *order) bool { _, _, ok := book.Fill(o.mode, o.orderID); return !ok }
+	traded, others := slices.DeleteFunc(slices.Clone(c.pricing), untraded), slices.Clone(c.pricing)
+	others = slices.DeleteFunc(others, func(o *order) bool { return !untraded(o) })
+	for _, o := range slices.Concat(traded, others) {
 		a := c.find(o.mode, o.key)
 		if o.mode != c.mode {
 			continue
 		}
-		if a == nil {
+		if a == nil && (!o.filled.Valid || !c.limited(o.mode)) {
 			c.donePricing(o)
 			continue
 		}
@@ -643,6 +806,12 @@ func (c *core) gotTrades(book trade.TradeBook) {
 			// Trades can trickle in, so they give the quantity only of an order that
 			// did not say itself.
 			if !o.filled.Valid {
+				if quantity.LessThan(o.least) {
+					break // more is known to have filled than the trades show so far
+				}
+				if a.spot() && o.limited() {
+					c.doubt(a, o, o.quantity.Sub(quantity)) // the wallet can show that there were more
+				}
 				o.filled = decimal.NewNullDecimal(quantity)
 				o.average = price
 				c.count(a, o)
@@ -650,7 +819,9 @@ func (c *core) gotTrades(book trade.TradeBook) {
 			if quantity.GreaterThanOrEqual(o.filled.Decimal) {
 				o.average = price
 				c.donePricing(o)
-				c.reprice(a, o)
+				if a != nil {
+					c.reprice(a, o)
+				}
 			}
 		case !o.filled.Valid && good && o.priceTries >= 3:
 			// Three good reads without a single trade. The position book decides, or for
@@ -664,12 +835,18 @@ func (c *core) gotTrades(book trade.TradeBook) {
 			if !known {
 				continue
 			}
+			if change = decimal.Max(change, o.least); o.limited() {
+				o.unsaid = true
+				c.doubt(a, o, o.quantity.Sub(change))
+			}
 			o.filled = decimal.NewNullDecimal(change)
 			c.donePricing(o)
 			c.count(a, o)
-		case o.filled.Valid && (o.priceTries >= priceTries || o.orderID == "" && a.settled()):
+		case o.filled.Valid && (o.priceTries >= priceTries || o.orderID == "" && (a == nil || a.settled())):
 			c.donePricing(o)
-			c.guessPrice(a, o)
+			if a != nil {
+				c.guessPrice(a, o)
+			}
 		}
 	}
 }
@@ -683,25 +860,102 @@ func (c *core) wallet(a *contract) decimal.NullDecimal {
 
 // walletChange works out from the wallet how much of a coin an order filled, by
 // taking away what the other orders since then are known to have filled. It is
-// not known before the wallet was read again, or while another order is at work.
+// not known before the wallet was read again, while another order is at work, or
+// while the trades can still say what another one filled.
 func (c *core) walletChange(a *contract, o *order) (filled decimal.Decimal, known bool) {
 	if !o.wallet.Valid {
 		return decimal.Zero, true
 	}
-	var others []*order
-	for _, other := range c.history {
-		if other == o || other.mode != o.mode || other.key != o.key {
-			continue
-		}
-		if other.phase != phaseEnded {
+	others := c.othersOf(o)
+	for _, other := range others {
+		if other.phase != phaseEnded || !other.filled.Valid && other.priceTries < 3 && slices.Contains(c.pricing, other) {
 			return decimal.Zero, false // it may have filled as well
 		}
-		others = append(others, other)
 	}
-	// An order that was at work before this one may or may not have been in the
-	// wallet by then, so count from the wallet before that one.
+	change, ended := c.walletGain(a, o, others)
+	change = o.side.Signed(change)
+	// The wallet can be behind. What a limit entry still bought is found later, see lateCoins.
+	late := bookLate
+	if o.limited() || change.Equal(o.quantity) {
+		late = twoReads
+	}
+	shown := later(o.endedAt.Add(late), ended.Add(bookLate))
+	if change.IsPositive() && c.ghostTraded(a, o.side) {
+		return decimal.Zero, false
+	}
+	room := decimal.Zero // what others may have bought as well
+	if !o.reduces() {
+		for _, other := range others {
+			if !other.reduces() && !other.filled.Valid {
+				room = room.Add(other.rest())
+			}
+		}
+		for _, d := range a.doubts(c.now) {
+			room = room.Add(d.here)
+		}
+	}
+	now, vanished := c.wallet(a), c.book.Find(a.mode, a.ref(), a.product).Reading != trade.Reported
+	switch known = now.Valid && c.book.SentAt.After(shown); {
+	case vanished && change.IsPositive(), o.reduces() && change.GreaterThan(o.quantity):
+		return decimal.Zero, false // it was filled, or the wallet is not reported just now
+	case !change.GreaterThan(o.quantity.Add(room)):
+		return decimal.Max(decimal.Zero, decimal.Min(change, o.quantity)), known
+	default:
+		return decimal.Zero, known // more than was bought, so it says nothing
+	}
+}
+
+// ghostTraded reports whether an order on this side that was given up can have changed the
+// wallet: it holds more, or less, than just before that order, without what the orders that
+// are known have bought and sold since then.
+func (c *core) ghostTraded(a *contract, side trade.Side) bool {
+	return slices.ContainsFunc(c.ghosts, func(o *order) bool {
+		if o.mode != a.mode || o.key != a.key || o.side != side {
+			return false
+		}
+		if !o.wallet.Valid {
+			return true
+		}
+		change, _ := c.walletGain(a, o, c.othersOf(o))
+		return side.Signed(change).IsPositive()
+	})
+}
+
+// othersOf lists the other orders on the same contract that can have changed the wallet.
+// One that never left has not.
+func (c *core) othersOf(o *order) (others []*order) {
+	for _, other := range c.history {
+		if other != o && other.mode == o.mode && other.key == o.key && (other.phase != phaseEnded || other.final != OrderNotSent) {
+			others = append(others, other)
+		}
+	}
+	return others
+}
+
+// walletGain returns by how much the wallet has changed since before an order, without what
+// the others have filled since then, and when the last of these ended. An order that was at
+// work a moment before may or may not have been in the wallet by then, so it counts from
+// the wallet before that one. Of an order of the last session that wallet is not known, and of
+// one from before the wallet was first listed it is a guess.
+func (c *core) walletGain(a *contract, o *order, others []*order) (change decimal.Decimal, ended time.Time) {
 	since := func(first *order) func(*order) bool {
-		return func(other *order) bool { return other.endedAt.Add(twoReads).After(first.walletAt) }
+		return func(other *order) bool {
+			if other.wallet.Valid && !other.walletAt.After(other.sentAt) {
+				return other.endedAt.Add(bookLate).After(first.walletAt)
+			}
+			// It can have filled long before anybody said so. When that wallet may have shown
+			// it, a cancelled limit entry on the other side is not given the difference: its
+			// trades say that it bought nothing, and the coins from before would be sold.
+			if other.sentAt.Before(first.walletAt) && o.limited() && other.side != o.side {
+				return false
+			}
+			// What it bought can be on its way into the wallet. Taken for what another order
+			// bought, it would be sold twice.
+			if other.side == trade.Buy && o.side == trade.Buy {
+				return other.endedAt.Add(bookLate).After(first.walletAt)
+			}
+			return other.endedAt.Add(twoReads).After(first.walletAt)
+		}
 	}
 	first := o
 	for {
@@ -713,27 +967,13 @@ func (c *core) walletChange(a *contract, o *order) (filled decimal.Decimal, know
 		}
 		first = others[index]
 	}
-	now, vanished := c.wallet(a), c.book.Find(a.mode, a.ref(), a.product).Reading != trade.Reported
-	change, ended := now.Decimal.Sub(first.wallet.Decimal), o.endedAt
+	change = c.wallet(a).Decimal.Sub(first.wallet.Decimal)
 	for _, other := range others {
 		if since(first)(other) {
 			change, ended = change.Sub(other.signedFill()), later(ended, other.endedAt)
 		}
 	}
-	change = o.side.Signed(change)
-	if change.IsPositive() && slices.ContainsFunc(c.ghosts, func(ghost *order) bool {
-		return ghost.mode == o.mode && ghost.key == o.key && ghost.side == o.side
-	}) {
-		return decimal.Zero, false // it may have been the one that was given up
-	}
-	switch known = now.Valid && c.book.SentAt.After(ended.Add(twoReads)); {
-	case vanished && change.IsPositive(), o.reduces() && change.GreaterThan(o.quantity):
-		return decimal.Zero, false // it was filled, or the wallet is not reported just now
-	case !change.GreaterThan(o.quantity):
-		return decimal.Max(decimal.Zero, change), known
-	default:
-		return decimal.Zero, known // more than was bought, so it says nothing
-	}
+	return change, ended
 }
 
 func (c *core) donePricing(o *order) {
@@ -783,15 +1023,30 @@ func (c *core) tend(a *contract) {
 				continue
 			}
 			// An order that reduces a position that is already closed would open one.
-			if !o.cancelled.IsZero() || o.reduces() && (waited >= exitPatience || waited >= time.Second && a.readsFlat()) {
+			if !o.cancelled.IsZero() || o.overdue(c.now) || o.reduces() && (waited >= exitPatience || waited >= time.Second && a.readsFlat()) {
 				c.cancel(o)
 			}
 		case phaseUnknown:
+			if o.orderID != "" && !o.cancelled.IsZero() {
+				c.cancel(o) // no status call finds it, but it may be open under this id
+			}
 			// The sale of a coin is not given up here: another would go out at once.
 			sale := a.spot() && o.reduces()
 			if !o.open && !o.full() && !sale && !o.unsure && c.now.Sub(o.repliedAt) >= lookFor && o.looks >= 3 && c.unchanged(a, o) {
 				c.giveUp(a, o)
 			}
+		}
+	}
+}
+
+// callBack cancels what is left of limit entries. That needs nothing but their ids.
+func (c *core) callBack(a *contract) {
+	if c.frozen(a) {
+		return
+	}
+	for _, o := range a.flying() {
+		if o.overdue(c.now) {
+			c.cancel(o)
 		}
 	}
 }
@@ -835,7 +1090,8 @@ func (c *core) polled(a *contract, o *order, read trade.OrderRead) {
 // cancel asks the server to cancel an order, again every two seconds until the
 // order has ended. Only its status says whether it worked.
 func (c *core) cancel(o *order) {
-	if o.phase != phaseAccepted || o.canceling || c.now.Before(o.cancelAt) || o.mode != c.mode {
+	open := o.phase == phaseAccepted || o.phase == phaseUnknown && o.orderID != "" && o.limited()
+	if !open || o.canceling || c.now.Before(o.cancelAt) || o.mode != c.mode {
 		return
 	}
 	if o.cancelled.IsZero() {
@@ -844,12 +1100,12 @@ func (c *core) cancel(o *order) {
 	o.canceling = true
 	order := trade.CancelOrder{OrderID: o.orderID, Mode: o.mode}
 	done := func() {
-		o.canceling = false
+		o.canceling, o.answered = false, true
 		o.cancelAt = c.now.Add(cancelAgain)
 		o.pollAt, o.pollGap = c.now, firstPoll
 	}
 	c.do(job{
-		name: "cancel", order: true, failed: done,
+		name: "cancel", order: true, last: o.limited(), failed: done,
 		run: func(ctx context.Context) func() { c.gw.Cancel(ctx, order); return done },
 	})
 }
@@ -962,7 +1218,7 @@ func (c *core) readOrders() {
 	switch {
 	case len(urgent) > 0, c.orderBookAt.IsZero(), slices.ContainsFunc(c.history, func(o *order) bool { return c.unnamed(o) && o.looks < namelessLooks }):
 		gap = time.Second
-	case len(patient) > 0, len(c.astray()) > 0:
+	case len(patient) > 0, len(c.astray()) > 0, slices.ContainsFunc(c.history, func(o *order) bool { return c.unnamed(o) && o.limited() }):
 		gap = 5 * time.Second
 	case !c.on && c.turning == nil && !slices.ContainsFunc(c.contracts, func(a *contract) bool { return a.mode == c.mode && (a.exposed() || a.guarded()) }):
 		return
@@ -1019,7 +1275,8 @@ func (c *core) gotOrders(book trade.OrderBook, sent time.Time) {
 			continue // the read is older than the order
 		}
 		index := slices.IndexFunc(book.Orders, func(row trade.Order) bool {
-			return c.matches(o, book.Mode, row) && (o.phase != phaseEnded && !o.full() || !c.claimed(o, book.Mode, row))
+			return c.matches(o, book.Mode, row) && (o.phase != phaseEnded && !o.full() || !c.claimed(o, book.Mode, row)) &&
+				(o.limited() || !c.ofLimitEntry(book.Mode, row))
 		})
 		if index < 0 {
 			index = c.boughtCoins(o, book)
@@ -1030,7 +1287,9 @@ func (c *core) gotOrders(book trade.OrderBook, sent time.Time) {
 			}
 			o.looks++
 			o.lookedAt = sent
-			c.lookedAlike(o, slices.ContainsFunc(book.Orders, func(row trade.Order) bool { return c.fits(o, book.Mode, row) }))
+			alike := func(row trade.Order) bool { return c.fits(o, book.Mode, row) }
+			c.lookedAlike(o, slices.ContainsFunc(book.Orders, alike))
+			o.alikeOpen = slices.ContainsFunc(book.Orders, func(row trade.Order) bool { return row.Status.Resting() && alike(row) })
 			continue
 		}
 		o.guessed = o.open
@@ -1041,21 +1300,37 @@ func (c *core) gotOrders(book trade.OrderBook, sent time.Time) {
 		if o.phase != phaseEnded && !o.missing(c.now) {
 			continue
 		}
+		o.alikeOpen = false
 		for _, row := range book.Orders {
 			taken := c.claimed(o, book.Mode, row) || o.phase == phaseEnded && slices.ContainsFunc(strays, func(other *order) bool {
 				return other.phase != phaseEnded && c.matches(other, book.Mode, row)
 			}) || slices.ContainsFunc(c.ghosts, func(ghost *order) bool {
-				return ghost.full() && ghost.mode == book.Mode && c.matches(ghost, book.Mode, row)
+				return ghost.full() && ghost.mode == book.Mode && c.matches(ghost, book.Mode, row) && !restsAt(o, row)
 			})
 			if !taken && o.everSeen && o.sentAt.Before(sent) && c.matches(o, book.Mode, row) {
+				o.alikeOpen = false
 				c.foundAstray(o, book.Mode, row)
 				break
 			}
+			o.alikeOpen = o.alikeOpen || !taken && row.Status.Resting() && c.fits(o, book.Mode, row)
 		}
 	}
 	for _, row := range book.Orders {
 		c.noteOrder(book.Mode, row)
 	}
+}
+
+// ofLimitEntry reports whether a row with a limit can be that of a limit entry that is looked
+// for, in this mode or because the server had changed. A market order comes after it: only
+// some brokers make a limit order of that.
+func (c *core) ofLimitEntry(mode trade.Mode, row trade.Order) bool {
+	if row.PriceType != trade.PriceLimit {
+		return false
+	}
+	urgent, patient := c.lost()
+	return slices.ContainsFunc(slices.Concat(urgent, patient, c.astray()), func(o *order) bool {
+		return o.limited() && c.matches(o, mode, row)
+	})
 }
 
 // boughtCoins returns the index of the row of an entry that was sent before
@@ -1121,6 +1396,15 @@ func (c *core) nameOrders(book trade.OrderBook, sent time.Time) {
 			o.looks++
 			continue
 		}
+		if row := book.Orders[index]; row.Status.Resting() {
+			// A limit entry counted as filled because the position had just that size. It
+			// has not: it is followed again and cancelled, once the position is settled.
+			if a := c.find(o.mode, o.key); a == nil || !slices.Contains(a.booked, o) {
+				o.calledOff = true
+				c.foundOrder(o, row)
+			}
+			continue
+		}
 		o.orderID, o.found = book.Orders[index].ID, true
 		c.byID[orderKey{o.mode, o.orderID}] = o
 	}
@@ -1130,10 +1414,11 @@ func (c *core) nameOrders(book trade.OrderBook, sent time.Time) {
 // that was given up: one that is still being sent or looked for, or one that is
 // known to have filled. A full close can have any quantity. So before it, and
 // before an order that has long been known to have filled, comes any order whose
-// quantity fits, even one that was given up or was meant for the other mode.
+// quantity fits, even one that was given up or was meant for the other mode. An open order
+// with the limit of a limit entry is that entry, and no market order.
 func (c *core) claimed(ghost *order, mode trade.Mode, row trade.Order) bool {
 	fits := func(o *order) bool {
-		return o != ghost && (o.orderID == "" || !o.found) && c.matches(o, mode, row)
+		return o != ghost && (o.orderID == "" || !o.found) && c.matches(o, mode, row) && (o.limited() || !restsAt(ghost, row))
 	}
 	return slices.ContainsFunc(c.contracts, func(a *contract) bool {
 		return a.mode == mode && slices.ContainsFunc(a.flying(), fits)
@@ -1144,6 +1429,12 @@ func (c *core) claimed(ghost *order, mode trade.Mode, row trade.Order) bool {
 	})
 }
 
+// restsAt reports whether a row that can be this limit entry shows an open limit order. A row
+// with another limit is not one of those, see otherLimit.
+func restsAt(o *order, row trade.Order) bool {
+	return o.limited() && row.PriceType == trade.PriceLimit && row.Status.Resting()
+}
+
 // matches reports whether a row of the order book can be this order: an id that
 // was not there before, with the same contract, side, product and quantity.
 func (c *core) matches(o *order, mode trade.Mode, row trade.Order) bool {
@@ -1152,16 +1443,18 @@ func (c *core) matches(o *order, mode trade.Mode, row trade.Order) bool {
 
 // fits is like matches, but says nothing about when the row appeared if the order
 // book had not been read before the order. A stop at the broker only fits an
-// order that is one.
+// order that is one, and a market order none with a limit.
 func (c *core) fits(o *order, mode trade.Mode, row trade.Order) bool {
 	owner := c.byID[orderKey{mode, row.ID}]
 	switch {
 	case row.ID == "" || slices.Contains(o.seenIDs, row.ID) || owner != nil && owner != o:
 		return false
-	case (o.final == OrderFilled || o.final == OrderUnknown) && row.Status.Resting():
+	case (o.final == OrderFilled || o.final == OrderUnknown) && row.Status.Resting() && !o.limited():
 		return false // that one still waits, and this one is in the position already
 	case row.PriceType != "" && isStop(row.PriceType) != (o.purpose == store.PurposeBrokerStop):
 		return false
+	case o.limited() && (row.PriceType == trade.PriceMarket || c.otherLimit(o, row)):
+		return false // the other way round it is possible: some brokers make limit orders of market orders
 	case slices.ContainsFunc(c.contracts, func(a *contract) bool {
 		return a.mode == mode && a.atBroker != nil && a.atBroker.stop.OrderID == row.ID
 	}):
@@ -1173,6 +1466,30 @@ func (c *core) fits(o *order, mode trade.Mode, row trade.Order) bool {
 	}
 	return o.full() || row.Quantity.IsZero() || row.Quantity.Equal(o.quantity)
 }
+
+// otherLimit reports whether the price in a row of the order book shows that this limit
+// order is another one. Once a part has filled, some brokers name the average price there.
+// That is never worse than the limit, so a better price only tells something when nothing
+// has filled, or when it is the limit of another order whose id is not known.
+func (c *core) otherLimit(o *order, row trade.Order) bool {
+	is := func(o *order) bool {
+		away := row.Limit.Sub(o.limit).Abs()
+		return away.LessThan(c.instrument(o.key.Ref()).TickSize) || !away.GreaterThan(rounding)
+	}
+	switch {
+	case !row.Limit.IsPositive() || is(o):
+		return false
+	case o.side.Signed(row.Limit.Sub(o.limit)).IsPositive(), row.Status.Resting() && row.Filled.Valid && row.Filled.Decimal.IsZero():
+		return true
+	}
+	return slices.ContainsFunc(c.history, func(other *order) bool {
+		return other != o && other.limited() && !other.found && other.key == o.key && other.side == o.side && is(other)
+	})
+}
+
+// rounding is how far a price can be from the true one, since the order book rounds them
+// to two decimals.
+var rounding = decimal.New(5, -3)
 
 func isStop(kind trade.PriceType) bool {
 	return kind == trade.PriceStopLimit || kind == trade.PriceStopMarket
@@ -1206,6 +1523,9 @@ func (c *core) revive(a *contract, o *order) {
 	a.booked = slices.DeleteFunc(a.booked, func(other *order) bool { return other == o })
 	c.opens(a, o)
 	a.orders = append(a.orders, o)
+	if !slices.Contains(c.history, o) {
+		c.history = append(c.history, o) // it was given up in the last session
+	}
 	a.touched, a.same = c.now, sighting{}
 	gone := a.vanished
 	if o.sentAt.Before(gone.at) && c.now.Sub(gone.at) <= restoreFor && !o.reduces() && gone.long != (o.side == trade.Buy) {
@@ -1236,6 +1556,7 @@ func (c *core) opens(a *contract, o *order) {
 // giveUp ends the search for an order. If it appears after all it is recognized.
 func (c *core) giveUp(a *contract, o *order) {
 	c.warn("%s %s was not placed%s", o.side, c.name(a.ref()), because(o.reason))
+	o.denied = o.unsure
 	c.ghosts = append(c.ghosts, o)
 	c.finish(a, o, OrderNotPlaced, zeroFill)
 }

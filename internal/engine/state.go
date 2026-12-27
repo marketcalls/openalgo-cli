@@ -33,9 +33,12 @@ func (c *core) save(mode trade.Mode) *save {
 
 // saveSoon writes the state within a second, for changes that come with every
 // price.
-func (c *core) saveSoon(mode trade.Mode) {
-	if _, waiting := c.saveAt[mode]; !waiting {
-		c.saveAt[mode] = c.now.Add(trailSave)
+func (c *core) saveSoon(mode trade.Mode) { c.saveWithin(mode, trailSave) }
+
+// saveWithin writes the state after this time at the latest.
+func (c *core) saveWithin(mode trade.Mode, wait time.Duration) {
+	if at, waiting := c.saveAt[mode]; !waiting || at.After(c.now.Add(wait)) {
+		c.saveAt[mode] = c.now.Add(wait)
 	}
 }
 
@@ -63,7 +66,7 @@ func (c *core) saveDue() {
 
 // state collects what has to survive a restart.
 func (c *core) state(mode trade.Mode) store.State {
-	state := store.State{Version: store.Version, Mode: mode, SavedAt: c.now}
+	state := store.State{Version: store.Version, Mode: mode, SavedAt: c.now, Day: c.savedDay(mode)}
 	for _, a := range c.contracts {
 		if a.mode != mode {
 			continue
@@ -77,7 +80,7 @@ func (c *core) state(mode trade.Mode) store.State {
 			}
 			state.Orders = append(state.Orders, store.Order{
 				ID: o.id, Ref: a.ref(), Product: o.product, Side: o.side, Quantity: o.quantity,
-				Purpose: o.purpose, SentAt: o.sentAt, OrderID: o.orderID, Queued: o.phase == phaseQueued,
+				Limit: o.limit, Purpose: o.purpose, SentAt: o.sentAt, OrderID: o.orderID, Queued: o.phase == phaseQueued,
 				Held: held, SeenIDs: o.seenIDs, Blind: o.blind,
 			})
 		}
@@ -92,11 +95,16 @@ func (c *core) state(mode trade.Mode) store.State {
 			})
 		}
 		late := len(a.past) > 0 && c.now.Before(a.pastUntil)
-		if a.ours.IsZero() && a.stop == nil && !a.unclaimed && !late {
-			continue
+		unclaimed := a.unclaimed
+		if a.ours.IsZero() && a.stop == nil {
+			// What the server shows against our orders, or shows late, may be of one of them.
+			unclaimed = unclaimed || a.mayGrow(nil, c.now) || !a.same.size.IsZero() && a.disputed(c.now) && c.mayBeOurs(mode, a.key)
+			if !unclaimed && !late {
+				continue
+			}
 		}
 		position := store.Position{
-			Ref: a.ref(), Product: a.product, Here: a.ours, Entry: a.entry, EntryApproximate: a.approx, Unclaimed: a.unclaimed,
+			Ref: a.ref(), Product: a.product, Here: a.ours, Entry: a.entry, EntryApproximate: a.approx, Unclaimed: unclaimed,
 			BookAverage: a.before, // not compared yet, or the trader has not answered
 		}
 		if position.BookAverage.IsZero() {
@@ -104,6 +112,9 @@ func (c *core) state(mode trade.Mode) store.State {
 		}
 		if late {
 			position.Past, position.PastUntil = a.past, a.pastUntil
+		}
+		if until := c.ownUntil(a); c.now.Before(until) {
+			position.OwnUntil = until
 		}
 		if a.stop != nil {
 			stop := *a.stop
@@ -122,7 +133,7 @@ func (c *core) state(mode trade.Mode) store.State {
 		}
 		state.Orders = append(state.Orders, store.Order{
 			ID: o.id, Ref: o.key.Ref(), Product: o.product, Side: o.side, Quantity: o.quantity,
-			Purpose: givenUp, SentAt: o.sentAt, Held: decimal.NullDecimal{Decimal: a.base, Valid: a.baseKnown},
+			Limit: o.limit, Purpose: givenUp, SentAt: o.sentAt, Held: decimal.NullDecimal{Decimal: a.base, Valid: a.baseKnown},
 			SeenIDs: slices.Concat(o.seenIDs, c.ownOrders(mode, o.key)), Blind: o.blind,
 		})
 	}
@@ -138,10 +149,11 @@ func (c *core) restore(mode trade.Mode) {
 		c.log.Error("saved state not read", "mode", mode, "error", err)
 		return
 	}
+	c.restoreDay(mode, state.Day)
 	for _, saved := range state.Positions {
 		a := c.contract(mode, c.instrument(saved.Ref), saved.Product)
 		a.here, a.ours, a.base, a.unclaimed = saved.Here, saved.Here, saved.Here, saved.Unclaimed
-		a.past, a.pastUntil = saved.Past, saved.PastUntil
+		a.past, a.pastUntil, a.ownUntil = saved.Past, saved.PastUntil, saved.OwnUntil
 		a.hold = c.now
 		a.entry, a.approx, a.anchor = saved.Entry, saved.EntryApproximate, saved.Entry
 		a.before = saved.BookAverage
@@ -173,6 +185,7 @@ func (c *core) restore(mode trade.Mode) {
 		}
 		o := &order{
 			id: saved.ID, key: a.key, purpose: saved.Purpose, side: saved.Side, quantity: saved.Quantity,
+			limit: saved.Limit, calledOff: saved.Limit.IsPositive(),
 			product: saved.Product, mode: mode, restored: true, seenIDs: saved.SeenIDs, blind: saved.Blind, held: a.base, protection: c.standard,
 			sentAt: saved.SentAt, repliedAt: c.now, pressedAt: saved.SentAt,
 		}
@@ -184,6 +197,11 @@ func (c *core) restore(mode trade.Mode) {
 		case saved.OrderID != "":
 			o.phase, o.orderID, o.acceptedAt, o.pollGap, o.pollAt = phaseAccepted, saved.OrderID, c.now, firstPoll, c.now
 			c.byID[orderKey{mode, o.orderID}] = o
+			if !o.reduces() && a.stop == nil {
+				// It was not saved that a stop is owed: there was no price yet to work it out
+				// from. An order that is only found now gets it in the same way.
+				a.want = &wanted{o.protection, o.side == trade.Buy}
+			}
 		case saved.Queued:
 			o.phase = phaseQueued
 		default:

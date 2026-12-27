@@ -293,3 +293,89 @@ func TestProtectionValidate(t *testing.T) {
 		t.Error("IsSet is wrong")
 	}
 }
+
+func TestValidateCap(t *testing.T) {
+	for text, good := range map[string]bool{
+		"0.1%": true, "2%": true, "1.25%": true, "20%": true,
+		"0.09%": false, "20.01%": false, "99%": false, "100%": false, "5": false, "0.5": false, "": false,
+	} {
+		limit, err := ParseOffset(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := limit.ValidateCap(); (err == nil) != good {
+			t.Errorf("a cap of %q: %v", text, err)
+		}
+	}
+	if (Offset{Value: dec("-1"), Percent: true}).ValidateCap() == nil {
+		t.Error("a cap below zero is taken")
+	}
+}
+
+// A limit is never further from the best price than the cap, whatever the tick.
+func TestLimitFrom(t *testing.T) {
+	tests := []struct {
+		best, limit, tick string
+		buy, sell         string
+	}{
+		{"112.40", "2%", "0.05", "114.60", "110.20"},
+		{"100", "2%", "0.05", "102", "98"},
+		{"112.37", "2%", "0.05", "114.60", "110.15"}, // a best price off the tick
+		{"100", "0.1%", "1", "100", "100"},           // less than one tick: at the best price
+		{"24510", "0.1%", "1", "24534", "24486"},
+		{"0.0000123", "2%", "0.0000001", "0.0000125", "0.0000121"},
+		{"0.05", "20%", "0.05", "0.05", "0.05"},
+		{"60000.5", "0.1%", "0.1", "60060.5", "59940.5"},
+	}
+	for _, tt := range tests {
+		in := Instrument{TickSize: dec(tt.tick)}
+		limit, best := mustOffset(tt.limit), dec(tt.best)
+		for _, side := range []struct {
+			buy  bool
+			want string
+		}{{true, tt.buy}, {false, tt.sell}} {
+			got, err := in.LimitFrom(best, limit, side.buy)
+			if err != nil {
+				t.Errorf("%s with %s, buy %v: %v", tt.best, tt.limit, side.buy, err)
+				continue
+			}
+			wantDec(t, tt.best+" with "+tt.limit, got, side.want)
+			away := got.Sub(best)
+			if !side.buy {
+				away = away.Neg()
+			}
+			if away.GreaterThan(limit.Points(best)) {
+				t.Errorf("%s is further than %s from %s", got, tt.limit, best)
+			}
+		}
+	}
+}
+
+func TestLimitFromRefuses(t *testing.T) {
+	known := Instrument{TickSize: dec("0.05")}
+	for name, tt := range map[string]struct {
+		in    Instrument
+		best  string
+		limit Offset
+		buy   bool
+	}{
+		"no tick size":      {Instrument{}, "100", mustOffset("2%"), true},
+		"no price":          {known, "0", mustOffset("2%"), true},
+		"no cap":            {known, "100", Offset{}, true},
+		"points":            {known, "100", mustOffset("5"), true},
+		"more than allowed": {known, "100", mustOffset("21%"), false},
+		"a limit of zero":   {Instrument{TickSize: dec("10")}, "4", mustOffset("20%"), true},
+	} {
+		if got, err := tt.in.LimitFrom(dec(tt.best), tt.limit, tt.buy); err == nil || !got.IsZero() {
+			t.Errorf("%s: got %s, %v", name, got, err)
+		}
+	}
+}
+
+func mustOffset(text string) Offset {
+	offset, err := ParseOffset(text)
+	if err != nil {
+		panic(err)
+	}
+	return offset
+}

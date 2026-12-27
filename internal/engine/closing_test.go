@@ -443,7 +443,7 @@ func TestQueuedCloseIsNeverSentAgain(t *testing.T) {
 func TestCloseInTheWrongModeIsFrozen(t *testing.T) {
 	b := newBench(t)
 	b.open()
-	b.server.accounts[trade.ModeSandbox].changes = []change{{b.key(call), dec("65"), b.now, false}}
+	b.server.accounts[trade.ModeSandbox].changes = []change{{key: b.key(call), quantity: dec("65"), visible: b.now}}
 	b.server.mode = trade.ModeSandbox // and nobody has noticed yet
 	b.close(call)
 	b.wait(10)
@@ -490,6 +490,52 @@ func TestUnknownPieceIsNeverSentAgain(t *testing.T) {
 	b.answer(AskEndWait, AnswerYes) // the trader knows that it was not placed
 	b.wait(10)
 	b.wantHeld(call, 0)
+}
+
+// Nothing but the position shows that the piece was sold. When the trader presses x again,
+// another one of that size would sell more than there is. Seed 507862 of the random
+// sessions found this.
+func TestUnknownPieceThatThePositionShows(t *testing.T) {
+	b := newBench(t)
+	b.server.elsewhere(call, 2600)
+	b.wait(4)
+	b.next(fate{reject: true, reason: "quantity above the limit"}, fate{unknown: true, unlisted: true, noPush: true})
+	b.close(call)
+	b.answer(AskCloseElsewhere, AnswerYes)
+	b.wait(10)
+	b.wantHeld(call, 845)
+	b.wantAlarm(AlarmExitUnknown)
+	b.close(call)
+	b.wait(10)
+	b.wantSent("close CLOSE", "piece SELL 1755", "close CLOSE")
+	b.wantHeld(call, 0)
+	b.wantNoAlarm()
+}
+
+// The server works out a full close itself, so after half of the position was sold without a
+// word it cannot sell too much. When x is pressed again the close leaves after one look,
+// and does not wait until the half counts as sold.
+func TestCloseAfterAHalfThatOnlyThePositionShows(t *testing.T) {
+	for _, lag := range []time.Duration{50 * time.Millisecond, time.Second} {
+		for _, again := range []float64{3, 5} {
+			b := newBench(t)
+			b.send(ChangeLots{By: 1})
+			b.turnOn()
+			b.buy()
+			b.wait(5)
+			b.next(fate{unknown: true, unlisted: true, noPush: true, bookLag: lag})
+			b.half(call)
+			b.wait(0.4)
+			b.close(call)
+			b.wait(again)
+			b.close(call)
+			b.wait(1.2)
+			b.wantSent("entry BUY 130", "half SELL 65", "close CLOSE")
+			b.wait(5)
+			b.wantHeld(call, 0)
+			b.wantNoAlarm()
+		}
+	}
 }
 
 func TestSmallRejectedPositionIsNotCutIntoPieces(t *testing.T) {

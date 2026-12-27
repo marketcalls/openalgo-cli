@@ -80,6 +80,12 @@ func (s *fakeServer) PlaceMarket(ctx context.Context, order trade.MarketOrder) t
 	return s.fill(order.Ref, order.Side, order.Quantity, sent)
 }
 
+func (s *fakeServer) PlaceLimit(ctx context.Context, order trade.LimitOrder) trade.OrderResult {
+	sent := time.Now()
+	time.Sleep(s.call(ctx, "PlaceLimit"))
+	return s.fill(order.Ref, order.Side, order.Quantity, sent)
+}
+
 func (s *fakeServer) CloseFull(ctx context.Context, order trade.FullClose) trade.OrderResult {
 	sent := time.Now()
 	time.Sleep(s.call(ctx, "CloseFull"))
@@ -430,6 +436,43 @@ func TestTheEndWaitsAMomentForOpenOrders(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The answer to an order can still wait to be taken in when its request is over. What
+// follows from it, such as a cancel, needs its time as well.
+func TestTheEndTakesAnswersInBeforeItCountsOpenOrders(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := &engine{
+			cfg: Config{Log: slog.New(slog.DiscardHandler)}, results: newQueue[result](), saves: newQueue[*save](), changed: make(chan struct{}, 1),
+		}
+		e.core = newCore(Config{Gateway: &fakeServer{}, Store: newSimDisk(), Log: e.cfg.Log}, time.Now())
+		var finished []string
+		follow := func(name string, next func()) job {
+			done := func() {
+				finished = append(finished, name)
+				if next != nil {
+					next()
+				}
+			}
+			return job{name: name, order: true, last: true, failed: done, run: func(context.Context) func() {
+				time.Sleep(300 * time.Millisecond)
+				return done
+			}}
+		}
+		// An answer that has arrived, with nothing open any more.
+		e.results.put(result{name: "an order", apply: func() {
+			e.core.do(follow("the cancel", func() { e.core.do(follow("the next", nil)) }))
+		}}, 0)
+		begun := time.Now()
+		e.finish(t.Context())
+		if want := []string{"the cancel", "the next"}; !slices.Equal(finished, want) {
+			t.Errorf("finished %q, want %q", finished, want)
+		}
+		if took := time.Since(begun); took != 600*time.Millisecond {
+			t.Errorf("it took %v", took)
+		}
+		time.Sleep(time.Minute)
+	})
 }
 
 func TestDiskThatHangsDoesNotHoldUpTheEnd(t *testing.T) {

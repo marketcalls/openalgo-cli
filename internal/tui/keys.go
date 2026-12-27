@@ -168,7 +168,14 @@ func (m *model) escape() {
 	case q != nil:
 		m.answer(q, q.Esc)
 	default:
-		m.popup = nil
+		switch w := m.popup.(type) {
+		case *entryOrders:
+			m.popup = w.back
+		case *lossWindow:
+			w.close(m)
+		default:
+			m.popup = nil
+		}
 	}
 }
 
@@ -371,7 +378,7 @@ func (m *model) pressArrow(name string, repeat bool) tea.Cmd {
 func (m *model) pressReverse(repeat bool) tea.Cmd {
 	key := m.snap.Selected
 	switch {
-	case !m.snap.Activation.On:
+	case !m.snap.Activation.On && m.snap.Limit.State != engine.LimitLocked: // then it only closes
 		m.gate.seen("r", m.now)
 		m.refuse(whyOff, "r", 1)
 		return nil
@@ -479,7 +486,7 @@ func (m *model) pressMain(name, text string, repeat bool) tea.Cmd {
 		m.openThemes(name, repeat)
 		return nil
 	}
-	if lower, ok := upper(text); ok && strings.Contains("axhrseptcoq", lower) {
+	if lower, ok := upper(text); ok && strings.Contains("axhrsnleptcoq", lower) {
 		m.refuse(whyCaps, text, 1)
 		return nil
 	}
@@ -523,6 +530,14 @@ func (m *model) pressMain(name, text string, repeat bool) tea.Cmd {
 		m.openTurnOn()
 	case "s":
 		m.popup = newProtectionForm(m.snap)
+	case "n":
+		if m.on() {
+			m.refuse(whyEntryOn, name, 1)
+			return nil
+		}
+		m.popup = newEntryOrders(m.snap, nil)
+	case "l":
+		m.openLossLimit(nil)
 	case "/":
 		m.popup = &searchBox{choice: -1}
 	case "?":

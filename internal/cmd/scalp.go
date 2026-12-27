@@ -39,10 +39,14 @@ with live prices, a chart, and stops that run by themselves.
 
 Orders are real when OpenAlgo is in live mode. The screen says LIVE or SANDBOX
 at all times. No key opens a position until you press a and then Enter. From then
-on the arrow keys buy and sell at the market at once. Esc turns that off, and so
-does choosing another symbol. The keys that get you out always work at once: x and
-h close the selected position or half of it, F6 closes all that was opened here,
-and F7 cancels the orders placed here. Press ? for all keys.
+on the arrow keys buy and sell at once, without a question. Esc turns that off, and
+so does choosing another symbol. The keys that get you out always work at once: x
+and h close the selected position or half of it, F6 closes all that was opened
+here, and F7 cancels the orders placed here. Press ? for all keys.
+
+Entries are market orders. With n, while scalping is off, they become limit orders
+that fill at most a cap such as 2% beyond the best price. What has not filled after
+2 seconds is cancelled. Closing, stops and targets always go to the market.
 
 While scalping is off, T opens the color themes, and M or F8 switches the server
 between LIVE and SANDBOX, after a question. It is a switch for every program that
@@ -52,6 +56,9 @@ Stops, targets and trailing stops run inside this program, and only while it is
 open. They do not run after you close it, while the computer sleeps, or without
 a connection. A stop set in the web scalper for the same contract runs as well,
 so use only one of the two.
+
+With l you set a loss limit of the day. When what you lost here reaches it, no
+position is opened until the next day. It closes nothing by itself.
 
 --sl, --target and --trail take 10 for points or 5% for percent. When you give
 any of them, the ones you leave out are off. Without --symbol the last symbol
@@ -445,18 +452,35 @@ func leftOvers(s *engine.Snapshot) (list []leftOver) {
 			fmt.Sprintf("%s, %s still open%s", notice, p.Quantity, end), notice+", still open"+end)
 	}
 	for _, o := range s.Orders {
+		entry := o.Purpose == store.PurposeEntry || o.Purpose == store.PurposeReentry
+		where := fmt.Sprintf("%s on %s (%s)", o.Instrument.Symbol, o.Instrument.Exchange, strings.ToUpper(string(o.Mode)))
+		begin := "Not finished: "
 		switch o.State {
 		case engine.OrderSending, engine.OrderWorking, engine.OrderPartial, engine.OrderQueued, engine.OrderUnknown:
+			const later = "hat it opens has no stop while openalgo scalp is not running."
+			switch {
+			case entry && o.Limit.IsPositive():
+				where += fmt.Sprintf(", %s, can fill %s. Cancel it at your broker: w%s", o.State, o.Reach(), later)
+			case entry:
+				where += fmt.Sprintf(", %s. W%s", o.State, later)
+			default:
+				where += fmt.Sprintf(", %s. Look it up at your broker.", o.State)
+			}
+		case engine.OrderCancelled:
+			begin = ""
+			switch {
+			case entry && !o.Filled.Valid:
+				where += " was cancelled, and it is not known how much of it filled. Look at your positions: what it opened has no stop."
+			case entry && o.MayGrow:
+				where += " was cancelled a moment ago, and the books can still show that more of it filled. Look at your positions: that part has no stop."
+			default:
+				continue
+			}
 		default:
 			continue
 		}
-		advice := "Look it up at your broker."
-		if o.Purpose == store.PurposeEntry || o.Purpose == store.PurposeReentry {
-			advice = "What it opens has no stop while openalgo scalp is not running."
-		}
-		where := fmt.Sprintf("%s on %s (%s), %s. %s", o.Instrument.Symbol, o.Instrument.Exchange, strings.ToUpper(string(o.Mode)), o.State, advice)
-		words := fmt.Sprintf("Not finished: %s %s %s", o.Side, o.Quantity, where)
-		add(ticket.LevelWarning, words, words, fmt.Sprintf("Not finished: %s %s", o.Side, where))
+		words := fmt.Sprintf("%s%s %s %s", begin, o.Side, o.Quantity, where)
+		add(ticket.LevelWarning, words, words, fmt.Sprintf("%s%s %s", begin, o.Side, where))
 	}
 	return list
 }

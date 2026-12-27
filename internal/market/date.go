@@ -69,6 +69,11 @@ func (d Date) midnight() time.Time {
 	return time.Date(d.Year, d.Month, d.Day, 0, 0, 0, 0, time.UTC)
 }
 
+// End returns the first moment after the date in a time zone.
+func (d Date) End(zone *time.Location) time.Time {
+	return time.Date(d.Year, d.Month, d.Day+1, 0, 0, 0, 0, zone)
+}
+
 // AddDays returns the date n days later, or earlier when n is negative.
 func (d Date) AddDays(n int) Date { return DateOf(d.midnight().AddDate(0, 0, n), time.UTC) }
 

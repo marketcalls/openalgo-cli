@@ -15,7 +15,7 @@ Trade from your terminal window, by hand or with a script, through your own [Ope
 | You want to | Use | How orders go out |
 |---|---|---|
 | look at the market and your account, and place orders of every kind | [`openalgo tui`](#trading-terminal) | after a review, with Enter |
-| trade fast in one contract, with stops | [`openalgo scalp`](#keyboard-scalper) | at once, one key is one market order |
+| trade fast in one contract, with stops | [`openalgo scalp`](#keyboard-scalper) | at once, one key is one order |
 | let a script, a schedule or an AI agent work | [the other commands](#commands), such as `openalgo order place` | at once, when the command runs |
 
 OpenAlgo is a self-hosted, broker-agnostic trading platform. One OpenAlgo server connects to one broker and gives every program the same API and the same symbol format, for every exchange it supports, today NSE, BSE, NFO, BFO, CDS, BCD, MCX, crypto and more. This CLI talks only to your own server.
@@ -158,7 +158,7 @@ openalgo scalp --symbol RELIANCE --exchange NSE --sl 0.5%
 `openalgo scalp` is for fast trades with single keys: options with the call and the put side by side, or one future, stock or coin with its order book, plus a live chart and stops, targets and trailing stops.
 
 > [!WARNING]
-> **One key press sends a market order, without a question.** Orders are real when the first line says `LIVE`. Learn the keys while it says `SANDBOX`.
+> **One key press sends an order, without a question.** It is a market order, unless you chose limit entries with `n`. Orders are real when the first line says `LIVE`. Learn the keys while it says `SANDBOX`.
 
 <p align="center">
   <img src="docs/images/scalp-options.png" width="900" alt="Scalper on options with an open call position and lines for entry, stop and target in the chart.">
@@ -177,6 +177,8 @@ It starts with scalping off. Press `a`, read the mode, the symbol and the quanti
 | `s` | stop, target and trailing stop |
 | `[` `]` / `+` `-` | strike / lots |
 | Esc | turn scalping off. Choosing another symbol does that too |
+| `n` | entries as market orders, or as limit orders with a cap, while scalping is off |
+| `l` | loss limit of the day: once you have lost that much here, no position is opened until the next trading day |
 | `M` / `T` | switch between live and sandbox / choose a color theme, both only while scalping is off |
 | `q` | quit, or back to the terminal when you came from there with `K` |
 
@@ -196,7 +198,8 @@ Know this before you trade with it:
 - **A new position has no stop unless you set one,** with `--sl`, which counts until you quit, or with `s`. A target is no stop, and a trailing stop alone does nothing until the price has moved in your favor. Set a stop as well.
 - **Every exit is a market order.** The price you get can be worse than the stop, most of all in a fast or thin market.
 - **Do not use it in Semi-Auto mode.** Its exits would wait for your approval too.
-- **It enters and exits with market orders only,** in the one underlying or symbol on the screen. For limit orders, baskets and orders that stay, use the trading terminal.
+- **Entries are market orders, or limit orders with a cap that you choose with `n`,** in the one underlying or symbol on the screen. What has not filled after 2 seconds is cancelled. If the program is killed in that time, the order stays at the broker and can fill without a stop. For baskets and orders that stay, use the trading terminal.
+- **The loss limit closes nothing.** Your loss can grow past it until your stop, or you, close the position.
 
 The [reference](docs/openalgo-cli.md#stops-targets-and-trailing-stops) says what happens to the stops in every other case.
 

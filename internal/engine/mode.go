@@ -57,6 +57,7 @@ func (c *core) turnedOn(err error) {
 		c.warn("scalping stays off: the screen had just changed, look and try again")
 	default:
 		c.on, c.off, c.offText, c.changedAt = true, "", "", c.now
+		c.dropRaise()
 		c.say("scalping is on")
 	}
 }
@@ -69,6 +70,7 @@ func (c *core) turnOff(reason OffReason, text string) {
 		c.warn("scalping stays off: %s", text)
 	}
 	for _, a := range c.contracts {
+		c.callOff(a)
 		c.discard(a, "scalping was turned off")
 		c.dropReverse(a, "scalping was turned off")
 	}
@@ -102,6 +104,9 @@ func (c *core) blocked() string {
 		return "there is no live price feed"
 	case c.damaged[c.mode] != nil:
 		return "the saved state cannot be read or written: " + c.damaged[c.mode].Error()
+	}
+	if why := c.limitBlocks(); why != "" {
+		return why
 	}
 	return c.setupBlocked()
 }
@@ -209,8 +214,20 @@ func (c *core) switchMode(mode trade.Mode) {
 	c.mode, c.suspect, c.modeSince = mode, false, c.now
 	for _, a := range c.contracts {
 		// While the other mode was on, nobody could see whether the position is back.
-		if d := a.dropped; d != nil && a.mode == mode && since.Sub(d.at) <= restoreFor {
-			d.at = c.now
+		if a.mode == trade.ModeSandbox && mode == trade.ModeLive {
+			for _, o := range a.flying() {
+				switch {
+				case o.limited() && o.orderID == "":
+					c.warn("%s: the server has not answered yet about its limit order, which can be in either mode", c.name(a.ref()))
+				case o.limited():
+					c.warn("%s: its limit order in the sandbox is cancelled when the server is back in SANDBOX mode", c.name(a.ref()))
+				}
+			}
+		}
+		for _, d := range a.dropped {
+			if a.mode == mode && since.Sub(d.at) <= restoreFor {
+				d.at = c.now
+			}
 		}
 		// A close of the other mode with an unknown outcome may have reached this one,
 		// or still do so.
@@ -220,10 +237,14 @@ func (c *core) switchMode(mode trade.Mode) {
 			}
 		}
 	}
+	for _, o := range c.history {
+		o.alikeOpen = false // that was about the orders of the other mode
+	}
 	c.goodReadAt, c.orderBookAt, c.ordersReadAt, c.readFailures = time.Time{}, time.Time{}, time.Time{}, 0
 	c.ordersReplyAt = time.Time{}
 	c.day, c.dayPartial = nil, false
 	c.selected = keyOfNothing
+	c.dropRaise()
 	c.withdrawQuestions()
 	c.quitDecided = map[market.Key]bool{} // and so was what was decided for the same contract there
 	if was != trade.ModeUnknown {
@@ -310,6 +331,7 @@ func (c *core) watchClock() {
 func (c *core) woke(gap time.Duration) {
 	c.warn("this computer was asleep for %s: prices and positions are being read again", gap.Round(time.Second))
 	c.turnOff(OffFeedLost, "the computer was asleep")
+	c.dropRaise()
 	for _, p := range c.prices {
 		p.restart(c.now)
 	}
@@ -318,6 +340,11 @@ func (c *core) woke(gap time.Duration) {
 		a.hold, a.same = c.now, sighting{}
 		if a.stop != nil {
 			a.verify = true
+		}
+		for _, d := range a.dropped {
+			if d.entry != nil && c.now.Add(-gap).Sub(d.at) <= restoreFor {
+				d.at = c.now // the books were not read meanwhile, so what it filled can show up now
+			}
 		}
 		for _, o := range a.flying() {
 			if o.open {
@@ -372,7 +399,7 @@ func (c *core) readPositions() {
 		switch {
 		case waits:
 			gap = readBusy
-		case a.exposed() || len(a.orders) > 0 || c.now.Before(a.pastUntil):
+		case a.exposed() || len(a.orders) > 0 || c.now.Before(a.pastUntil) || a.mayAppear(c.now):
 			gap = min(gap, readOpen)
 		}
 	}

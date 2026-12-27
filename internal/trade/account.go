@@ -202,6 +202,7 @@ func ParseOrder(data json.RawMessage) (Order, error) {
 		Status          wire.Text   `json:"order_status"`
 		Filled          wire.Number `json:"filled_quantity"`
 		AveragePrice    wire.Number `json:"average_price"`
+		Price           wire.Number `json:"price"`
 		TriggerPrice    wire.Number `json:"trigger_price"`
 		RejectionReason wire.Text   `json:"rejection_reason"`
 	}
@@ -219,6 +220,7 @@ func ParseOrder(data json.RawMessage) (Order, error) {
 		Quantity:     row.Quantity.Positive(),
 		Filled:       row.Filled.NullDecimal,
 		AveragePrice: row.AveragePrice.Positive(),
+		Limit:        row.Price.Positive(),
 		Trigger:      row.TriggerPrice.Positive(),
 		Reason:       wire.Line(string(row.RejectionReason)),
 	}

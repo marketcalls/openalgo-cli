@@ -13,7 +13,7 @@ Options scalpers want to enter and leave trades from the keyboard faster than a 
 - A stop never disappears silently, never fires on a bad price, and never reverses a position.
 - Options, futures, stocks and crypto, and exchanges that do not exist in OpenAlgo yet.
 
-**Non-goals:** watchlists, option chain with Greeks, indicators, order tickets for limit orders and GTT, which `openalgo tui` has; more than one account.
+**Non-goals:** watchlists, option chain with Greeks, indicators, order tickets for limit orders and GTT, which `openalgo tui` has (an entry can be a [limit order with a cap](2026-12-27-limit-entry-design.md)); more than one account.
 
 **Anti-goals:** a fast screen that lies about a fill; protection that looks active when it is not; more than one order from one key press.
 
@@ -29,7 +29,7 @@ Decided: same keys as the web scalper; two-step activation; Esc turns scalping o
 
 ```
  broker1 | LIVE | NIFTY NFO 24,512.40 | 29DEC26 | NRML | feed ok | day +1,840
- KEYBOARD SCALPING ON                      lots 2 (130)       Esc = off
+ KEYBOARD SCALPING ON              MARKET  lots 2 (130)       Esc = off
 +-- CALL 24500 -------+-- STRIKES ---------------+-- PUT 24500 --------+
 | 112.35              |  172.10   24400    58.20 | 98.60               |
 | bid 112.30          |  140.25   24450    76.40 | bid 98.55           |
@@ -66,6 +66,8 @@ When the chart has the screen, what can be traded is in two lines above it: the 
 | `[` `]`, `+` `-` | strike, lots | same |
 | Tab | select next position | same |
 | `s` | stop, target and trail settings | same |
+| `l` | the [loss limit of the day](2026-12-27-loss-limit-design.md): set, lower, remove | the same, and raise it |
+| `n` | refused: press Esc first | entries as market orders, or as [limit orders with a cap](2026-12-27-limit-entry-design.md) |
 | `/`, `1`-`9` | symbol search, recent symbols | same |
 | `e` `p` `t` | next expiry, product, chart interval | same |
 | `c` `o` | chart on or off, open in the web chart | same |
@@ -73,7 +75,7 @@ When the chart has the screen, what can be traded is in two lines above it: the 
 | `T` | refused: press Esc first | choose a color theme, shown on the whole screen while its window is open |
 | `?` `q` | help, quit; back to the trading terminal when its `K` opened the scalper | same |
 
-Scalping turns itself off when: the live/sandbox mode changes, the price feed or the server is lost, the terminal loses focus (when it reports that), an order comes back queued for approval or lands in the wrong mode, a key goes on like one that is held, or the trader chooses another symbol. Each time, say why on screen. Turning off never stops protection or exits.
+Scalping turns itself off when: the live/sandbox mode changes, the price feed or the server is lost, the terminal loses focus (when it reports that), an order comes back queued for approval or lands in the wrong mode, a key goes on like one that is held, the [loss limit of the day](2026-12-27-loss-limit-design.md) is reached, or the trader chooses another symbol. Each time, say why on screen. Turning off never stops protection or exits.
 
 ### Color themes
 
@@ -153,7 +155,7 @@ Libraries: `charm.land/bubbletea/v2` and `charm.land/lipgloss/v2` (Go 1.26), `gi
 
 When it is unclear whether an error came from OpenAlgo or the broker, it is unknown. A successful reply without a mode is live; `analyze` is sandbox. An order request stays open for up to 35 seconds, because the server can hold it that long and still place it.
 
-**Entry.** MARKET, with explicit product and price type. Before sending: whole lots; the position, counting entries in flight as filled, must stay within `--max-lots` (default 20) and within one freeze quantity when that is known. A second and third press wait their turn; one that has waited more than 750 ms is dropped with a message.
+**Entry.** MARKET, with explicit product and price type, or a LIMIT order when the trader has set a cap with `n`: see [limit entries](2026-12-27-limit-entry-design.md). Before sending: whole lots; the position, counting entries in flight as filled, must stay within `--max-lots` (default 20) and within one freeze quantity when that is known. A second and third press wait their turn; one that has waited more than 750 ms is dropped with a message.
 
 **A press against the position held** sends at most the quantity held, follows the rules for Half, and says so. Only `r` changes direction.
 
@@ -174,6 +176,7 @@ When it is unclear whether an error came from OpenAlgo or the broker, it is unkn
 
 **Finding our own order.** Live order rows carry no tag of ours. An order is ours when its id was returned to us, or when the order book shows an id we had not seen before sending, with the same contract, side, product and quantity.
 
+- An entry with a limit is told from another one by its limit, when the row names a price. Some brokers put the average price of what has filled there. That is never worse than the limit, so a worse price always means another order. A better one does so only when the row says that nothing has filled, or when it is the limit of another order that is looked for.
 - To know which orders are old, read the order book every 30 seconds while scalping is on or a position is open. When the last read is more than 40 seconds old, or from before a sleep, send no entry. A press made while that read is on its way, as after a quiet time, waits for it like one that waits for the order before it. A close goes out, but a row that only looks like it is not taken for it: ask the trader.
 - An order found by its looks while its own request is still open can be another program's. An entry goes on counting against the limit until the request is answered. When the answer names another id, follow that order too.
 - Some brokers send a blank order book when they could not read it, and others when there is no order yet. It is not a list of orders with one blank order. For an hour after an order was seen, a blank book is a failed read. Later it can be the empty book of a new day, but a close is still not sent again because of it. An entry sent before the order book was ever read cannot be told from an old one like it. The position book settles that; for a coin the wallet does, once it holds more by what was bought.

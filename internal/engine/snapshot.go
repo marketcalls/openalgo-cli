@@ -23,7 +23,8 @@ func (c *core) snapshot() *Snapshot {
 		Setup:      c.setupSnapshot(),
 		Ladder:     c.ladder(),
 		Standard:   c.standard,
-		Day:        slices.Clone(c.day), DayPartial: c.dayPartial,
+		EntryCap:   c.entryCap, EntryCapUnread: c.capUnread,
+		Day: slices.Clone(c.day), DayPartial: c.dayPartial, Limit: c.limitSnapshot(),
 		Alarms:    c.alarms(),
 		Questions: slices.Clone(c.questions),
 		Messages:  slices.Clone(c.messages),
@@ -127,6 +128,12 @@ func (c *core) setupSnapshot() Setup {
 		panel := Panel{Instrument: in, Quantity: quantity, Price: c.priceSnapshot(ref), Blocked: c.panelBlocked(in)}
 		if p := c.prices[ref]; p != nil {
 			panel.Bids, panel.Asks = slices.Clone(p.bids), slices.Clone(p.asks)
+		}
+		panel.BuyLimit, _ = c.entryLimit(ref, trade.Buy)
+		panel.SellLimit, _ = c.entryLimit(ref, trade.Sell)
+		panel.NoLimits = c.noLimits(ref)
+		if a := c.find(c.mode, market.NewKey(ref, s.product)); a != nil {
+			panel.BuyCloses, panel.SellCloses = !a.adds(trade.Buy), !a.adds(trade.Sell)
 		}
 		out.Panels = append(out.Panels, panel)
 	}
@@ -255,6 +262,8 @@ func (c *core) busy(a *contract) string {
 		return "closing"
 	case a.unexplained() != nil:
 		return "looking for an order"
+	case a.limitOpen() != nil:
+		return "a limit order is open"
 	case len(a.waiting) > 0:
 		return "a press is waiting"
 	}
@@ -265,7 +274,10 @@ func (c *core) orderSnapshot(o *order) Order {
 	out := Order{
 		ID: o.id, OrderID: o.orderID, Purpose: o.purpose, Instrument: c.instrument(o.key.Ref()), Product: o.product,
 		Mode: o.mode, WrongMode: o.strayed, Side: o.side, Quantity: o.quantity, State: o.state(), Filled: o.filled,
-		AveragePrice: o.average, ShownPrice: o.shown, PressedAt: o.pressedAt, Reason: o.reason,
+		Limit: o.limit, AveragePrice: o.average, ShownPrice: o.shown, PressedAt: o.pressedAt, Reason: o.reason,
+	}
+	if a := c.find(o.mode, o.key); a != nil {
+		out.MayGrow = a.mayGrow(o, c.now)
 	}
 	if o.full() {
 		out.Quantity = o.held.Abs()
@@ -286,7 +298,7 @@ func (c *core) orderSnapshot(o *order) Order {
 func (c *core) waitingSnapshot(a *contract, p *press) Order {
 	out := Order{
 		Purpose: store.PurposeEntry, Instrument: a.in, Product: a.product, Mode: a.mode, Side: p.side,
-		Quantity: p.quantity, State: OrderWaiting, ShownPrice: p.shown, PressedAt: p.at,
+		Quantity: p.quantity, Limit: p.limit, State: OrderWaiting, ShownPrice: p.shown, PressedAt: p.at,
 	}
 	if p.kind != pressOrder {
 		out.Side = trade.ClosingSide(a.held())

@@ -56,3 +56,39 @@ func TestAMissingRowStillCountsAsClosed(t *testing.T) {
 		})
 	}
 }
+
+// The second trade of the day in a contract: the book has a row with quantity 0 from the
+// first one. The broker cancels what is left of the entry and does not say what has filled,
+// the trades say it a second later, and the book is later still. Its flat row is an old one
+// then. It says nothing about the entry, and the stop must stay.
+func TestAFlatRowFromBeforeAnEntryDoesNotTakeItsStop(t *testing.T) {
+	for _, kind := range []struct{ name, stop string }{{"market", "90"}, {"limit", "90.05"}} {
+		for _, lag := range []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 20 * time.Second} {
+			t.Run(kind.name+", "+lag.String(), func(t *testing.T) {
+				b := newBench(t)
+				if kind.name == "limit" {
+					b.limits("2%")
+				}
+				b.send(ChangeLots{By: 1})
+				b.turnOn()
+				b.buy()
+				b.wait(4)
+				b.close(call)
+				b.wait(25)
+				b.wantHeld(call, 0)
+
+				b.next(fate{parts: []float64{0.5}, noPush: true, noFilled: true, bookLag: lag})
+				b.buy()
+				b.wait(0.3)
+				orders := b.server.account().orders
+				orders[len(orders)-1].Status, b.server.badTrades = trade.OrderCancelled, true
+				b.wait(1)
+				b.server.badTrades = false
+				b.watch(40)
+				b.wantHeld(call, 65)
+				b.wantStop(call, StopWorking, kind.stop)
+				b.wantNoMessage("outside this terminal")
+			})
+		}
+	}
+}

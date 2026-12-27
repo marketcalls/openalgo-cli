@@ -744,7 +744,7 @@ func TestSettings(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "acct-settings.json"), []byte(`{"lots":7,`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Settings(); !reflect.DeepEqual(got, Settings{}) {
+	if got := s.Settings(); !reflect.DeepEqual(got, Settings{CapUnread: true}) {
 		t.Errorf("damaged settings give %+v", got)
 	}
 	if err := s.UpdateSettings(func(s *Settings) { s.Lots++ }); err != nil || s.Settings().Lots != 1 {
@@ -895,5 +895,95 @@ func TestAccountID(t *testing.T) {
 			t.Errorf("%s has the same id as %s", other[0], before)
 		}
 		seen[got] = other[0]
+	}
+}
+
+// A cap that cannot be read must not be taken for "market orders, as chosen", and it
+// must not cost the other settings either.
+func TestSettingsWithACap(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, "acct")
+	if got := s.Settings(); got.EntryCap.IsSet() || got.CapUnread {
+		t.Errorf("before anything was saved: %+v", got)
+	}
+	two, err := market.ParseOffset("2%")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateSettings(func(s *Settings) { s.Lots, s.EntryCap = 4, two }); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Settings(); got.EntryCap.String() != "2%" || got.CapUnread || got.Lots != 4 {
+		t.Errorf("settings %+v", got)
+	}
+	path := filepath.Join(dir, "acct-settings.json")
+	for name, test := range map[string]struct {
+		content string
+		lots    int
+		cap     string
+		unread  bool
+	}{
+		"from an older program": {`{"lots":7}`, 7, "", false},
+		"market orders":         {`{"lots":7,"entry_cap":""}`, 7, "", false},
+		"a good cap":            {`{"lots":7,"entry_cap":"0.5%"}`, 7, "0.5%", false},
+		"points":                {`{"lots":7,"entry_cap":"5"}`, 7, "", true},
+		"too much":              {`{"lots":7,"entry_cap":"50%"}`, 7, "", true},
+		"below zero":            {`{"lots":7,"entry_cap":"-2%"}`, 7, "", true},
+		"nothing":               {`{"lots":7,"entry_cap":"0%"}`, 7, "", true},
+		"not a cap":             {`{"lots":7,"entry_cap":"two"}`, 7, "", true},
+		"another kind of value": {`{"lots":7,"entry_cap":{"percent":2}}`, 7, "", true},
+		"a file cut off":        {`{"lots":7,"entry_cap":"2`, 0, "", true},
+		"an empty file":         {``, 0, "", true},
+	} {
+		if err := os.WriteFile(path, []byte(test.content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Settings(); got.Lots != test.lots || got.EntryCap.String() != test.cap || got.CapUnread != test.unread {
+			t.Errorf("%s: settings %+v", name, got)
+		}
+	}
+}
+
+// The program saves other settings at every start. The mark must outlast that, or nothing
+// would say at the next start that the entries are market orders now. It ends when the
+// trader chooses.
+func TestAnUnreadCapStaysUnreadUntilTheTraderChooses(t *testing.T) {
+	for name, content := range map[string]string{
+		"a cap that is not valid": `{"lots":7,"entry_cap":"50%"}`,
+		"a damaged file":          `{"lots":7,"entry_cap":"2`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "acct-settings.json"), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s := open(t, dir, "acct")
+			for lots := 1; lots <= 2; lots++ {
+				if err := s.UpdateSettings(func(s *Settings) { s.Lots = lots }); err != nil {
+					t.Fatal(err)
+				}
+				if got := s.Settings(); got.Lots != lots || got.EntryCap.IsSet() || !got.CapUnread {
+					t.Errorf("after %d changes: %+v", lots, got)
+				}
+			}
+			if err := s.UpdateSettings(func(s *Settings) { s.CapUnread = false }); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.Settings(); got.Lots != 2 || got.CapUnread {
+				t.Errorf("after the trader has chosen: %+v", got)
+			}
+		})
+	}
+}
+
+func TestLimitOfASavedOrder(t *testing.T) {
+	s := open(t, t.TempDir(), "acct")
+	limit := decimal.RequireFromString("114.60")
+	if err := s.Save(State{Mode: trade.ModeLive, Orders: []Order{{ID: "1", Limit: limit}, {ID: "2"}}}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := s.Load(trade.ModeLive)
+	if err != nil || len(state.Orders) != 2 || !state.Orders[0].Limit.Equal(limit) || !state.Orders[1].Limit.IsZero() {
+		t.Errorf("read %+v, %v", state.Orders, err)
 	}
 }

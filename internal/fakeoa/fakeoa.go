@@ -96,6 +96,9 @@ type Behavior struct {
 	BookDelay time.Duration
 	// HideFilled leaves the filled quantity out of live orders.
 	HideFilled bool
+	// ZeroFilled reports 0 as the filled quantity of a cancelled live order, whatever
+	// has filled, as many brokers do.
+	ZeroFilled bool
 	// IgnoreCancels accepts a cancel and lets the order carry on.
 	IgnoreCancels bool
 	// CancelDelay is the time between accepting a cancel and the order ending.

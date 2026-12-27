@@ -78,8 +78,11 @@ func (p *modeSwitch) join(s engine.Switch) {
 // followSwitch brings the window up to date with a new snapshot. It ends when it
 // is about something else than it was opened for.
 func (m *model) followSwitch() {
-	if f, ok := m.popup.(*protectionForm); ok {
-		f.follow(m.snap)
+	switch w := m.popup.(type) {
+	case *protectionForm:
+		w.follow(m.snap)
+	case *lossWindow:
+		w.follow(m.snap)
 	}
 	p, ok := m.popup.(*modeSwitch)
 	if !ok || p.over != "" {

@@ -234,8 +234,14 @@ func (c *core) quit() {
 		c.warn("%s", endsLater)
 	case slices.ContainsFunc(c.contracts, c.unread):
 		c.warn("this ends as soon as the positions were read. Press q again to leave now, without knowing them")
+	case slices.ContainsFunc(c.contracts, c.cancelling):
+		c.warn("a limit order is being cancelled. Press q again to leave now")
 	}
 }
+
+// cancelling reports whether a limit entry of this mode has not ended, or it is not known
+// yet how much of it has filled. The question about the position waits for that.
+func (c *core) cancelling(a *contract) bool { return a.mode == c.mode && a.limitOpen() != nil }
 
 // unread reports whether a stop of this mode may have a position to protect that was
 // not read since the start.
@@ -244,6 +250,9 @@ func (c *core) unread(a *contract) bool { return a.mode == c.mode && a.guarded()
 // needsAnswer reports whether the trader still has to decide about a position
 // before the program can end.
 func (c *core) needsAnswer(a *contract) bool {
+	if c.cancelling(a) && (!c.quitAgain || a.held().IsZero()) {
+		return false // its size is not known yet, and it can be 0
+	}
 	return a.mode == c.mode && !c.suspect && !c.quitDecided[a.key] && a.exposed() &&
 		(a.stop != nil && a.atBroker == nil && a.exit == nil || a.exit != nil && c.quitAgain)
 }
@@ -258,6 +267,10 @@ func (c *core) reviewQuit() {
 	for _, a := range c.contracts {
 		busy = busy || !c.quitAgain && slices.ContainsFunc(a.flying(), (*order).strayStop) // it could open a position
 		if a.mode != c.mode || c.quitDecided[a.key] || c.watching() {
+			continue
+		}
+		if c.cancelling(a) && !c.quitAgain {
+			busy = true
 			continue
 		}
 		if c.needsAnswer(a) {

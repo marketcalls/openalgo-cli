@@ -317,7 +317,8 @@ func (s *Server) push(a *account, o *order) {
 	if how.Off {
 		return
 	}
-	pending := o.quantity.Sub(o.filled)
+	filled := s.toldFilled(a, o)
+	pending := o.quantity.Sub(filled)
 	if a.mode == trade.ModeSandbox && o.status == statusOpen {
 		pending = decimal.Zero // the sandbox sends zeros until something fills
 	}
@@ -325,7 +326,7 @@ func (s *Server) push(a *account, o *order) {
 		"type": "order_update", "user_id": "user", "mode": modeName(a.mode), "broker": "broker1", "orderid": o.id,
 		"symbol": o.ref.Symbol, "exchange": o.ref.Exchange, "action": o.side, "quantity": num(o.quantity), "price": num(o.price),
 		"trigger_price": num(o.trigger), "pricetype": o.kind, "product": o.product, "order_status": o.status,
-		"filled_quantity": num(o.filled), "pending_quantity": num(pending), "average_price": num(o.average().Round(2)), "rejection_reason": o.reason,
+		"filled_quantity": num(filled), "pending_quantity": num(pending), "average_price": num(o.average().Round(2)), "rejection_reason": o.reason,
 	}
 	send := func() {
 		s.after(how.Delay, func() {
