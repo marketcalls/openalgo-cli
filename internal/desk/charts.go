@@ -63,13 +63,10 @@ func (c *core) newGraph(key ChartKey) *graph {
 	case !known:
 		g.Problem = "this program does not know the interval " + key.Interval
 	case interval.Intraday():
-		cfg := chart.Config{Interval: interval, Location: market.Lookup(key.Exchange).Location, Keep: KeepCandles}
-		for _, session := range c.library.sessions {
-			if session.Exchange == key.Exchange && !session.Open.After(c.now) {
-				cfg.SessionOpen = latest(cfg.SessionOpen, session.Open)
-			}
-		}
-		g.builder = chart.NewBuilder(cfg)
+		g.builder = chart.NewBuilder(chart.Config{
+			Interval: interval, Location: market.Lookup(key.Exchange).Location, Keep: KeepCandles,
+			SessionOpen: market.LastOpen(c.library.sessions, key.Exchange, c.now),
+		})
 	}
 	return g
 }

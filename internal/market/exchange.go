@@ -99,6 +99,10 @@ type Exchange struct {
 	// Currency is the currency everything on this exchange is priced in, or ""
 	// when that is not known or differs between instruments.
 	Currency string
+	// HoursOf is the code of the exchange whose hours this one has too, or "" for
+	// its own. An index moves only while its shares or commodities are traded, and
+	// the server does not list hours for it.
+	HoursOf string
 
 	multiplier    multiplierRule
 	lakhGrouping  bool
@@ -128,6 +132,11 @@ func buildExchanges() map[string]Exchange {
 	otherUnits := derivative
 	otherUnits.multiplier = multiplierUnknown
 	index := Exchange{Kind: ExchangeIndex, Location: india, ZoneKnown: true, Trading: No, lakhGrouping: true}
+	indexOf := func(exchange string) Exchange {
+		ex := index
+		ex.HoursOf = exchange
+		return ex
+	}
 	worldIndex := Exchange{Kind: ExchangeIndex, Location: time.UTC, Trading: No}
 	crypto := Exchange{
 		Kind: ExchangeCrypto, Location: time.UTC, ZoneKnown: true, Trading: Yes, StopPrice: StopOnBook,
@@ -146,9 +155,9 @@ func buildExchanges() map[string]Exchange {
 		"BCD":          otherUnits,
 		"NCDEX":        otherUnits,
 		"NCO":          otherUnits,
-		"NSE_INDEX":    index,
-		"BSE_INDEX":    index,
-		"MCX_INDEX":    index,
+		"NSE_INDEX":    indexOf("NSE"),
+		"BSE_INDEX":    indexOf("BSE"),
+		"MCX_INDEX":    indexOf("MCX"),
 		"GLOBAL_INDEX": worldIndex,
 		"CRYPTO":       crypto,
 	}

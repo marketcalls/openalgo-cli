@@ -122,6 +122,10 @@ func TestStateAt(t *testing.T) {
 		// Yesterday's session of this one runs past midnight.
 		{Exchange: "LATE", Open: open.Add(-12 * time.Hour), Close: open.Add(time.Hour)},
 		{Exchange: "LATE", Open: open.Add(12 * time.Hour), Close: open.Add(25 * time.Hour)},
+		// The server lists no exchange of indices, but if it does, that counts.
+		{Exchange: "NSE", Open: open, Close: open.Add(5 * time.Hour)},
+		{Exchange: "BSE", Open: open, Close: open.Add(5 * time.Hour)},
+		{Exchange: "BSE_INDEX", Open: open, Close: open.Add(7 * time.Hour)},
 	}
 	tests := []struct {
 		name     string
@@ -137,6 +141,13 @@ func TestStateAt(t *testing.T) {
 		{"between two sessions", "LATE", open.Add(2 * time.Hour), MarketClosed},
 		{"not reported", "NCDEX", open, MarketUnknown},
 		{"never closes", "CRYPTO", open.Add(100 * time.Hour), MarketOpen},
+		{"an index in the session", "NSE_INDEX", open, MarketOpen},
+		{"an index before the open", "NSE_INDEX", open.Add(-8 * time.Minute), MarketClosed},
+		{"an index in the evening", "NSE_INDEX", open.Add(11 * time.Hour), MarketClosed},
+		{"an index with its own hours", "BSE_INDEX", open.Add(6 * time.Hour), MarketOpen},
+		{"an index whose exchange is not reported", "MCX_INDEX", open, MarketUnknown},
+		{"an index of the world", "GLOBAL_INDEX", open, MarketUnknown},
+		{"an exchange nobody knows", "XNYS", open, MarketUnknown},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -144,6 +155,30 @@ func TestStateAt(t *testing.T) {
 				t.Errorf("StateAt = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestLastOpen(t *testing.T) {
+	open := time.Date(2026, 12, 29, 9, 15, 0, 0, Lookup("NSE").Location)
+	sessions := []Session{
+		{Exchange: "NSE", Open: open, Close: open.Add(6 * time.Hour)},
+		{Exchange: "NSE", Open: open.AddDate(0, 0, -1), Close: open.AddDate(0, 0, -1).Add(6 * time.Hour)},
+		{Exchange: "MCX", Open: open.Add(-time.Hour), Close: open.Add(time.Hour)},
+	}
+	for _, tt := range []struct {
+		exchange string
+		at, want time.Time
+	}{
+		{"NSE", open, open},
+		{"NSE", open.Add(20 * time.Hour), open},
+		{"NSE", open.Add(-time.Second), open.AddDate(0, 0, -1)},
+		{"NSE_INDEX", open.Add(time.Minute), open},
+		{"NSE", open.AddDate(0, 0, -5), time.Time{}},
+		{"XNYS", open, time.Time{}},
+	} {
+		if got := LastOpen(sessions, tt.exchange, tt.at); !got.Equal(tt.want) {
+			t.Errorf("%s at %v: %v, want %v", tt.exchange, tt.at, got, tt.want)
+		}
 	}
 }
 

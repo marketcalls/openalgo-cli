@@ -16,12 +16,13 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// hoursOf gives every exchange these hours on every day, in UTC.
+// hoursOf gives every exchange these hours on every day, in UTC. The server never lists
+// one of indices.
 func hoursOf(from, to time.Duration) func(market.Date) []market.Session {
 	return func(date market.Date) []market.Session {
 		midnight := time.Date(date.Year, date.Month, date.Day, 0, 0, 0, 0, time.UTC)
 		var all []market.Session
-		for _, exchange := range []string{"NSE", "NFO", "NSE_INDEX", "MCX"} {
+		for _, exchange := range []string{"NSE", "NFO", "MCX"} {
 			all = append(all, market.Session{Exchange: exchange, Open: midnight.Add(from), Close: midnight.Add(to)})
 		}
 		return all
@@ -170,6 +171,41 @@ func TestClosedMarket(t *testing.T) {
 		}
 		if s = b.after(2 * time.Minute); s.Markets["NFO"] != market.MarketOpen {
 			t.Errorf("got %v at %v", s.Markets, s.At)
+		}
+	})
+}
+
+// An index moves only while its exchange is open. In the evening its silence means
+// nothing, and nothing is asked for again and again.
+func TestIndexAfterHours(t *testing.T) {
+	onDesk(t, func(s *fakeoa.Server, _ *Config) {
+		s.Behave(func(b *fakeoa.Behavior) { b.Sessions = hoursOf(9*time.Hour, 15*time.Hour) })
+		time.Sleep(20 * time.Hour)
+	}, func(b *bench) {
+		b.Watch(prices(fakeoa.Index, fakeoa.Call))
+		b.after(time.Minute)
+		if n := b.during(10*time.Minute, "/multiquotes"); n > 4 {
+			t.Errorf("quotes were read %d times in ten minutes of the evening", n)
+		}
+		s := b.Snapshot()
+		if got := s.Prices[fakeoa.Index]; s.Feed.Silent || got.Problem != "" || got.Stale || s.Markets["NSE_INDEX"] != market.MarketClosed {
+			t.Errorf("got %+v, markets %v, silent %t", got, s.Markets, s.Feed.Silent)
+		}
+	})
+	// A price before the open starts no candle, as with every other instrument.
+	onDesk(t, func(s *fakeoa.Server, _ *Config) {
+		s.Behave(func(b *fakeoa.Behavior) { b.Sessions = hoursOf(9*time.Hour+15*time.Minute, 15*time.Hour) })
+		time.Sleep(9*time.Hour + 7*time.Minute)
+		last := candles(1)
+		last[0].Start = last[0].Start.Add(-18*time.Hour - 12*time.Minute)
+		s.SetHistory(fakeoa.Index, "5m", last)
+	}, func(b *bench) {
+		key := ChartKey{fakeoa.Index, "5m"}
+		b.Watch(Needs{Charts: []ChartKey{key}})
+		before := len(b.after(5 * time.Second).Charts[key].Series.Candles)
+		b.server.Move(fakeoa.Index, "24600")
+		if after := len(b.after(time.Second).Charts[key].Series.Candles); before != 1 || after != 1 {
+			t.Errorf("%d candles before a price at 09:07, %d after it", before, after)
 		}
 	})
 }
