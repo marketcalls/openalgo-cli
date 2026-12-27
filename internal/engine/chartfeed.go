@@ -180,14 +180,18 @@ func (ch *charting) got(load uint64, builder chart.Builder, candles []market.Can
 	}
 }
 
-// tick adds a live price to the chart.
-func (ch *charting) tick(t stream.Tick, p *prices) {
+// tick adds a live price that arrived at a time to the chart.
+func (ch *charting) tick(t stream.Tick, p *prices, at time.Time) {
 	if ch.builder == nil || t.Ref != ch.ref || t.Last.IsZero() || !p.last.value.Equal(t.Last) {
 		return // a price that is held back is not drawn either
 	}
-	at := t.ServerTime
-	if at.IsZero() {
-		at = t.ReceivedAt
+	if ch.core.marketOf(t.Ref.Exchange) == market.MarketClosed {
+		return // it would start a candle that never existed
+	}
+	// The server's clock decides the candle, unless it is wrong.
+	const clocksDiffer = 2 * time.Minute
+	if off := t.ServerTime.Sub(at); !t.ServerTime.IsZero() && off.Abs() <= clocksDiffer {
+		at = t.ServerTime
 	}
 	ch.builder.Tick(chart.Tick{At: at, Price: t.Last, DayVolume: t.Volume})
 	ch.stale = true

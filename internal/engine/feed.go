@@ -56,7 +56,7 @@ func (c *core) tick(t stream.Tick) {
 	if p.stream(t, at) {
 		c.priced(t.Ref)
 	}
-	c.chart.tick(t, p)
+	c.chart.tick(t, p, at)
 }
 
 // priced checks everything that depends on the price of an instrument.

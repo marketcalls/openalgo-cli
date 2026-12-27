@@ -217,3 +217,56 @@ func TestAHiddenChartComesBackAfterAStart(t *testing.T) {
 		b.fail("no candles came: %+v", ch)
 	}
 }
+
+// live is an option for a chart that is made of live prices only, at a time of the day.
+func live(hour, minute, second int) benchOption {
+	return with(func(b *bench) {
+		b.now = time.Date(2026, 12, 24, hour, minute, second, 0, ist)
+		b.server.history = nil
+	})
+}
+
+// A price that comes after the close would start a candle the exchange never had.
+func TestPriceAfterTheCloseStartsNoCandle(t *testing.T) {
+	b := charted(t, live(15, 29, 30))
+	b.wait(20)
+	b.wait(900) // to 15:45, with prices all the time
+	candles := b.snapshot().Chart.Series.Candles
+	if want := time.Date(2026, 12, 24, 15, 25, 0, 0, ist); len(candles) != 1 || !candles[0].Start.Equal(want) {
+		b.fail("the candles are %+v, want only the one of 15:25", candles)
+	}
+}
+
+// Without its hours an exchange may be open, and the chart goes on.
+func TestChartOfAnExchangeWithoutHours(t *testing.T) {
+	b := charted(t, live(15, 29, 30), with(func(b *bench) { b.server.hoursOf = nil }))
+	b.wait(60)
+	if n := len(b.snapshot().Chart.Series.Candles); n != 2 {
+		b.fail("%d candles, want those of 15:25 and 15:30", n)
+	}
+}
+
+func TestClockOfTheServerDecidesTheCandleUnlessItIsWrong(t *testing.T) {
+	const candle = 5 * time.Minute
+	for name, test := range map[string]struct{ off, want time.Duration }{
+		"a little behind": {-30 * time.Second, -candle}, // the candle before
+		"far behind":      {-20 * time.Minute, 0},
+		"far ahead":       {20 * time.Minute, 0},
+		"another zone":    {330 * time.Minute, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := charted(t, live(10, 5, 2))
+			b.ticking = false
+			b.wait(2)
+			b.send(NextInterval{})
+			b.send(NextInterval{}) // back to 5 minutes, with an empty chart
+			b.core.price(b.now, stream.Tick{Ref: call, Level: stream.ModeLTP, Last: dec("100"), ServerTime: b.now.Add(test.off), ReceivedAt: b.now})
+			b.act()
+			b.wait(1)
+			candles := b.snapshot().Chart.Series.Candles
+			if want := time.Date(2026, 12, 24, 10, 5, 0, 0, ist).Add(test.want); len(candles) != 1 || !candles[0].Start.Equal(want) {
+				b.fail("the candles are %+v, want one of %s", candles, want.Format("15:04"))
+			}
+		})
+	}
+}
