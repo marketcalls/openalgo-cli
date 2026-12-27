@@ -58,7 +58,7 @@ func (f *entryOrders) press(m *model, key, text string, repeat bool) (tea.Cmd, b
 			return nil, false
 		}
 		f.limit = true
-		f.take(typeInto(f.cap, f.typed, text))
+		f.take(typeInto(f.cap, f.typed, text, fieldRoom))
 	}
 	return nil, true
 }

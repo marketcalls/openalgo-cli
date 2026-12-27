@@ -529,6 +529,7 @@ It starts with scalping off. Press `a` and then Enter to turn it on, after readi
 | F7 | cancel every order placed here |
 | Tab | select the next position |
 | `s` | stop, target and trail, for new positions and for the selected one |
+| `l` | [loss limit of the day](#loss-limit-of-the-day) |
 | `[` `]`, `+` `-` | strike, lots |
 | `/`, `1` to `9` | find a symbol, open a recent one |
 | `e` / `p` / `t` | next expiry, product, chart interval. Another symbol keeps the product when its exchange has it, so options can open in `MIS` after a stock |
@@ -578,6 +579,23 @@ A new position has no stop unless you set one, with the flags or with `s`. Know 
 - **In Semi-Auto mode exits wait for your approval,** so this program cannot protect a position. Use Auto mode.
 
 When something needs you, an alarm covers the screen until you press Enter, and stays marked until it is solved. Examples are `STOPS ARE NOT WORKING` when there is no price, `NO ANSWER TO YOUR EXIT`, and `A POSITION HAS NO STOP`. Read it, and check the position at your broker if it says so. `x` closes the selected position while an alarm is up. Enter counts once each time you press it: holding it, or pressing it twice within a second, does not also answer what lies behind the alarm. Pressing `x` again while the first close is still unknown can send a second one, so look at your broker first when you can.
+
+### Loss Limit of the Day
+
+Press `l` to set the amount you are ready to lose in a day, such as `5000`. When what you lost in the scalper reaches it, scalping turns off and no order that opens a position is sent until the next day. There is no limit until you set one. The amount stays for every day after that, until you change it.
+
+**It closes nothing.** An open position stays open, and your loss can become larger than the limit. Only your stops, or you, close a position: `x`, `h`, F6, F7, stops and targets go on working. `r` closes the position then and does not open the other side.
+
+- **What counts** is what this scalper bought and sold today, with open positions at the price now. Charges do not count, and nothing you traded in the terminal, on the web page, with a strategy or at your broker. The window also shows what your broker reports for the whole account.
+- **The screen shows how far it is used,** in the line above the messages: `LOSS LIMIT 3,120 of 5,000 INR`, from 80% on with `80% USED`. A `~` means that a price in it is not certain yet.
+- **At the amount, entries are refused at once** and the line says `CHECKING`. When the loss stays there for 10 seconds they are locked, so that one wrong price does not end your day. A loss of closed trades alone locks as soon as their prices are known.
+- **It stays locked** when the price comes back, and when you quit and start again.
+- **Lower it at any time.** An amount that you have lost already, or an empty field to remove the limit, asks for `y` and then Enter. Once you have traded, a removed limit still holds until the day ends.
+- **Raising it takes a minute.** Turn scalping off, type the higher amount, press Enter, wait 60 seconds, and press Enter again. Scalping then stays off until you turn it on.
+- **Without a price for an open position the loss is not known.** After 30 seconds no entry is sent in any contract, and the line says `LOSS LIMIT NOT WORKING`.
+- **A limit is in one currency,** that of the contract on the screen when you set it. A contract in another currency, or whose loss cannot be worked out in money, does not count, and the line says so: `GOLD05FEB27FUT NOT COUNTED`.
+- **The day is that of the exchange** on the screen when you set the limit, and the window says when it ends. An evening session that goes on after midnight is one day. For crypto, a day begins at 00:00 in the time zone of the exchange.
+- **Each mode has its own limit,** live and sandbox. It holds on this computer and for this API key: another computer, or a new key, knows nothing of it.
 
 ### Good to Know
 

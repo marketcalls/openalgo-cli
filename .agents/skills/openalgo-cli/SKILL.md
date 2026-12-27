@@ -302,6 +302,7 @@ openalgo api POST /quotes --body '{"symbol":"RELIANCE","exchange":"NSE"}'
 
 - **The stops of the scalper are not orders at the broker** and do not appear in `order list`. On quitting it offers to leave a stop order at the broker.
 - **A limit entry of the scalper is cancelled after 2 seconds** by the scalper itself. When it was killed in that time, the order can still be open in `order list` with the tag `openalgo-scalp`, and fill without a stop. Tell the user; starting `openalgo scalp` again cancels it.
+- **The loss limit of the scalper (`l`) is only for the scalper.** It refuses new positions there for the rest of the day, closes nothing, and does not stop your `order` commands. When the user has reached it, do not trade on for them unless they ask for exactly that.
 - **One window on a computer trades an account,** whichever of the two it is. A second one only watches. This lock does not cover you: `order` and `position` commands act on the same account at the same time.
 - **Do not close or change a position the user is trading there unless they ask**, and never close one again because a reply was slow.
 - The terminal has no key that closes all positions or cancels all orders. In Semi-Auto mode its orders wait for approval, and so do the exits of the scalper, which then protects nothing.

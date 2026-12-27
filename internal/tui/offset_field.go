@@ -21,12 +21,13 @@ func isOffset(text string) bool { return text != "" && strings.Trim(text, "01234
 // erase takes the last character away.
 func erase(value string) string { return value[:max(len(value)-1, 0)] }
 
-// typeInto returns the value after a key, or what is wrong with it.
-func typeInto(value string, typed bool, text string) (after, problem string) {
+// typeInto returns the value after a key, or what is wrong with it. room is how many
+// characters the field takes.
+func typeInto(value string, typed bool, text string, room int) (after, problem string) {
 	if !typed && text != "%" { // which only makes 10 points 10 percent
 		value = ""
 	}
-	if len(value)+len(text) > fieldRoom {
+	if len(value)+len(text) > room {
 		return "", noRoom
 	}
 	return value + text, ""
@@ -49,14 +50,19 @@ func pasteInto(value string, typed bool, text, example string) (after, problem s
 	return value + text, ""
 }
 
-// offsetBox draws the field. With the cursor in it, a value that the next key replaces is
-// marked, and another one has the cursor behind it.
+// offsetBox draws the field for a distance.
 func (t theme) offsetBox(value string, cursor, typed bool) string {
+	return t.numberBox(value, cursor, typed, fieldRoom)
+}
+
+// numberBox draws a field with room for so many characters. With the cursor in it, a value
+// that the next key replaces is marked, and another one has the cursor behind it.
+func (t theme) numberBox(value string, cursor, typed bool, room int) string {
 	switch {
 	case !cursor:
-		return "[" + left(value, 11) + "]"
+		return "[" + left(value, room+1) + "]"
 	case !typed && value != "":
-		return "[" + t.pick.Render(value) + left("", 11-len(value)) + "]"
+		return "[" + t.pick.Render(value) + left("", room+1-len(value)) + "]"
 	}
-	return t.bold.Render("[" + left(value+"_", 11) + "]")
+	return t.bold.Render("[" + left(value+"_", room+1) + "]")
 }

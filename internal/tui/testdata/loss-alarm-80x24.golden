@@ -1,0 +1,24 @@
+ broker1 │ [1;7m LIVE [m │ [1mNIFTY[m NFO 24,512.40 │ 29DEC26 │ NRML │ feed ok   day +1,840 
+[1m SCALPING OFF[m   Not now: loss limit reached, locked to 25 Dec 00:00      MARKET[1m [m
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃                                                                              ┃
+┃[1;7m                                    ALARM                                     [m┃
+┃[1;7m                              LOSS LIMIT REACHED                              [m┃
+┃                                                                              ┃
+┃    [1mWhat you lost in this scalper today has reached your limit. No entry[m      ┃
+┃    [1mis sent until 25 Dec 00:00. This closes nothing: +130 24500 CE is[m         ┃
+┃    [1mstill open and the loss can grow. x closes the selected position, F6[m      ┃
+┃    [1mcloses every position opened here.[m                                        ┃
+┃                                                                              ┃
+┃    since 11:02:21, 10s ago                                                   ┃
+┃                                                                              ┃
+┣━[1m POSITION [m━━━━━━━━━ QTY ━━━ ENTRY ━━━━━━━ P&L ━━━━ STOP ━━ TARGET ━━━━━━━━━━━┫
+┃[1;7m > 24500 CE      [m[1m   +130[m    108.20     +539.50    102.35    128.20  trail 10  ┃
+┃   stop active, follows 10.00 behind the best price                           ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━[1m x close selected   F6 close all   Enter I have read this [m━━━━━━━━━━━━━━━━━━━┛

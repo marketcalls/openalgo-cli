@@ -213,6 +213,16 @@ func words(c engine.Command) string {
 			return "entries at the market"
 		}
 		return "entries with a cap of " + c.Cap.String()
+	case engine.SetLimit:
+		text := fmt.Sprintf("limit the loss to %s %s in %s", c.Amount, c.Currency, c.Mode)
+		if c.LockNow {
+			text += ", lock now"
+		}
+		return text
+	case engine.RaiseLimit:
+		return fmt.Sprintf("raise to %s in %s after wait %d", c.Amount, c.Mode, c.Wait)
+	case engine.RemoveLimit:
+		return "remove the limit in " + string(c.Mode)
 	case engine.SetProtection:
 		return fmt.Sprintf("protect %s SL %s TGT %s TRAIL %s", c.Key.Symbol, c.Protection.Stop, c.Protection.Target, c.Protection.Trail)
 	case engine.Search:

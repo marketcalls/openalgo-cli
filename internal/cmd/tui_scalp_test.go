@@ -388,8 +388,10 @@ func TestTheOrdersOfTheTerminalAreSetApart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = state.Close() }()
+	at := time.Date(2026, 12, 24, 11, 0, 0, 0, time.UTC)
+	day := &store.Day{Date: market.DateOf(at, time.UTC), Clock: "NFO", Limit: &store.LossLimit{Amount: decimal.NewFromInt(5000), Currency: "INR", LockedAt: at}}
 	for _, mode := range []trade.Mode{trade.ModeLive, trade.ModeSandbox} {
-		if err := state.Save(store.State{Mode: mode, Orders: []store.Order{{ID: "lost", SeenIDs: []string{"1"}}, {ID: "known", OrderID: "2"}}}); err != nil {
+		if err := state.Save(store.State{Mode: mode, Orders: []store.Order{{ID: "lost", SeenIDs: []string{"1"}}, {ID: "known", OrderID: "2"}}, Day: day}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -398,6 +400,9 @@ func TestTheOrdersOfTheTerminalAreSetApart(t *testing.T) {
 		saved, err := state.Load(mode)
 		if err != nil || len(saved.Orders) != 2 || !slices.Equal(saved.Orders[0].SeenIDs, want) || len(saved.Orders[1].SeenIDs) != 0 {
 			t.Errorf("%s: %+v, %v", mode, saved.Orders, err)
+		}
+		if d := saved.Day; d == nil || d.Date != day.Date || d.Limit == nil || !d.Limit.LockedAt.Equal(at) {
+			t.Errorf("%s: the loss limit of the day is lost: %+v", mode, d)
 		}
 	}
 }

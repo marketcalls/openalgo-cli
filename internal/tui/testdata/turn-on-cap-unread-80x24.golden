@@ -11,14 +11,14 @@
 │       ┃ Product       [1mNRML[m                                           ┃       │
 │       ┃ One press     [1m2 lots = 130[m                                   ┃       │
 │       ┃ Stops         SL 10   TGT 20   trail 10                      ┃       │
-├─[1m LAST [m┃ Entries       MARKET, n changes it                           ┃[1m[m─ TOOK ┤
-│ no ord┃ Held keys     1 order in 2 seconds, m measures the key       ┃       │
+├─[1m LAST [m┃ Loss limit    none, l sets one                               ┃[1m[m─ TOOK ┤
+│ no ord┃ Entries       MARKET, n changes it                           ┃       │
+│       ┃ Held keys     1 order in 2 seconds, m measures the key       ┃       │
 │       ┃                                                              ┃       │
 │       ┃ [1mEntries are MARKET orders: the saved cap could not be read. [m ┃       │
-│       ┃ The arrow keys buy and sell at the market at once, with no   ┃       │
-├─ MESSA┃ further question. Esc turns them off.                        ┃───────┤
-│ 11:02:┗━[1m Enter turn on   Esc cancel [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛       │
-│                                                                              │
+├─ MESSA┃ The arrow keys buy and sell at the market at once, with no   ┃───────┤
+│ 11:02:┃ further question. Esc turns them off.                        ┃       │
+│       ┗━[1m Enter turn on   Esc cancel [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛       │
 └──────────────────────────────────────────────────────────────────────────────┘
  [1m[ ][m strike  [1m+ -[m lots  [1mx[m close  [1mh[m half  [1mr[m reverse  [1mF6[m close all  [1mF7[m cancel      
  [1mTab[m next  [1ms[m stops  [1m/[m symbol  [1me[m expiry  [1mp[m product  [1mc[m chart  [1m?[m help  [1mq[m quit      

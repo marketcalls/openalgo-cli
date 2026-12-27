@@ -66,6 +66,7 @@ When the chart has the screen, what can be traded is in two lines above it: the 
 | `[` `]`, `+` `-` | strike, lots | same |
 | Tab | select next position | same |
 | `s` | stop, target and trail settings | same |
+| `l` | the [loss limit of the day](2026-12-27-loss-limit-design.md): set, lower, remove | the same, and raise it |
 | `n` | refused: press Esc first | entries as market orders, or as [limit orders with a cap](2026-12-27-limit-entry-design.md) |
 | `/`, `1`-`9` | symbol search, recent symbols | same |
 | `e` `p` `t` | next expiry, product, chart interval | same |
@@ -74,7 +75,7 @@ When the chart has the screen, what can be traded is in two lines above it: the 
 | `T` | refused: press Esc first | choose a color theme, shown on the whole screen while its window is open |
 | `?` `q` | help, quit; back to the trading terminal when its `K` opened the scalper | same |
 
-Scalping turns itself off when: the live/sandbox mode changes, the price feed or the server is lost, the terminal loses focus (when it reports that), an order comes back queued for approval or lands in the wrong mode, a key goes on like one that is held, or the trader chooses another symbol. Each time, say why on screen. Turning off never stops protection or exits.
+Scalping turns itself off when: the live/sandbox mode changes, the price feed or the server is lost, the terminal loses focus (when it reports that), an order comes back queued for approval or lands in the wrong mode, a key goes on like one that is held, the [loss limit of the day](2026-12-27-loss-limit-design.md) is reached, or the trader chooses another symbol. Each time, say why on screen. Turning off never stops protection or exits.
 
 ### Color themes
 

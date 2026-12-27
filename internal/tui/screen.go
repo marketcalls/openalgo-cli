@@ -389,7 +389,7 @@ func (m *model) body() []string {
 		add(m.positionLines(inner, l.books), l.books)
 		add(m.orderLines(inner, l.orders), l.orders)
 		add(m.messageLines(inner, l.messages), l.messages)
-		return append(append(rows, rule(b, style, b.bl, b.br, l.main)), m.hints(l.hints)...)
+		return append(append(rows, rule(b, style, b.bl, b.br, l.main, m.lossMarks(l.main, 0)...)), m.hints(l.hints)...)
 	}
 
 	panelMarks, panels, joints := m.panels(b, style, inner, l.panels)
@@ -404,7 +404,7 @@ func (m *model) body() []string {
 	add(m.positionLines(inner, l.books), l.books)
 	rows = append(rows, m.orderRule(b, style, l.main))
 	add(m.orderLines(inner, l.orders), l.orders)
-	rows = append(rows, rule(b, style, b.l, b.r, l.main, caption(2, "MESSAGES", m.theme.dim)))
+	rows = append(rows, rule(b, style, b.l, b.r, l.main, append(m.lossMarks(l.main, len(" MESSAGES ")), caption(2, "MESSAGES", m.theme.dim))...))
 	add(m.messageLines(inner, l.messages), l.messages)
 	rows = append(rows, rule(b, style, b.bl, b.br, l.main))
 

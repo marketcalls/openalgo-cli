@@ -103,10 +103,16 @@ The cell in the rule above the messages. Without a limit nothing is there.
 | `LOSS LIMIT 4,050 of 5,000 INR, 80% USED` | near |
 | `LOSS LIMIT 5,010 of 5,000 INR, CHECKING` | checking |
 | `LOSS LIMIT REACHED, LOCKED to 28 Dec 00:00` | locked |
-| `LOSS LIMIT NOT WORKING, no price for 24500 CE` | not working |
+| `LOSS LIMIT NOT WORKING, no price for NIFTY29DEC2624500CE` | not working |
 | `..., GOLD05FEB27FUT NOT COUNTED` | added when such a contract is on screen or was traded today |
 
-The key `l` opens the window on the main screen, scalping on or off, and in the turn-on window. It changes nothing by itself. The field for the amount is the one of the stop window: the first key replaces the value, and a paste is taken whole or not at all. `x`, `h`, F6 and F7 work in it. The turn-on window has a row for the limit.
+When the chart has the screen at 80 by 24 there is no rule above the messages, and the cell is in the last rule. Amounts are cut and never rounded, so a loss does not look like the limit before it is there. A text that has no room is cut at its end, where the least important part stands.
+
+The key `l` opens the window on the main screen, scalping on or off, and in the turn-on window. It changes nothing by itself. The field for the amount is the one of the stop window: the first key replaces the value, and a paste is taken whole or not at all. `x`, `h`, F6 and F7 work in it, and Esc turns scalping off before it closes the window. When the mode of the server or the currency on screen changes, the window has ended and sends nothing.
+
+Enter does not count for 0.3 seconds after a question has appeared in the window. A question that goes away, as while 4000 is typed over a loss of 3,120, does not start this again.
+
+The turn-on window has a row for the limit: the amount with what is used, what does not count, or `none, l sets one`. Another amount there asks for a new Enter, a loss that moves does not.
 
 ## When something fails
 

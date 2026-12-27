@@ -281,6 +281,7 @@ func optionsScene() engine.Snapshot {
 		},
 		Selected: callKey,
 		Day:      []engine.Money{{Currency: "INR", Amount: dec("1840")}},
+		Limit:    engine.Limit{Currency: "INR", Loss: some("0"), Clock: "NFO", Until: time.Date(2026, 12, 25, 0, 0, 0, 0, market.Lookup("NFO").Location)},
 		Orders: []engine.Order{
 			{
 				ID: "1", Purpose: store.PurposeEntry, Instrument: call24500, Product: "NRML", Mode: trade.ModeLive, Side: trade.Buy,
@@ -322,6 +323,26 @@ func withCap(s engine.Snapshot, text string) engine.Snapshot {
 		p.BuyCloses, p.SellCloses = held.Quantity.IsNegative(), held.Quantity.IsPositive()
 	}
 	return s
+}
+
+// withLoss gives a scene a loss limit of 5000 that is in some state.
+func withLoss(s engine.Snapshot, state engine.LimitState, loss string, edits ...func(*engine.Limit)) engine.Snapshot {
+	s.Limit.State, s.Limit.Amount, s.Limit.Loss, s.Limit.Traded = state, dec("5000"), some(loss), true
+	if state == engine.LimitLocked {
+		s.Activation = engine.Activation{Off: engine.OffLossLimit, OffText: "the loss limit of the day is reached", Blocked: "loss limit reached, locked to 25 Dec 00:00"}
+	}
+	for _, edit := range edits {
+		edit(&s.Limit)
+	}
+	return s
+}
+
+func lossAlarm() engine.Alarm {
+	return engine.Alarm{
+		Kind: engine.AlarmLossLimit, Title: "LOSS LIMIT REACHED", FullScreen: true, Since: clock(11, 2, 21),
+		Text: "What you lost in this scalper today has reached your limit. No entry is sent until 25 Dec 00:00. This closes nothing: +130 24500 CE is still open and the loss can grow. " +
+			"x closes the selected position, F6 closes every position opened here.",
+	}
 }
 
 // flatScene is the first scene without its position.

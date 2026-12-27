@@ -57,6 +57,9 @@ open. They do not run after you close it, while the computer sleeps, or without
 a connection. A stop set in the web scalper for the same contract runs as well,
 so use only one of the two.
 
+With l you set a loss limit of the day. When what you lost here reaches it, no
+position is opened until the next day. It closes nothing by itself.
+
 --sl, --target and --trail take 10 for points or 5% for percent. When you give
 any of them, the ones you leave out are off. Without --symbol the last symbol
 opens again.

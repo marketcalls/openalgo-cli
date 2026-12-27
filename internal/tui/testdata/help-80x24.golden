@@ -12,13 +12,13 @@
 │ ┃ [1mTab        [mselect the next position                                      ┃ │
 │ ┃ [1m[ ]  + -   [mstrike, lots                                                  ┃ │
 ├─[1m[m┃ [1ms          [mstop, target and trail                                        ┃[1m[m ┤
+│ ┃ [1ml          [mloss limit of the day                                         ┃ │
 │ ┃ [1mn          [mOFF: entries as market orders, or as limit orders with a cap  ┃ │
 │ ┃ [1m/  1-9     [mfind a symbol, open a recent one                              ┃ │
 │ ┃ [1me  p  t    [mnext expiry, product, chart interval                          ┃ │
-│ ┃ [1mc  o       [mchart on or off, open it in the browser                       ┃ │
-├─┃ [1mM  F8      [mOFF: switch the server between LIVE and SANDBOX               ┃─┤
+├─┃ [1mc  o       [mchart on or off, open it in the browser                       ┃─┤
+│ ┃ [1mM  F8      [mOFF: switch the server between LIVE and SANDBOX               ┃ │
 │ ┃ [1mT          [mOFF: color themes, the same as in openalgo tui                ┃ │
-│ ┃ [1mq          [mquit                                                          ┃ │
-└─┃                                                                          ┃─┘
+└─┃ [1mq          [mquit                                                          ┃─┘
  [1m[[m[1m[m[1m[m[1m[m[1m[m[1m[m[1m[m┗━[1m Up Down more   Esc close [m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛[1m[m[1m[m[1m[m[1m[m[1m[m[1m[m[1m[m  
  [1mTab[m next  [1ms[m stops  [1m/[m symbol  [1me[m expiry  [1mp[m product  [1mc[m chart  [1m?[m help  [1mq[m quit      

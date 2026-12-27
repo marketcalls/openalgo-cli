@@ -144,6 +144,39 @@ func scenes() []scene {
 		}},
 		{"search-recent", offScene(), func(m *model) { m.popup = &searchBox{choice: 1} }},
 		{"search-found", with(offScene(), found), func(m *model) { m.popup = &searchBox{text: "NIFTY", choice: -1} }},
+		{"loss-counting", withLoss(optionsScene(), engine.LimitCounting, "3120.75"), nil},
+		{"loss-near", withLoss(optionsScene(), engine.LimitNear, "4050", func(l *engine.Limit) { l.Approximate = true }), nil},
+		{"loss-checking", withLoss(optionsScene(), engine.LimitChecking, "5010"), nil},
+		{"loss-locked", withLoss(offScene(), engine.LimitLocked, "5010"), nil},
+		{"loss-locked-position", withLoss(optionsScene(), engine.LimitLocked, "5010"), nil},
+		{"loss-alarm", with(withLoss(optionsScene(), engine.LimitLocked, "5010"), func(s *engine.Snapshot) { s.Alarms = []engine.Alarm{lossAlarm()} }), nil},
+		{"loss-no-price", withLoss(optionsScene(), engine.LimitNotWorking, "3120", func(l *engine.Limit) { l.NoPrice = "NIFTY29DEC2624500CE" }), nil},
+		{"loss-not-counted", withLoss(optionsScene(), engine.LimitCounting, "3120", func(l *engine.Limit) { l.NotCounted = []market.Ref{{Exchange: "MCX", Symbol: "GOLD05FEB27FUT"}} }), nil},
+		{"loss-chart", withLoss(optionsScene(), engine.LimitNear, "4050"), func(m *model) { m.fullChart = true }},
+		{"loss-window", offScene(), func(m *model) { m.openLossLimit(nil) }},
+		{"loss-window-set", withLoss(optionsScene(), engine.LimitNear, "4050", func(l *engine.Limit) {
+			l.NotCounted = []market.Ref{{Exchange: "CRYPTO", Symbol: "BTCUSDFUT"}}
+		}), func(m *model) { m.openLossLimit(nil) }},
+		{"loss-window-lost-already", withLoss(offScene(), engine.LimitCounting, "3120"), func(m *model) {
+			m.openLossLimit(nil)
+			m.popup.press(m, "3", "3", false)
+		}},
+		{"loss-window-remove", withLoss(offScene(), engine.LimitCounting, "3120"), func(m *model) {
+			m.openLossLimit(nil)
+			for range 4 {
+				m.popup.press(m, keyBack, "", false)
+			}
+		}},
+		{"loss-window-refused", with(offScene(), func(s *engine.Snapshot) {
+			s.Limit.Unset = "the loss in GOLD05FEB27FUT cannot be counted in money, so a limit would not protect you here"
+		}), func(m *model) { m.openLossLimit(nil) }},
+		{"loss-raise-waits", raising(47 * time.Second), func(m *model) { openRaise(m) }},
+		{"loss-raise-ready", raising(0), func(m *model) { openRaise(m) }},
+		{"turn-on-loss-limit", withLoss(withCap(with(offScene(), func(s *engine.Snapshot) { s.Mode = trade.ModeLive }), "2%"), engine.LimitCounting, "3120"), func(m *model) { m.popup = &turnOn{} }},
+		{"turn-on-loss-limit-sandbox", withLoss(withCap(offScene(), "2%"), engine.LimitCounting, "3120", func(l *engine.Limit) {
+			l.NotCounted = []market.Ref{{Exchange: "CRYPTO", Symbol: "BTCUSDFUT"}}
+		}), func(m *model) { m.popup = &turnOn{} }},
+		{"turn-on-loss-locked", withLoss(offScene(), engine.LimitLocked, "5010"), func(m *model) { m.popup = &turnOn{} }},
 		{"help", offScene(), func(m *model) { m.popup = &help{} }},
 		{"themes", offScene(), func(m *model) {
 			m.prefs.Themes = []prefs.OwnTheme{`{"name":"my desk","base":"midnight","gain":"green"}`, `{"name":"ocean"}`}
@@ -151,6 +184,19 @@ func scenes() []scene {
 		}},
 		{"leave", with(optionsScene(), func(s *engine.Snapshot) { s.At = clock(11, 2, 20) }), func(m *model) { m.popup = &leaveAnyway{} }},
 	}
+}
+
+// raising is a scene in which the limit is reached and the wait to raise it goes on.
+func raising(left time.Duration) engine.Snapshot {
+	return withLoss(offScene(), engine.LimitLocked, "5010", func(l *engine.Limit) {
+		l.Raising = &engine.Raising{Number: 3, To: dec("8000"), ReadyAt: sceneTime.Add(left)}
+	})
+}
+
+func openRaise(m *model) {
+	m.openLossLimit(nil)
+	w := m.popup.(*lossWindow)
+	w.amount, w.typed, w.raising = "8000", true, true
 }
 
 // watchingScene is a second terminal beside the one that trades, while a position is

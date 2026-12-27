@@ -107,7 +107,7 @@ func (f *protectionForm) press(m *model, key, text string, repeat bool) (tea.Cmd
 		if !isOffset(text) {
 			return nil, false
 		}
-		f.take(typeInto(f.fields[f.at], f.typed, text))
+		f.take(typeInto(f.fields[f.at], f.typed, text, fieldRoom))
 	}
 	return nil, true
 }
