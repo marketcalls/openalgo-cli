@@ -113,6 +113,7 @@ type core struct {
 	readingTimings bool
 	timingsAt      time.Time
 	timingsFor     market.Date
+	timingsOf      []string // the exchanges the newest reading looked for
 
 	setup       setup
 	standard    market.Protection

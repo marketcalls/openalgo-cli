@@ -16,7 +16,10 @@ const (
 	quoteSoon       = 200 * time.Millisecond
 	quoteLimit      = 4 * time.Second
 	timingsEvery    = time.Hour
+	timingsAgain    = 10 * time.Minute // while an exchange in use is closed all day
 	timingsRetry    = 30 * time.Second
+	timingsLimit    = 15 * time.Second
+	timingsBack     = 10 // days, which is more than the longest holidays
 	subscribeEvery  = 250 * time.Millisecond
 	forgetPriceless = time.Minute
 )
@@ -222,34 +225,98 @@ func rank(level stream.Level) int {
 	return slices.Index([]stream.Level{stream.ModeLTP, stream.ModeQuote, stream.ModeDepth}, level)
 }
 
-// readTimings reads when the exchanges are open: today, and yesterday for a
-// session that crosses midnight.
+// readTimings reads when the exchanges in use are open: today, yesterday for a session
+// that crosses midnight, and further back until each of them had a session. The server
+// leaves out an exchange that is closed all day and one it has no hours for. The last
+// day of trading tells them apart, also at the end of a long weekend.
 func (c *core) readTimings() {
-	today := market.DateOf(c.now, market.Lookup(c.setup.exchange).Location)
-	if c.readingTimings || c.now.Before(c.timingsAt) && today == c.timingsFor {
+	inUse := c.exchangesInUse()
+	if c.readingTimings || len(inUse) == 0 {
 		return
 	}
-	c.readingTimings = true
-	c.read("market hours", 15*time.Second, func(ctx context.Context) func() {
-		now, err := c.gw.Timings(ctx, today)
-		before, errBefore := c.gw.Timings(ctx, today.AddDays(-1))
-		if err == nil {
-			err = errBefore
+	// It can be another day at each of them. Without its hours of today an open exchange
+	// would look closed.
+	var first, last market.Date
+	missing := false
+	for _, exchange := range inUse {
+		ex := market.Lookup(exchange)
+		today := market.DateOf(c.now, ex.Location)
+		if first.IsZero() || today.Before(first) {
+			first = today
 		}
-		return func() { c.gotTimings(today, slices.Concat(before, now), err) }
-	}, func() { c.gotTimings(today, nil, nil) })
+		if !ex.ZoneKnown {
+			today = today.AddDays(1) // where it is, the next day can have begun
+		}
+		if last.Before(today) {
+			last = today
+		}
+		missing = missing || !slices.Contains(c.timingsOf, exchange) && c.marketOf(exchange) == market.MarketUnknown
+	}
+	if c.now.Before(c.timingsAt) && last == c.timingsFor && !missing {
+		return
+	}
+	c.readingTimings, c.timingsOf = true, inUse
+	at := c.now
+	c.read("market hours", timingsLimit, func(ctx context.Context) func() {
+		var sessions []market.Session
+		unlisted := func(exchange string) bool { return market.StateAt(sessions, exchange, at) == market.MarketUnknown }
+		allDay := false
+		for day := last; ; day = day.AddDays(-1) {
+			before, err := c.gw.Timings(ctx, day)
+			if err != nil {
+				if !day.Before(first) {
+					sessions = nil // the hours of other days say nothing about this one
+				}
+				return func() { c.gotTimings(last, sessions, false, err) }
+			}
+			sessions = append(before, sessions...)
+			missing := slices.ContainsFunc(inUse, unlisted)
+			allDay = allDay || missing && day == first
+			if day.Before(first) && (!missing || !first.AddDays(-timingsBack).Before(day)) {
+				return func() { c.gotTimings(last, sessions, allDay, nil) }
+			}
+		}
+	}, func() { c.gotTimings(last, nil, false, context.Canceled) })
 }
 
-func (c *core) gotTimings(date market.Date, sessions []market.Session, err error) {
+// exchangesInUse lists the exchanges of every position and of what is on screen.
+func (c *core) exchangesInUse() []string {
+	var names []string
+	add := func(exchange string) {
+		if exchange != "" && !slices.Contains(names, exchange) {
+			names = append(names, exchange)
+		}
+	}
+	for _, a := range c.contracts {
+		add(a.key.Exchange)
+	}
+	add(c.setup.exchange)
+	for _, ref := range c.setup.panels() {
+		add(ref.Exchange)
+	}
+	if c.setup.kind == SetupOptions {
+		add(c.setup.chain.reference.Exchange)
+	}
+	return names
+}
+
+// gotTimings takes in the hours of a day and those before it. closed says that an
+// exchange in use has none on that day.
+func (c *core) gotTimings(date market.Date, sessions []market.Session, closed bool, err error) {
 	c.readingTimings = false
+	known := c.timingsFor == date
 	c.timingsFor = date
-	if err != nil {
+	switch {
+	case err != nil:
 		c.logError("market hours not read", err)
 		c.timingsAt = c.now.Add(timingsRetry)
-		if len(sessions) == 0 {
-			return
+		if len(sessions) == 0 && known {
+			return // those read before are of the same day
 		}
-	} else {
+	case closed:
+		// The server lists nothing either when it fails to read its calendar.
+		c.timingsAt = c.now.Add(timingsAgain)
+	default:
 		c.timingsAt = c.now.Add(timingsEvery)
 	}
 	c.sessions = sessions

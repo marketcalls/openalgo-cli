@@ -681,6 +681,10 @@ type simServer struct {
 	reference  market.Ref          // what the options are about
 	onFill     func(o *simOrder, was, is decimal.Decimal)
 	closedNow  bool                           // the exchange is closed
+	closedOn   func(market.Date) bool         // days without any hours, such as a holiday
+	noHours    func(market.Date) bool         // days whose hours cannot be read
+	hoursOf    []string                       // the exchanges with hours
+	hoursAsked []market.Date                  // the days whose hours were asked for
 	triggers   bool                           // stop orders at the broker fire by themselves
 	averages   map[market.Ref]decimal.Decimal // what the position book says instead of the price of our fills
 }
@@ -698,7 +702,8 @@ func newSimServer(b *bench) *simServer {
 		accounts: map[trade.Mode]*simAccount{trade.ModeLive: {}, trade.ModeSandbox: {}},
 		prices:   map[market.Ref]simPrice{}, wallet: map[market.Ref]decimal.Decimal{},
 		silent: map[market.Ref]bool{}, noBook: map[market.Ref]bool{}, intervals: "1m 5m D", reference: nifty,
-		delay: func() time.Duration { return 20 * time.Millisecond },
+		hoursOf: []string{"NSE", "NFO", "NSE_INDEX"},
+		delay:   func() time.Duration { return 20 * time.Millisecond },
 	}
 	s.fates = func(string) fate { return fate{} }
 	s.onFill = s.checkFill
@@ -1320,8 +1325,12 @@ func (s *simServer) Instrument(_ context.Context, ref market.Ref) (market.Instru
 }
 
 func (s *simServer) Timings(_ context.Context, date market.Date) ([]market.Session, error) {
-	if s.down {
+	s.hoursAsked = append(s.hoursAsked, date)
+	if s.down || s.noHours != nil && s.noHours(date) {
 		return nil, unreachable()
+	}
+	if s.closedOn != nil && s.closedOn(date) {
+		return nil, nil
 	}
 	day := time.Date(date.Year, date.Month, date.Day, 0, 0, 0, 0, ist)
 	hours := func(exchange string) market.Session {
@@ -1331,7 +1340,11 @@ func (s *simServer) Timings(_ context.Context, date market.Date) ([]market.Sessi
 		}
 		return out
 	}
-	return []market.Session{hours("NSE"), hours("NFO"), hours("NSE_INDEX")}, nil
+	var list []market.Session
+	for _, exchange := range s.hoursOf {
+		list = append(list, hours(exchange))
+	}
+	return list, nil
 }
 
 // elsewhere changes the position from another program.

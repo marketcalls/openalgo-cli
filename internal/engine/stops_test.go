@@ -248,6 +248,107 @@ func TestNoAlarmWhileTheMarketIsClosed(t *testing.T) {
 	b.wantNoAlarm()
 }
 
+// carried returns a program that was started again days later, with a position from
+// Thursday that has a stop, and with a server that has no price for anything.
+func carried(t *testing.T, days int, change func(*simServer)) *bench {
+	b := newBench(t)
+	b.open()
+	b.kill()
+	b.wait(60)
+	b.now = b.now.AddDate(0, 0, days)
+	b.ticking, b.server.noQuotes = false, true
+	change(b.server)
+	b.calls, b.server.hoursAsked = map[string]int{}, nil
+	b.boot()
+	return b
+}
+
+// On Sunday the server lists no hours for today and yesterday, and after a holiday for
+// even more days. That says closed and not unknown.
+func TestNoAlarmOnTheLastDayOfAWeekend(t *testing.T) {
+	const friday, sunday = 1, 3
+	for name, test := range map[string]struct{ days, lastOpen int }{
+		"a weekend":                 {sunday, 25},
+		"a long weekend":            {sunday, 24},
+		"the holidays of ten days":  {10, 24},
+		"a holiday during the week": {friday, 24},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := carried(t, test.days, func(s *simServer) {
+				s.closedOn = func(date market.Date) bool { return date.Month != 12 || date.Day > test.lastOpen }
+			})
+			b.wait(600)
+			b.wantNoAlarm()
+			if s := b.snapshot(); s.Setup.Market != market.MarketClosed || s.Feed.FromQuotes || len(s.Positions) != 1 {
+				b.fail("the market is %v and the feed %+v, with positions %+v", s.Setup.Market, s.Feed, s.Positions)
+			}
+			if n := b.calls["quotes"]; n > 5 {
+				b.fail("%d requests for quotes of a closed market", n)
+			}
+			if n := len(b.server.hoursAsked); n > 40 {
+				b.fail("%d requests for the hours", n)
+			}
+		})
+	}
+}
+
+func TestUnknownHoursStillRaiseTheAlarm(t *testing.T) {
+	today := market.Date{Year: 2026, Month: 12, Day: 28}
+	for name, change := range map[string]func(*simServer){
+		"the server has no hours for the exchange": func(s *simServer) { s.hoursOf = []string{"NSE"} },
+		"those of today cannot be read":            func(s *simServer) { s.noHours = func(date market.Date) bool { return date == today } },
+		"those of a day before cannot be read": func(s *simServer) {
+			s.closedOn = func(date market.Date) bool { return date.Day > 25 }
+			s.noHours = func(date market.Date) bool { return date.Day == 26 }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := carried(t, 4, change)
+			b.wait(20)
+			b.wantAlarm(AlarmNoPrice)
+		})
+	}
+}
+
+// Yesterday's hours do not say that an exchange is closed today.
+func TestHoursOfYesterdayAreNotThoseOfToday(t *testing.T) {
+	b := newBench(t, with(func(b *bench) { b.now = time.Date(2026, 12, 24, 23, 59, 30, 0, ist) }))
+	b.open()
+	b.server.noHours = func(date market.Date) bool { return date.Day == 25 }
+	b.ticking, b.server.noQuotes = false, true
+	b.wait(20)
+	b.wantNoAlarm()
+	b.wait(20)
+	b.wantAlarm(AlarmNoPrice)
+}
+
+func TestDaysWhoseHoursAreRead(t *testing.T) {
+	abroad := market.Ref{Exchange: "ABROAD", Symbol: "ABC"}
+	for name, test := range map[string]struct {
+		start Start
+		want  []int // days of December
+	}{
+		"an ordinary day": {Start{Symbol: "NIFTY", Exchange: "NFO"}, []int{24, 23}},
+		// Where that exchange is, the next day can have begun, with a session that is open now.
+		"an exchange whose zone is not known": {Start{Symbol: abroad.Symbol, Exchange: abroad.Exchange}, []int{25, 24, 23}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, withStart(test.start), with(func(b *bench) {
+				b.server.list[abroad] = market.NewInstrument(market.Row{Symbol: abroad.Symbol, Exchange: abroad.Exchange, LotSize: dec("1")})
+				b.server.hoursOf = append(b.server.hoursOf, abroad.Exchange)
+			}))
+			b.wait(1800)
+			var days []int
+			for _, date := range b.server.hoursAsked {
+				days = append(days, date.Day)
+			}
+			if !slices.Equal(days, test.want) {
+				b.fail("read the hours of %v, want %v", days, test.want)
+			}
+		})
+	}
+}
+
 // crypto opens a perpetual, whose last price can be a mark price.
 func crypto(t *testing.T) *bench {
 	b := newBench(t, withStart(Start{Symbol: "BTCUSDFUT", Exchange: "CRYPTO", Protection: ptr(protection("100", "", ""))}))
