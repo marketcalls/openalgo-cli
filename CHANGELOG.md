@@ -2,6 +2,13 @@
 
 All notable changes to the OpenAlgo CLI. This is a 0.x version: commands, flags and output can change between releases, and this file names each change.
 
+## Unreleased
+
+### Changed
+
+- **The option chain shows how many strikes it has, and how to change that.** Its title says `10 each side`, and the line of keys names `[ ] strikes`. At 5 and at 50 on each side the keys say that this is the end.
+- **The strike at the money has a color of its own** in the option chain, in every theme that has colors. The `*` beside it stays.
+
 ## v0.1.0 - 2026-12-25
 
 Two full-screen programs for trading by hand: `openalgo tui`, a trading terminal where you review every order, and `openalgo scalp`, a keyboard scalper that sends a market order with one key and runs stops. For scripts and agents, every OpenAlgo operation that a caller can use now has a command (76, up from 65), and failures give their real reason.

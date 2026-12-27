@@ -443,7 +443,11 @@ func (m *shell) hints(actions []Action) []string {
 	var hints []string
 	for _, a := range actions {
 		if a.Short != "" && len(a.Keys) > 0 {
-			hints = append(hints, m.hint(a.Keys[0], a.Short))
+			hint := m.hint(a.Keys[0], a.Short)
+			if a.Other != "" {
+				hint = m.theme.Key.Render(keyLabel(a.Other)) + " " + hint
+			}
+			hints = append(hints, hint)
 		}
 	}
 	return hints

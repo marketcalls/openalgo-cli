@@ -229,11 +229,42 @@ func TestChainExpiryAndUnderlying(t *testing.T) {
 	if n := h.host.frame.Prefs.Chain.Strikes; n != 15 {
 		t.Errorf("] reads %d strikes", n)
 	}
-	for range 20 {
-		h.keys("[")
+	for _, end := range []struct {
+		key     string
+		strikes int
+		why     string
+	}{
+		{"]", 50, "50 strikes on each side is the most"},
+		{"[", 5, "5 strikes on each side is the least"},
+	} {
+		why := ""
+		for range 20 {
+			h.settle()
+			why = h.press(end.key)
+		}
+		if n := h.host.frame.Prefs.Chain.Strikes; n != end.strikes || why != end.why {
+			t.Errorf("%s ends at %d strikes and says %q", end.key, n, why)
+		}
 	}
-	if n := h.host.frame.Prefs.Chain.Strikes; n != 5 {
-		t.Errorf("[ goes down to %d strikes", n)
+}
+
+// The strike at the money is a block of its own color, whichever contract is selected and
+// whether or not the pane has the focus. Without colors it is bold, and the star says it.
+func TestChainMoneyHasAColor(t *testing.T) {
+	h, _ := chainHand(t, 76, 17)
+	palette, _ := prefs.PaletteOf(ThemeStandard)
+	for _, on := range []Canvas{{Colors: true}, {Colors: true, Dark: true}, {Colors: true, Only256: true}, {Colors: true, Only16: true}, {}} {
+		theme := NewTheme(palette, on)
+		h.f.Theme = &theme
+		for _, focused := range []bool{true, false} {
+			h.f.Focused = focused
+			if view, block := h.panel.View(h.drawing()), h.f.Theme.Money.Render("24,500*"); strings.Count(view, block) != 1 {
+				t.Errorf("on %+v, focused %t, the strike at the money is not %q", on, focused, block)
+			}
+		}
+		if s := h.f.Theme; on.Colors && (s.Money.Render("x") == s.Bold.Render("x") || s.Money.Render("x") == s.Pick.Render("x")) {
+			t.Errorf("on %+v, at the money looks like something else", on)
+		}
 	}
 }
 
@@ -282,7 +313,7 @@ func TestChainClick(t *testing.T) {
 
 func TestChainCaption(t *testing.T) {
 	h, p := chainHand(t, 76, 17)
-	if got := p.Caption(h.drawing()); got != "NFO:NIFTY  29DEC26  5 days" {
+	if got := p.Caption(h.drawing()); got != "NFO:NIFTY  29DEC26  5 days  10 each side" {
 		t.Errorf("%q", got)
 	}
 	h.f.Now = time.Date(2026, time.December, 28, 20, 0, 0, 0, time.UTC) // the 29th at the exchange

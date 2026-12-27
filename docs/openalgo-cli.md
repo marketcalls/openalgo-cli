@@ -398,7 +398,7 @@ In a list, Up, Down, Page Up, Page Down, Home and End move, and Enter shows the 
 |---|---|
 | Watchlist | `+` add a symbol, `x` remove it, `o` sort by name, change, volume or your own order, Shift+Up and Shift+Down move it. `[` `]` list before and next, `n` new list, `e` rename it, `X` remove it. Up to 20 lists of 100 symbols |
 | Chart | `i` / `I` longer or shorter candles, `n` add an indicator (up to 4), `x` remove one, `v` volume, Left and Right step through the candles, Page Up and Page Down by 20, Home oldest, End newest, `+` / `-` spacing |
-| Option chain | `u` underlying, `e` / `E` next and previous expiry, `g` Greeks or bid and ask, `m` back to the money, Left and Right call or put, `[` `]` fewer or more strikes, `l` / `L` add a buy or a sell leg to the basket |
+| Option chain | `u` underlying, `e` / `E` next and previous expiry, `g` Greeks or bid and ask, `m` back to the money, Left and Right call or put, `[` `]` fewer or more strikes, by 5 (10 on each side of the money at first, from 5 to 50; your choice is kept), `l` / `L` add a buy or a sell leg to the basket |
 | Orders | `m` change, `x` cancel, `f` only the open ones or all |
 | Sent from here | `d` dismiss a report |
 | Positions | `c` close the whole position |

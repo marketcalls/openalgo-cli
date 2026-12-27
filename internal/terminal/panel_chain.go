@@ -67,6 +67,14 @@ const (
 	chainAsk = "ASK"
 )
 
+// How many strikes the keys can show on each side of the money, and by how many they
+// change that.
+const (
+	chainFewest = 5
+	chainMost   = 50
+	chainStep   = 5
+)
+
 var chainQuotes = []chainColumn{
 	{title: "LAST", write: chainLast},
 	{title: chainBid, write: func(f Frame, leg *desk.ChainLeg) string {
@@ -211,7 +219,7 @@ func (p *chainPanel) Caption(f Frame) string {
 		return text + "  " + f.Fresh(chain.Read)
 	}
 	today := market.DateOf(f.Now, market.Lookup(p.of.Underlying.Exchange).Location)
-	text += "  " + chain.Expiry.Compact() + "  " + chainDays(today, chain.Expiry)
+	text += "  " + chain.Expiry.Compact() + "  " + chainDays(today, chain.Expiry) + fmt.Sprintf("  %d each side", f.Prefs.Chain.Strikes)
 	if chain.Problem != "" {
 		text += "  " + f.Fresh(chain.Read)
 	}
@@ -265,15 +273,23 @@ func (p *chainPanel) Actions() []Action {
 	strikes := func(by int) func(Host, Frame) {
 		return func(h Host, _ Frame) {
 			_ = h.Prefs().Update(func(p *prefs.Prefs) error {
-				p.Chain.Strikes = min(max(p.Chain.Strikes+by, 5), 50)
+				p.Chain.Strikes = min(max(p.Chain.Strikes+by, chainFewest), chainMost)
 				return nil
 			})
 		}
+	}
+	fewer := func(f Frame) (bool, string) {
+		return f.Prefs.Chain.Strikes > chainFewest, fmt.Sprintf("%d strikes on each side is the least", chainFewest)
+	}
+	more := func(f Frame) (bool, string) {
+		return f.Prefs.Chain.Strikes < chainMost, fmt.Sprintf("%d strikes on each side is the most", chainMost)
 	}
 	actions := []Action{
 		{ID: "chain.leg-buy", Name: "Add a leg to the basket that buys one lot", Short: "buy leg", Keys: []string{"l"}, Ready: tradable, Run: add(trade.Buy)},
 		{ID: "chain.leg-sell", Name: "Add a leg to the basket that sells one lot", Short: "sell leg", Keys: []string{"L"}, Ready: tradable, Run: add(trade.Sell)},
 		{ID: "chain.expiry-next", Name: "Go to the next expiry", Short: "expiry", Keys: []string{"e"}, Ready: expiries, Run: func(h Host, f Frame) { p.turn(h, f, 1) }},
+		{ID: "chain.fewer", Name: "Show fewer strikes on each side of the money", Keys: []string{"["}, Ready: fewer, Run: strikes(-chainStep)},
+		{ID: "chain.more", Name: "Show more strikes on each side of the money", Short: "strikes", Other: "[", Keys: []string{"]"}, Ready: more, Run: strikes(chainStep)},
 		{ID: "chain.expiry-previous", Name: "Go to the expiry before", Keys: []string{"E"}, Ready: expiries, Run: func(h Host, f Frame) { p.turn(h, f, -1) }},
 		{ID: "chain.expiry", Name: "Choose the expiry", Ready: expiries, Run: p.chooseExpiry},
 		{ID: "chain.greeks", Name: "Show Greeks, or bid and ask", Short: "Greeks", Keys: []string{"g"}, Run: func(h Host, _ Frame) {
@@ -284,8 +300,6 @@ func (p *chainPanel) Actions() []Action {
 		{ID: "chain.call", Name: "Go to the call of this strike", Keys: []string{"left"}, Run: func(Host, Frame) { p.right = market.Call }},
 		{ID: "chain.put", Name: "Go to the put of this strike", Keys: []string{"right"}, Run: func(Host, Frame) { p.right = market.Put }},
 		{ID: "chain.money", Name: "Go back to the money", Keys: []string{"m"}, Run: func(Host, Frame) { p.strike = decimal.Zero }},
-		{ID: "chain.fewer", Name: "Read fewer strikes", Keys: []string{"["}, Run: strikes(-5)},
-		{ID: "chain.more", Name: "Read more strikes", Keys: []string{"]"}, Run: strikes(5)},
 	}
 	return append(actions, sheetActions(PanelChain, p.move)...)
 }
@@ -591,7 +605,7 @@ func (s chainSheet) line(f Frame, i int, picked bool, right market.Right) string
 	marks := map[bool][2]string{false: {"  ", "  "}, true: {"> ", " <"}}
 	strike, star := Right(s.strikes[i], s.strike), " "
 	if s.money[i] {
-		strike, star = f.Theme.Bold.Render(strike), f.Theme.Bold.Render("*")
+		strike, star = f.Theme.Money.Render(strike+"*"), ""
 	}
 	return side(marks[call][0]+s.call(s.calls[i]), call, s.stale[i][0]) + "| " + strike + star + "|" +
 		side(s.put(s.puts[i])+marks[put][1], put, s.stale[i][1])

@@ -11,6 +11,9 @@ type Action struct {
 	// Short is one or two words for the line of keys at the bottom, such as "remove".
 	// One without it is only in the help and the menu.
 	Short string
+	// Other is a key of another action that the line of keys names before this one, for
+	// two that belong together, such as fewer and more. Short is then about both.
+	Other string
 	// Keys are the keys that run it while the panel is focused, spelled as Bubble Tea
 	// spells them: "x", "X", "shift+up", "pgdown". The help shows the first. It may
 	// be empty for something rare that only the menu offers.

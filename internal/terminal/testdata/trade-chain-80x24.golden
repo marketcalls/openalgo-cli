@@ -1,6 +1,6 @@
   LIVE    secret-broker   prices live   P&L +7,531.75 INR          06:00:00 UTC 
  1 [2 Options] 3  4  5  6  7                                                    
-┏━ [Chain]  Underlying  Contract  NFO:NIFTY  29DEC26  5 days ━━━━━━━━━━━━━━━━━━┓
+┏━ [Chain]  Underlying  Contract  NFO:NIFTY  29DEC26  5 days  10 each side ━━━━┓
 ┃                           CALLS            PUTS                              ┃
 ┃         OI    ASK    BID   LAST | STRIKE |   LAST    BID    ASK       OI     ┃
 ┃   1,50,000 293.55 293.45 293.50 | 24,000 |   1.05   1.00   1.10 1,50,000     ┃
