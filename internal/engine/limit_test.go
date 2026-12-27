@@ -1327,3 +1327,30 @@ func TestALimitEntryIsNoMarketOrderInTheBook(t *testing.T) {
 		}
 	}
 }
+
+// The trader says that a position is closed while a limit entry of the last session is
+// still looked for. That says nothing about the order: it may rest at the broker, so the
+// next press does not send another one beside it. Found by the random test, seed 21616.
+func TestALimitEntryIsLookedForAfterThePositionWasGivenUp(t *testing.T) {
+	b := newBench(t)
+	b.openLimit(fate{parts: []float64{}, junkID: "0", noPush: true})
+	b.wait(1)
+	b.kill()
+	b.boot()
+	b.wait(2)
+	b.turnOn()
+	b.server.slowOrders = 700 * time.Millisecond
+	b.until("the question about the position", func() bool { _, asked := b.question(AskNotReported); return asked })
+	b.wait(0.1)
+	b.answer(AskNotReported, AnswerYes)
+	b.buy()
+	b.wait(0.4)
+	b.wantSent(limitBuy)
+	b.wantMessage("not sent: it is not known what became of an earlier order")
+	b.wait(8)
+	b.wantFlat() // it was found and cancelled
+	b.buy()
+	b.wait(4)
+	b.wantSent(limitBuy, limitBuy)
+	b.wantStop(call, StopWorking, "90.05")
+}

@@ -1128,8 +1128,8 @@ func (s *simServer) take(name string, ref market.Ref, product market.Product, si
 			o.PriceType = trade.PriceStopMarket
 		case f.limit.IsPositive():
 			o.PriceType = trade.PriceLimit
-			if !f.unknown && placedIn == mode && slices.ContainsFunc(account.orders, func(other *simOrder) bool {
-				return other.Ref == ref && other.mode == other.meant && !other.lost && !other.fate.unknown && other.fate.limit.IsPositive() && !other.Status.Ended()
+			if placedIn == mode && slices.ContainsFunc(account.orders, func(other *simOrder) bool {
+				return other.Ref == ref && other.mode == other.meant && !other.lost && other.fate.limit.IsPositive() && !other.Status.Ended() && !s.gaveUp(other)
 			}) {
 				s.b.breaks("the limit entry %s went out beside another one that is open", id)
 			}
@@ -1171,6 +1171,14 @@ func (s *simServer) take(name string, ref market.Ref, product market.Product, si
 		r.Outcome = trade.OutcomeWrongMode
 	}
 	return r
+}
+
+// gaveUp reports whether the program looked for this order and went on without it, which it
+// does after two minutes or when the trader says so.
+func (s *simServer) gaveUp(o *simOrder) bool {
+	return slices.ContainsFunc(s.b.core.ghosts, func(g *order) bool {
+		return g.mode == o.mode && g.key.Ref() == o.Ref && g.side == o.Side && g.quantity.Equal(o.Quantity) && g.limit.Equal(o.fate.limit)
+	})
 }
 
 // live lets an order fill, rest or be rejected.

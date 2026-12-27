@@ -601,15 +601,18 @@ func level(a *contract, price decimal.Decimal) string {
 }
 
 // drop forgets a position because the trader says that it is closed. An entry that
-// is still working could open it again, so it is cancelled and followed.
+// is still working could open it again, so it is cancelled and followed. The answer says
+// nothing about a limit entry nobody has found yet: it can rest at the broker, so it is
+// looked for as before.
 func (c *core) drop(a *contract) {
 	var past []decimal.Decimal
 	if a.closing() != nil {
 		past = a.between(decimal.Zero, false) // the close may have worked, and the book may be late
 	}
+	c.callOff(a)
 	for _, o := range a.flying() {
 		c.cancel(o)
-		if o.phase == phaseAccepted && !o.reduces() {
+		if o.limited() || o.phase == phaseAccepted && !o.reduces() {
 			continue
 		}
 		if o.phase != phaseAccepted {
