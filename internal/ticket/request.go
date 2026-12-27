@@ -164,10 +164,11 @@ const (
 // the exchange does not have; a quantity that is not above zero, not whole lots,
 // above the freeze limit (say "split it"), or a fraction in sandbox mode, in a
 // split or in a disclosed quantity; a price or trigger that is missing, not wanted
-// by the price type, or no multiple of the tick; a disclosed quantity above the
-// quantity; a basket that is empty, too long, or names a symbol twice, even on two
-// exchanges; more pieces than allowed; a standing order with MIS, or with triggers on the wrong
-// side of the last price or of each other; a change that changes nothing, or
+// by the price type, or no multiple of the tick; a stop whose limit is on the wrong
+// side of its trigger; a disclosed quantity above the quantity; a basket that is
+// empty, too long, or names a symbol twice, even on two exchanges; more pieces than
+// allowed; a standing order with MIS, or with triggers on the wrong side of the last
+// price or of each other; a change that changes nothing, or
 // something that cannot be changed, which in sandbox mode includes the price type; a
 // change of something that is not as in Was any more; an order that has ended; a row
 // that is from the other mode; a strategy that runs already, that starts by a signal,

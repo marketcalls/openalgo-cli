@@ -167,12 +167,33 @@ func (c *checks) order(o trade.NewOrder, whole bool) {
 	case !o.Trigger.IsZero():
 		c.add(FieldTrigger, "a %s order has no trigger", o.PriceType)
 	}
+	if o.PriceType == trade.PriceStopLimit && o.Price.IsPositive() && o.Trigger.IsPositive() {
+		c.limitAfterTrigger(o)
+	}
 	switch {
 	case o.Disclosed.IsNegative() || !o.Disclosed.IsInteger():
 		c.add(FieldDisclosed, "it has to be a whole number")
 	case o.Disclosed.IsPositive() && o.Disclosed.GreaterThan(o.Quantity):
 		c.add(FieldDisclosed, "it can be up to the quantity")
 	}
+}
+
+// limitAfterTrigger refuses a stop whose limit is on the wrong side of its trigger. Once the
+// price has gone through the trigger it is already beyond such a limit, so the order would
+// only wait, and the trader would think that a position is protected.
+func (c *checks) limitAfterTrigger(o trade.NewOrder) {
+	if wrong := o.Side == trade.Buy && o.Price.LessThan(o.Trigger) || o.Side == trade.Sell && o.Price.GreaterThan(o.Trigger); wrong {
+		c.add(FieldPrice, "the limit of a %s stop has to be at its trigger or %s it: when the price reaches %s, a limit of %s does not trade",
+			o.Side, beyond(o.Side), inWords(c.desk, o.Ref, o.Trigger), inWords(c.desk, o.Ref, o.Price))
+	}
+}
+
+// beyond says on which side of its trigger the limit of a stop trades.
+func beyond(side trade.Side) string {
+	if side == trade.Sell {
+		return "below"
+	}
+	return "above"
 }
 
 func (c *checks) basket(legs []trade.NewOrder) {
