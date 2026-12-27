@@ -304,9 +304,9 @@ func (c *core) watchClose(a *contract, x *exit, o *order) {
 		looked := o.lookedAt.After(x.force) && a.same.last.After(x.force)
 		if looked || c.now.Sub(x.force) >= forceWait {
 			x.force = time.Time{}
-			if sold := o.side.Signed(a.same.size.Sub(a.point())); !o.full() && a.same.reported && a.same.last.After(o.repliedAt) && sold.IsPositive() {
-				// Only the position shows that it has worked. Another one of that size could
-				// sell more than is left.
+			if sold := o.side.Signed(a.same.size.Sub(a.point())); x.pieces && !o.full() && a.same.reported && a.same.last.After(o.repliedAt) && sold.IsPositive() {
+				// Only the position shows that it has worked. Another piece could sell more than
+				// is left, which a full close cannot, since the server works out its size.
 				c.finish(a, o, OrderUnknown, decimal.NewNullDecimal(sold))
 				return
 			}

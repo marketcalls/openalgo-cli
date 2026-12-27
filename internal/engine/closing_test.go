@@ -512,6 +512,32 @@ func TestUnknownPieceThatThePositionShows(t *testing.T) {
 	b.wantNoAlarm()
 }
 
+// The server works out a full close itself, so after half of the position was sold without a
+// word it cannot sell too much. When x is pressed again the close leaves after one look,
+// and does not wait until the half counts as sold.
+func TestCloseAfterAHalfThatOnlyThePositionShows(t *testing.T) {
+	for _, lag := range []time.Duration{50 * time.Millisecond, time.Second} {
+		for _, again := range []float64{3, 5} {
+			b := newBench(t)
+			b.send(ChangeLots{By: 1})
+			b.turnOn()
+			b.buy()
+			b.wait(5)
+			b.next(fate{unknown: true, unlisted: true, noPush: true, bookLag: lag})
+			b.half(call)
+			b.wait(0.4)
+			b.close(call)
+			b.wait(again)
+			b.close(call)
+			b.wait(1.2)
+			b.wantSent("entry BUY 130", "half SELL 65", "close CLOSE")
+			b.wait(5)
+			b.wantHeld(call, 0)
+			b.wantNoAlarm()
+		}
+	}
+}
+
 func TestSmallRejectedPositionIsNotCutIntoPieces(t *testing.T) {
 	b := newBench(t)
 	b.open()
