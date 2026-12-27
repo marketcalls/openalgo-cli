@@ -949,6 +949,11 @@ func (c *core) walletGain(a *contract, o *order, others []*order) (change decima
 			if other.sentAt.Before(first.walletAt) && o.limited() && other.side != o.side {
 				return false
 			}
+			// What it bought can be on its way into the wallet. Taken for what another order
+			// bought, it would be sold twice.
+			if other.side == trade.Buy && o.side == trade.Buy {
+				return other.endedAt.Add(bookLate).After(first.walletAt)
+			}
 			return other.endedAt.Add(twoReads).After(first.walletAt)
 		}
 	}

@@ -614,3 +614,37 @@ func TestAlarmWhenTheOldestEntryCannotTell(t *testing.T) {
 	}
 	b.wantNothingBroken()
 }
+
+// An order of the last session buys coins, which are sold at once, and the wallet shows both
+// late. What it held before that order is not known. A limit entry that buys nothing is not
+// given those coins: a close would sell coins from before. Found by the random test, seed
+// 2509653 with coins and a loss limit.
+func TestCoinsOfTheLastSessionThatTheWalletShowsLate(t *testing.T) {
+	for _, late := range []float64{0, 1.5, 3.5, 4.5} {
+		for gap := 0.1; gap < 4; gap += 0.3 {
+			b := limitCoins(t)
+			b.server.lateWallet = secs(late)
+			b.next(fate{unknown: true, placeAfter: 12 * time.Second})
+			b.press(coin, trade.Buy)
+			b.wait(1)
+			b.kill()
+			b.boot()
+			b.wait(3)
+			b.until("the order has filled", func() bool { return b.server.account().held(coin).IsPositive() })
+			b.until("it is counted", func() bool { return b.contract(coin).here.IsPositive() })
+			b.wait(gap)
+			b.close(coin)
+			b.until("the coins are sold", func() bool { return b.server.account().held(coin).IsZero() })
+			b.wait(0.2)
+			b.turnOn()
+			b.next(fate{parts: []float64{}, unknown: true, noPush: true, zeroFilled: true, noFilled: true})
+			b.press(coin, trade.Buy)
+			b.wait(8)
+			b.close(coin)
+			b.wait(25)
+			if held := b.server.account().held(coin); held.IsNegative() {
+				b.fail("%v s late, sold after %v s: %s of the coins from before were sold: %q", late, gap, held.Neg(), b.server.requests)
+			}
+		}
+	}
+}
