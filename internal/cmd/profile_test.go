@@ -195,6 +195,28 @@ func stderrOf(t *testing.T, fn func()) string {
 	return string(text)
 }
 
+func TestLogin_BrokerNameHasNoControlCodes(t *testing.T) {
+	isolateConfig(t)
+	silenceStderr(t)
+	out := captureColorOutput(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"success","data":{"broker":"broker1\u001b[2J"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	if err := runLogin(t, "good-key\n", map[string]string{"host": srv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OPENALGO_API_KEY", "k")
+	t.Setenv("OPENALGO_HOST", srv.URL)
+	var report bytes.Buffer
+	_ = runDoctor(&report, "", false)
+	for name, text := range map[string]string{"login": out.String(), "doctor": report.String()} {
+		if strings.Contains(text, "\x1b") || !strings.Contains(text, "broker1[2J") {
+			t.Errorf("%s: %q", name, text)
+		}
+	}
+}
+
 // The key crosses the internet readable by everybody, and nobody said so.
 func TestUnencryptedHostWarning(t *testing.T) {
 	const warning = "is not encrypted"

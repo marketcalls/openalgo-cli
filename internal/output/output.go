@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 type Format string
@@ -39,6 +40,19 @@ func JSON(w io.Writer, data any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(data)
+}
+
+// Printable removes from a text what a terminal acts on instead of showing it, such as
+// the codes that clear the screen or change its title, and the marks that reverse the
+// reading direction. Line breaks and tabs stay. A server's or broker's message can hold
+// all of them.
+func Printable(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+			return -1
+		}
+		return r
+	}, text)
 }
 
 func CSV(w io.Writer, data any) error {

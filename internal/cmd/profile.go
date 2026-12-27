@@ -16,6 +16,7 @@ import (
 	"github.com/marketcalls/openalgo-cli/internal/client"
 	"github.com/marketcalls/openalgo-cli/internal/cmdutil"
 	"github.com/marketcalls/openalgo-cli/internal/config"
+	"github.com/marketcalls/openalgo-cli/internal/output"
 	"github.com/marketcalls/openalgo-cli/internal/useragent"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -199,7 +200,7 @@ func validateCredentials(host, key string) (string, error) {
 	if pong.Status != "success" {
 		return "", fmt.Errorf("%s did not answer like an OpenAlgo server\nHint: check that --host points at the OpenAlgo server, e.g. %s", host, config.DefaultHost)
 	}
-	return pong.Data.Broker, nil
+	return output.Printable(pong.Data.Broker), nil
 }
 
 // warnUnencrypted says once on stderr when the API key and the orders travel so that

@@ -12,6 +12,7 @@ import (
 	"github.com/fatih/color"
 	"github.com/marketcalls/openalgo-cli/internal/client"
 	"github.com/marketcalls/openalgo-cli/internal/config"
+	"github.com/marketcalls/openalgo-cli/internal/output"
 	"github.com/spf13/cobra"
 )
 
@@ -187,7 +188,7 @@ func printCheck(w io.Writer, ok bool, msg string) bool {
 	} else {
 		color.New(color.FgRed).Fprintf(w, "  [FAIL] ")
 	}
-	fmt.Fprintln(w, msg)
+	fmt.Fprintln(w, output.Printable(msg)) // it can hold a text from the server
 	return ok
 }
 

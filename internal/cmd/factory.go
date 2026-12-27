@@ -15,6 +15,7 @@ import (
 	"github.com/marketcalls/openalgo-cli/internal/api"
 	"github.com/marketcalls/openalgo-cli/internal/client"
 	"github.com/marketcalls/openalgo-cli/internal/cmdutil"
+	"github.com/marketcalls/openalgo-cli/internal/output"
 	"github.com/spf13/cobra"
 )
 
@@ -107,7 +108,7 @@ func noteQueued(cmd *cobra.Command, data any) {
 	}
 	pending := ""
 	if id != "" {
-		pending = " (pending order " + id + ")"
+		pending = " (pending order " + output.Printable(id) + ")"
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "Order queued, not placed: approve it in the OpenAlgo Action Center%s.\n", pending)
 }

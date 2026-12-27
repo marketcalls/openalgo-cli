@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/marketcalls/openalgo-cli/internal/config"
 	"github.com/marketcalls/openalgo-cli/internal/output"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 const exitAPIError = 1
@@ -108,9 +110,31 @@ func printJSONError(apiErr *client.APIError) {
 	if apiErr.RequestID != "" {
 		m["request_id"] = apiErr.RequestID
 	}
-	enc := json.NewEncoder(os.Stderr)
-	enc.SetIndent("", "  ")
-	_ = enc.Encode(m)
+	_ = safely(os.Stderr, func(w io.Writer) error {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(m)
+	})
+}
+
+// toTerminal reports whether a person reads what is written to w. Swapped out by tests.
+var toTerminal = func(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
+// safely runs write and keeps control codes of the server away from a terminal. A file
+// or a pipe gets every byte as it came.
+func safely(w io.Writer, write func(io.Writer) error) error {
+	if !toTerminal(w) {
+		return write(w)
+	}
+	var text bytes.Buffer
+	if err := write(&text); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, output.Printable(text.String()))
+	return err
 }
 
 var versionCmd = &cobra.Command{
@@ -340,7 +364,10 @@ func getOutput() output.Format {
 // RowsPath (e.g. "data" or "data.orders") are rendered instead of the
 // whole envelope.
 func renderData(cmd *cobra.Command, data any) error {
-	w := cmd.OutOrStdout()
+	return safely(cmd.OutOrStdout(), func(w io.Writer) error { return renderTo(w, cmd, data) })
+}
+
+func renderTo(w io.Writer, cmd *cobra.Command, data any) error {
 	if raw, ok := data.(json.RawMessage); ok && len(raw) > 0 && !json.Valid(raw) {
 		if jqFlag != "" {
 			return fmt.Errorf("--jq cannot be applied: the response is not JSON")
